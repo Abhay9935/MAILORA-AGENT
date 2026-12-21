@@ -51,6 +51,7 @@ const random = () => url64(crypto.getRandomValues(new Uint8Array(32)));
 type Grant = {
   email: string;
   refresh: string;
+  connection?: string;
   scopes: string[];
   token: string;
   expires: number;
@@ -180,11 +181,13 @@ app.get("/callback", async (c) => {
   await put(env, "google", "grant", {
     email: profile.emailAddress,
     refresh: t.refresh_token,
+    connection: random(),
     token: t.access_token,
     expires: Date.now() + t.expires_in * 1000,
     scopes: challenge.keys,
   });
   await del(env, "google", "error");
+  await del(env, "google", "retry");
   await audit(env, "Google connected", challenge.keys.join(", "));
   return c.redirect("/");
 });
@@ -192,6 +195,8 @@ app.post("/disconnect", async (c) => {
   const g = await grant(c.env);
   await del(c.env, "google", "grant");
   await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM ai_job"),
+    c.env.DB.prepare("DELETE FROM records WHERE bucket='google'"),
     c.env.DB.prepare(
       "DELETE FROM records WHERE bucket='outbox' AND id IN (SELECT id FROM engine_jobs WHERE kind='send' AND state='queued')",
     ),
@@ -199,15 +204,14 @@ app.post("/disconnect", async (c) => {
       "DELETE FROM engine_jobs WHERE kind='send' AND state='queued'",
     ),
   ]);
-  await del(c.env, "google", "state");
-  await del(c.env, "google", "error");
+
   await audit(c.env, "Google disconnected", "Local credentials removed");
   if (g) {
     const res = await fetch("https://oauth2.googleapis.com/revoke", {
       method: "POST",
       body: new URLSearchParams({ token: g.refresh }),
-    });
-    if (!res.ok)
+    }).catch(() => null);
+    if (!res?.ok)
       return fail(
         "Local credentials removed. Revoke access in Google Account settings.",
         502,
@@ -224,6 +228,14 @@ async function auth(env: Env, key: keyof typeof scopes = "gmail") {
   )
     return fail("Connect Google and grant " + key + " permissions", 403);
   if (g.expires > Date.now() + 60000) return g;
+  if (g.connection) {
+    const current = await get(env, "google", "access");
+    if (
+      current?.connection === g.connection &&
+      current.expires > Date.now() + 60000
+    )
+      return { ...g, token: current.token };
+  }
   const t = await exchange(env, {
     grant_type: "refresh_token",
     refresh_token: g.refresh,
@@ -231,6 +243,12 @@ async function auth(env: Env, key: keyof typeof scopes = "gmail") {
   // Do not write back refresh results over a concurrent revocation.
   if ((await grant(env))?.refresh !== g.refresh)
     return fail("Google account changed", 409);
+  if (g.connection)
+    await put(env, "google", "access", {
+      connection: g.connection,
+      token: t.access_token,
+      expires: Date.now() + t.expires_in * 1000,
+    });
   return { ...g, token: t.access_token };
 }
 async function request(
@@ -250,6 +268,8 @@ async function request(
     redirect: "error",
   });
   if (response.status === 404 && allow404) return null;
+  if (response.status === 400 && allow404 && url.includes("pageToken="))
+    return fail("Expired Google page token", 409);
   if (response.status === 429) return fail("Google rate limit reached", 429);
   if (response.status === 401 || response.status === 403)
     return fail("Google permission denied. Check scopes and API access.", 403);
@@ -416,7 +436,14 @@ async function pull(env: Env, token: string) {
     includeSpamTrash: "true",
   });
   if (cursor?.page) query.set("pageToken", cursor.page);
-  const batch = await request(token, base + "messages?" + query);
+  const batch = await request(
+    token,
+    base + "messages?" + query,
+    undefined,
+    "GET",
+    true,
+  );
+  if (!batch) return fail("Expired Google page token", 409);
   for (const m of batch.messages || []) await download(env, token, m.id, true);
   // Bound the historical cache. Older conversations are available via search.
   const pages = (cursor?.pages || 0) + 1;
@@ -443,6 +470,8 @@ export async function sync(env: Env, manual = false): Promise<void> {
     await del(env, "google", "error");
     await del(env, "google", "retry");
   } catch (e) {
+    if (e instanceof HTTPException && e.message === "Expired Google page token")
+      await del(env, "google", "cursor");
     const delay = Math.min(3600000, (retry?.delay || 450000) * 2);
     await put(env, "google", "retry", { delay, after: Date.now() + delay });
     await put(
