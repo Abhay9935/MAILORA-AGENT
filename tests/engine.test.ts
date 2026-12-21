@@ -181,3 +181,34 @@ it("only undoes the newest local change and rebuilds the active-rule index", asy
   };
   expect(data.activity.some((e) => "before" in e)).toBe(false);
 });
+it("surfaces expired triage leases and restricts manual retry to failed triage", async () => {
+  const { db, env } = setup();
+  await put(env, "messages", msg.id, msg);
+  await tick(env);
+  db.exec("UPDATE engine_jobs SET state='running',attempts=4,lease=0");
+  await tick(env);
+  const { failures } = (await (
+    await app.request("/engine", {}, env)
+  ).json()) as { failures: { id: string; updated: number }[] };
+  expect(failures).toHaveLength(1);
+  const { id, updated } = failures[0];
+  const retry = () =>
+    app.request(
+      "/engine/recover",
+      {
+        method: "POST",
+        body: JSON.stringify({ id, updated, action: "retry" }),
+      },
+      env,
+    );
+  expect((await retry()).status).toBe(200);
+  expect((await retry()).status).toBe(409);
+  await tick(env);
+  expect(
+    db.prepare("SELECT attempts,state FROM engine_jobs").get(),
+  ).toMatchObject({ attempts: 1, state: "done" });
+  db.exec(
+    "UPDATE engine_jobs SET state='failed',kind='send',updated=" + updated,
+  );
+  expect((await retry()).status).toBe(409);
+});

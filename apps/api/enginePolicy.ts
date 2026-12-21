@@ -82,7 +82,14 @@ export type Event = {
   reason: string;
   source?: string;
 };
+export type Failure = {
+  id: string;
+  updated: number;
+  attempts: number;
+  error: string;
+};
 export type EngineSnapshot = {
+  failures: Failure[];
   items: Item[];
   activity: Event[];
   stats: Record<string, number>;

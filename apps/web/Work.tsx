@@ -7,7 +7,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import type { EngineSnapshot } from "../api/enginePolicy";
+import type { EngineSnapshot, Failure } from "../api/enginePolicy";
 import { api, refresh, useData } from "./shared";
 import { Analytics, Timeline } from "./WorkHistory";
 import { QueueView } from "./WorkQueue";
@@ -125,13 +125,68 @@ function Control() {
     </div>
   );
 }
+function Exceptions({ failures }: { failures: Failure[] }) {
+  const mutation = useMutation({
+    mutationFn: (body: object) => api("/engine/recover", body),
+    onSuccess: async () => {
+      await refresh();
+    },
+  });
+  return (
+    <section className="wk-stack">
+      {failures.map(({ id, updated, error, attempts }) => (
+        <article key={id} className="card wk-entry">
+          <h2>Inbox processing failed · {attempts} attempts</h2>
+          <p>
+            {error} · {new Date(updated).toLocaleString()}
+          </p>
+          <p>
+            Retry schedules another inbox review. Dismiss closes this failure
+            without modifying Gmail.
+          </p>
+          <div className="wk-tools">
+            <a
+              href={"#Smart%20Inbox?message=" + encodeURIComponent(id.slice(5))}
+            >
+              Source email
+            </a>
+            <button
+              className="btn"
+              disabled={mutation.isPending}
+              onClick={() => mutation.mutate({ id, updated, action: "retry" })}
+            >
+              Retry triage
+            </button>
+            <button
+              className="btn"
+              disabled={mutation.isPending}
+              onClick={() =>
+                mutation.mutate({ id, updated, action: "dismiss" })
+              }
+            >
+              Dismiss
+            </button>
+          </div>
+        </article>
+      ))}
+      {mutation.error && <p role="alert">{mutation.error.message}</p>}
+    </section>
+  );
+}
 function Results({ page }: { page: string }) {
   const snapshot = useData<EngineSnapshot>("/engine");
   if (snapshot.error) return <p role="alert">{snapshot.error.message}</p>;
   if (!snapshot.data) return <p role="status">Loading recent work…</p>;
   if (page === "Analytics") return <Analytics data={snapshot.data} />;
   if (page === "Agent Activity") return <Timeline data={snapshot.data} />;
-  return <QueueView key={page} items={snapshot.data.items} page={page} />;
+  return (
+    <div className="wk-stack">
+      {page === "Attention Center" && !!snapshot.data.failures?.length && (
+        <Exceptions failures={snapshot.data.failures} />
+      )}
+      <QueueView key={page} items={snapshot.data.items} page={page} />
+    </div>
+  );
 }
 export default function Work({ page }: { page: string }) {
   return page === "Agent Control Center" ? (
