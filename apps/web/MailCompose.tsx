@@ -64,9 +64,14 @@ export function Compose({
   const [delay, setDelay] = useState("0");
   const [when, schedule] = useState("");
   const saving = useRef(false);
+  const [pendingSave, retry] = useState(0);
+  const requested = useRef(false);
   const revision = useRef(0);
   async function save() {
-    if (saving.current) return;
+    if (saving.current) {
+      requested.current = true;
+      return;
+    }
     saving.current = true;
     const current = revision.current;
     setStatus("Saving…");
@@ -82,6 +87,10 @@ export function Compose({
       setStatus("Draft not saved · " + (err as Error).message);
     } finally {
       saving.current = false;
+      if (requested.current && !originalDraft) {
+        requested.current = false;
+        retry((i) => i + 1);
+      }
     }
   }
   useEffect(() => {
@@ -95,7 +104,7 @@ export function Compose({
       return;
     const timer = setTimeout(() => void save(), 2400);
     return () => clearTimeout(timer);
-  }, [draft, busy, files]);
+  }, [draft, busy, files, pendingSave]);
   return (
     <Panel
       title="Compose message"
@@ -138,6 +147,7 @@ export function Compose({
                 draft.to,
                 draft.cc,
                 draft.bcc,
+                ...files.map((file) => "Attach " + file.name),
               ]
                 .filter(Boolean)
                 .join("\n"),
@@ -266,11 +276,10 @@ export function Compose({
             type="file"
             multiple
             onChange={(e) => {
-              const selected = Array.from(e.target.files || []);
+              const selected = [...files, ...Array.from(e.target.files || [])];
+              e.target.value = "";
               if (selected.length > 3) {
-                e.target.value = "";
                 setError("Choose up to three files.");
-                setFiles([]);
               } else {
                 setFiles(selected);
                 setError("");
