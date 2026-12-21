@@ -120,3 +120,26 @@ it("keeps dangerous mail out of cloud even when opted in", async () => {
     retrieve("review", [{ ...message, labels: ["SPAM"] }, message]),
   ).toHaveLength(1);
 });
+it("checks sensitivity beyond the excerpt and disables local dispatch during pause", async () => {
+  const { env, post, ai } = await fixture();
+  await put(env, "messages", message.id, {
+    ...message,
+    body: "hello ".repeat(250) + "password reset",
+  });
+  expect(
+    (
+      await post("/ai/ask", {
+        question: "review",
+        mode: "cloud",
+        consent: true,
+      })
+    ).state,
+  ).toBe("rules");
+  expect(ai).not.toHaveBeenCalled();
+  const { token } = await post("/companion/pair", await post("/ai/pair"));
+  const local = await post("/ai/ask", { question: "review", mode: "local" });
+  await put(env, "settings", "main", { paused: true });
+  expect(await post("/companion/claim", {}, token)).toEqual({});
+  await put(env, "settings", "main", { paused: false });
+  expect((await post("/companion/claim", {}, token)).id).toEqual(local.id);
+});

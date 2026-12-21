@@ -134,10 +134,9 @@ app.post("/ai/ask", async (c) => {
     await c.req.json(),
   );
   await clean(env);
-  const evidence = retrieve(
-    question,
-    await list<Message>(env, "messages", 100),
-  );
+  const records = await list<Message>(env, "messages", 100);
+  const evidence = retrieve(question, records);
+  const selected = new Set(evidence.map((e) => e.id));
   const job: Job = {
     id: uuid(),
     at: Date.now(),
@@ -147,6 +146,12 @@ app.post("/ai/ask", async (c) => {
   const preferences = (await list<{ text: string }>(env, "memory", 8)).map(
     (m) => m.text.slice(0, 180),
   );
+  const restricted =
+    sensitive([question, ...preferences].join(" ")) ||
+    records.some(
+      (m) =>
+        selected.has(m.id) && sensitive([m.subject, m.from, m.body].join(" ")),
+    );
   const data = JSON.stringify({
     question,
     evidence: evidence.map(({ id, ...e }) => e),
@@ -160,13 +165,7 @@ app.post("/ai/ask", async (c) => {
   const settings = await get(env, "settings", "main");
   let path = route(
     mode,
-    sensitive(
-      JSON.stringify({
-        question,
-        preferences,
-        evidence: evidence.map(({ date, n, ...rest }) => rest),
-      }),
-    ),
+    restricted,
     !!consent && verified(env) && !!settings?.cloudAI,
     status.online,
   );
