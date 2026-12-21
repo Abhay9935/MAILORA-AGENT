@@ -91,6 +91,7 @@ function Form({
     snooze = type === "snooze";
   const [options, change] = useState<Rule>(item?.rule ?? {});
   const [title, setTitle] = useState(item?.title ?? "");
+  const [responsible, assign] = useState(item?.responsible ?? "");
   const [detail, setDetail] = useState(item?.detail ?? "");
   const [date, setDate] = useState(
     snooze
@@ -136,6 +137,9 @@ function Form({
           }
           const fields = {
             ...(rule ? { rule: options } : {}),
+            ...(item?.risk === "commitment" && responsible.trim()
+              ? { responsible }
+              : {}),
             title: title.trim(),
             detail: detail.trim(),
             due,
@@ -149,6 +153,16 @@ function Form({
       >
         {!snooze && (
           <>
+            {item?.risk === "commitment" && (
+              <label>
+                Responsible person
+                <input
+                  value={responsible}
+                  maxLength={200}
+                  onChange={(e) => assign(e.target.value)}
+                />
+              </label>
+            )}
             {rule && (
               <ParseRule
                 apply={(subject, task) => {
@@ -269,6 +283,7 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
   const selectable = items.filter(
     (i) =>
       i.kind === kind ||
+      (kind === "commitment" && i.risk === "commitment") ||
       (kind === "attention" && ["commitment", "opportunity"].includes(i.kind)),
   );
   const rows = selectable.filter(
@@ -397,7 +412,18 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
                   .join("  /  ")}
               </p>
             )}
-            {detail && (
+            {item.responsible && (
+              <p>
+                {review ? "Possible responsibility" : "Tracked for"} ·{" "}
+                {item.responsible}
+              </p>
+            )}
+            {item.evidence && (
+              <blockquote className="border-l-2 pl-3">
+                “{item.evidence}”
+              </blockquote>
+            )}
+            {detail && !(item.risk === "commitment" && !review) && (
               <p>
                 {kind === "rule" ? "Propose task · " : ""}
                 {detail}
