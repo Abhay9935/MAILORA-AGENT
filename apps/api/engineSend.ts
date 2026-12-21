@@ -59,7 +59,7 @@ async function deliver(env: Env, id: string) {
   try {
     const mail = await get(env, "outbox", id);
     if ((await get(env, "settings", "main"))?.paused) state = "cancelled";
-    else if (mail && (await send(env, mail)).id) state = "sent";
+    else if (mail && (await send(env, mail, undefined, id)).id) state = "sent";
   } catch {
     /* May have reached Gmail. Never resend automatically. */
   }
@@ -124,4 +124,41 @@ export async function cancel(env: Env, id: string) {
   if (!result.meta.changes)
     throw new HTTPException(409, { message: "No queued delivery to cancel" });
   await audit(env, "Delivery cancelled", id);
+}
+
+// Follow-ups may never enter the generic send queue. Delayed jobs must be
+// reconsidered by the conversation workflow with fresh Gmail evidence.
+export async function dispatchFollowup(
+  env: Env,
+  id: string,
+  mail: { to: string; body: string; subject: string; threadId: string },
+  expected: string,
+  allowed: () => Promise<boolean>,
+): Promise<{ state: "blocked" | "uncertain" | "sent"; message?: string }> {
+  const now = Date.now();
+  const claim = await env.DB.prepare(
+    `INSERT OR IGNORE INTO engine_jobs(id,owner,kind,priority,state,due,created,updated,max_attempts,attempts,lease)
+ SELECT ?,?,'send',5,'sending',?,?,?,1,1,?
+ WHERE (SELECT COUNT(*) FROM engine_jobs WHERE kind='send' AND state IN ('sending','sent','uncertain') AND updated>?)<20`,
+  )
+    .bind(id, owner(env), now, now, now, now + 300000, now - 3600000)
+    .run();
+  if (!claim.meta.changes) return { state: "blocked" };
+  let state: "blocked" | "uncertain" | "sent" = "blocked";
+  let message: string | undefined;
+  try {
+    if (await allowed()) {
+      state = "uncertain";
+      message = (await send(env, mail, expected, id)).id;
+      if (message) state = "sent";
+    }
+  } catch {
+    /* A failure during provider dispatch may already have delivered. */
+  }
+  await env.DB.prepare(
+    "UPDATE engine_jobs SET state=?,updated=? WHERE id=? AND state='sending'",
+  )
+    .bind(state === "blocked" ? "cancelled" : state, Date.now(), id)
+    .run();
+  return { state, message };
 }
