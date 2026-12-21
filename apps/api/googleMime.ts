@@ -105,7 +105,12 @@ export const mailSchema = z.object({
     .max(3)
     .optional(),
 });
-export function mime(input: unknown, from: string, replyId?: string) {
+export function mime(
+  input: unknown,
+  from: string,
+  replyId?: string,
+  deliveryMessageId?: string,
+) {
   const m = mailSchema.parse(input);
   const boundary = crypto.randomUUID();
   const headers = [
@@ -124,6 +129,15 @@ export function mime(input: unknown, from: string, replyId?: string) {
     ...(replyId && /^<[^<>\s]{1,500}>$/.test(replyId)
       ? ["In-Reply-To: " + replyId, "References: " + replyId]
       : []),
+    ...(deliveryMessageId === undefined
+      ? []
+      : [
+          "Message-ID: " +
+            z
+              .string()
+              .regex(/^<mailos\.[A-Za-z0-9._-]{1,120}@mailos\.invalid>$/)
+              .parse(deliveryMessageId),
+        ]),
     "MIME-Version: 1.0",
     'Content-Type: multipart/mixed; boundary="' + boundary + '"',
     "",
