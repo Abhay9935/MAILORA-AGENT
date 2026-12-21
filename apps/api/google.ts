@@ -431,7 +431,17 @@ async function download(
     return null;
   }
   const message = extractMessage(data, historical);
-  await put(env, "messages", key, message);
+  const now = Date.now();
+  const encrypted = await seal(env, "messages", key, message);
+  await env.DB.batch([
+    // The insert trigger records wall time before the chronological sort key is set.
+    env.DB.prepare(
+      "INSERT OR REPLACE INTO records(bucket,id,value,at) VALUES('messages',?,?,?)",
+    ).bind(key, encrypted, now),
+    env.DB.prepare(
+      "UPDATE records SET at=? WHERE bucket='messages' AND id=?",
+    ).bind(Math.min(now, message.date || now), key),
+  ]);
   return message;
 }
 type GmailMessage = {
@@ -675,7 +685,7 @@ async function prune(env: Env) {
   const state = await get(env, "google", "backfill");
   if (state?.pruning) {
     const result = await env.DB.prepare(
-      "DELETE FROM records WHERE bucket='messages' AND id IN (SELECT id FROM records WHERE bucket='messages' AND at<? LIMIT 100)",
+      "DELETE FROM records WHERE bucket='messages' AND id IN (SELECT id FROM google_cache WHERE fetched_at<? ORDER BY fetched_at LIMIT 100)",
     )
       .bind(state.started)
       .run();
