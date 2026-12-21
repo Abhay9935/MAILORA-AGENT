@@ -1,3 +1,4 @@
+import MailBrief from "./MailBrief";
 import { planChange, type MailAction, type LabelChange } from "./MailActions";
 import AttachmentView, { type Attachment } from "./MailAttachment";
 import { z } from "zod";
@@ -34,6 +35,7 @@ type Message = {
   to: string;
   cc: string;
   bcc?: string;
+  replyTo?: string;
   body: string;
   attachments: Attachment[];
 };
@@ -569,10 +571,11 @@ function Inbox({
     },
     onSuccess: (d) => compose(d),
   });
-  function reply(m: Message, all = false) {
+  function reply(m: Message, all = false, body = "") {
     const recipients = addresses(m.labels.includes("SENT") ? m.to : m.from);
     compose({
       ...empty,
+      body,
       to: recipients.join(", "),
       cc: all
         ? addresses(m.to + ", " + m.cc)
@@ -961,6 +964,15 @@ function Inbox({
                   )}
                 </fieldset>
               )}
+              {selected && (
+                <MailBrief
+                  key={selected.id}
+                  thread={thread}
+                  message={selected}
+                  engine={engine.data}
+                  insert={(body) => reply(selected, false, body)}
+                />
+              )}
               {conversation.isFetching && <p>Retrieving conversation…</p>}
               {conversation.error && (
                 <p role="alert">
@@ -978,6 +990,13 @@ function Inbox({
                   <p>
                     {m.from} → {m.to}
                   </p>
+                  {m.cc && <p>CC · {m.cc}</p>}
+                  {m.replyTo && m.replyTo !== m.from && (
+                    <p role="alert">
+                      Reply-To · {m.replyTo}. Replies default to the sender.
+                      Verify the address before sending.
+                    </p>
+                  )}
                   <small>
                     {date(m.date)} · {classify(m.subject, m.body)}
                   </small>
