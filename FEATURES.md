@@ -1,0 +1,49 @@
+- [ ] 1. Your role and mission
+- [ ] 2. Non-negotiable requirements
+- [ ] 3. Technology stack
+- [ ] 4. System architecture
+- [ ] 5. Hybrid AI inference system
+- [ ] 6. Complete email client
+- [ ] 7. Email synchronization
+- [ ] 8. Multi-agent AI system
+- [ ] 9. Autonomous action engine
+- [ ] 10. Autonomy modes
+- [ ] 11. Personal AI memory and digital twin
+- [ ] 12. Chat with your entire inbox
+- [ ] 13. Zero-inbox intelligence
+- [ ] 14. Attention Center
+- [ ] 15. Long-running autonomous workflows
+- [ ] 16. Commitment Radar
+- [ ] 17. Relationship management
+- [ ] 18. Subscription manager
+- [ ] 19. Document intelligence
+- [ ] 20. Smart scheduling and calendar
+- [ ] 21. Automation builder
+- [ ] 22. Personal operating modes
+- [ ] 23. Daily executive briefing
+- [ ] 24. Voice assistant
+- [ ] 25. User interface and design system
+- [ ] 26. Application navigation
+- [ ] 27. Command Center design
+- [ ] 28. Smart Inbox design
+- [ ] 29. Agent Control Center
+- [ ] 30. Agent Replay and audit logs
+- [ ] 31. Analytics
+- [ ] 32. Database design
+- [ ] 33. Backend API
+- [ ] 34. Security requirements
+- [ ] 35. Autonomy security boundaries
+- [ ] 36. Google API and AI data compliance
+- [ ] 37. Zero-cost resource management
+- [ ] 38. Background reliability
+- [ ] 39. Onboarding experience
+- [ ] 40. External integrations
+- [ ] 41. Deployment
+- [ ] 42. Recommended repository structure
+- [ ] 43. Engineering workstreams
+- [ ] 44. Testing scenarios
+- [ ] 45. Full audit and improvement
+- [ ] 46. Definition of done
+- [ ] 47. Final deliverables
+- [ ] 48. Official references and development resources
+- [ ] 49. Final instruction
