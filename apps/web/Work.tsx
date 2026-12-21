@@ -1,3 +1,4 @@
+import Journeys from "./Journeys";
 import { useMutation } from "@tanstack/react-query";
 import {
   CheckCircle2,
@@ -184,6 +185,7 @@ function Results({ page }: { page: string }) {
       {page === "Attention Center" && !!snapshot.data.failures?.length && (
         <Exceptions failures={snapshot.data.failures} />
       )}
+      {page === "Workflows" && <Journeys />}
       <QueueView key={page} items={snapshot.data.items} page={page} />
     </div>
   );
