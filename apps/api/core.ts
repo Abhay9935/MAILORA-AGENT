@@ -22,12 +22,22 @@ const digest = async (s: string) =>
     ),
     (x) => x.toString(16).padStart(2, "0"),
   ).join("");
-const defaults = { paused: false, mode: "Manual", cloudAI: false };
+const defaults = {
+  paused: false,
+  mode: "Assisted",
+  cloudAI: false,
+  hourlySends: 20,
+  dailyAI: 20,
+  reviewCategories: [],
+};
 const preferences = z
   .object({
     paused: z.boolean(),
     mode: z.enum(["Manual", "Shadow", "Assisted", "Autonomous"]),
     cloudAI: z.boolean(),
+    hourlySends: z.number().int().min(1).max(20),
+    dailyAI: z.number().int().min(0).max(20),
+    reviewCategories: z.array(z.enum(["task", "subscription", "other"])).max(3),
   })
   .partial()
   .strict();
@@ -155,33 +165,12 @@ app.post("/api/settings", async (c) => {
   }
   return c.json({ error: "Simultaneous change. Retry." }, 409);
 });
-app.get("/api/memory", async (c) => c.json(await list(c.env, "memory")));
-app.post("/api/memory", async (c) => {
-  const body = z
-    .object({
-      id: z.uuid().optional(),
-      text: z.string().trim().min(1).max(500).optional(),
-    })
-    .refine((b) => b.id || b.text)
-    .parse(await c.req.json());
-  if (!body.text) await del(c.env, "memory", body.id!);
-  else {
-    const id = body.id || crypto.randomUUID();
-    await put(c.env, "memory", id, { id, text: body.text, at: Date.now() });
-  }
-  if (body.id) await c.env.DB.prepare("DELETE FROM ai_job").run();
-  await audit(
-    c.env,
-    "Memory",
-    !body.text ? "Removed preference" : "Saved preference",
-  );
-  return c.json({ ok: true });
-});
 app.get("/api/audit", async (c) => c.json(await list(c.env, "audit")));
 app.get("/api/status", async (c) =>
   c.json({
     scheduler: await get(c.env, "system", "cron"),
     database: true,
+    services: await list(c.env, "service", 10),
     budget: await usage(c.env),
     pending: await c.env.DB.prepare(
       "SELECT count(*) AS count FROM engine_jobs WHERE state='queued'",

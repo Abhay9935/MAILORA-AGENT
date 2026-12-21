@@ -1,7 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 import { audit, get, seal, open, type Env } from "./shared";
 import { mailSchema } from "./googleMime";
-import { send } from "./google";
+import { send, reconcileSent } from "./google";
 
 type Job = { id: string; state: string; due: number; value: string | null };
 const owner = (env: Env) => env.OWNER_EMAIL || "local";
@@ -45,21 +45,30 @@ export async function enqueueSend(
 
 async function deliver(env: Env, id: string) {
   const now = Date.now();
-  if ((await get(env, "settings", "main"))?.paused) return;
+  const settings = await get(env, "settings", "main");
+  if (settings?.paused) return;
   // The claim is the point of no automatic retry. A crash after claiming is ambiguous.
   const claimed = await env.DB.prepare(
     `UPDATE engine_jobs SET state='sending',updated=?,attempts=attempts+1,lease=?
  WHERE id=? AND owner=? AND state='queued' AND due<=? AND kind='send'
- AND (SELECT count(*) FROM engine_jobs WHERE kind='send' AND state IN ('sending','sent','uncertain') AND updated>?)<20`,
+ AND (SELECT count(*) FROM engine_jobs WHERE kind='send' AND state IN ('sending','sent','uncertain') AND updated>?)<?`,
   )
-    .bind(now, now + 300000, id, owner(env), now, now - 3600000)
+    .bind(
+      now,
+      now + 300000,
+      id,
+      owner(env),
+      now,
+      now - 3600000,
+      settings?.hourlySends ?? 20,
+    )
     .run();
   if (!claimed.meta.changes) return;
   let state = "uncertain";
   try {
     const mail = await get(env, "outbox", id);
     if ((await get(env, "settings", "main"))?.paused) state = "cancelled";
-    else if (mail && (await send(env, mail)).id) state = "sent";
+    else if (mail && (await send(env, mail, undefined, id)).id) state = "sent";
   } catch {
     /* May have reached Gmail. Never resend automatically. */
   }
@@ -91,6 +100,34 @@ export async function flushOutbox(env: Env) {
     .bind(owner(env), Date.now())
     .all<Job>();
   for (const job of jobs.results) await deliver(env, job.id);
+  // A missing provider response never authorizes a retry. Only positive
+  // evidence from Sent can settle a manual delivery after the fact.
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    "UPDATE engine_jobs SET lease=? WHERE id=(SELECT id FROM engine_jobs WHERE owner=? AND kind='send' AND id LIKE 'send-%' AND state='uncertain' AND lease<=? AND updated>? ORDER BY lease LIMIT 1) RETURNING id",
+  )
+    .bind(now + 3600000, owner(env), now, now - 7 * 86400000)
+    .first<string>("id");
+  if (row) {
+    await env.DB.prepare("DELETE FROM records WHERE bucket='outbox' AND id=?")
+      .bind(row)
+      .run();
+    let confirmed = false;
+    try {
+      confirmed = await reconcileSent(env, row);
+    } catch {
+      return;
+    }
+    if (confirmed) {
+      const result = await env.DB.prepare(
+        "UPDATE engine_jobs SET state='sent',error=NULL,updated=? WHERE id=? AND state='uncertain'",
+      )
+        .bind(now, row)
+        .run();
+      if (result.meta.changes)
+        await audit(env, "Delivery confirmed in Gmail Sent", row);
+    }
+  }
 }
 
 export async function outbox(env: Env) {
@@ -124,4 +161,52 @@ export async function cancel(env: Env, id: string) {
   if (!result.meta.changes)
     throw new HTTPException(409, { message: "No queued delivery to cancel" });
   await audit(env, "Delivery cancelled", id);
+}
+
+// Follow-ups may never enter the generic send queue. Delayed jobs must be
+// reconsidered by the conversation workflow with fresh Gmail evidence.
+export async function dispatchFollowup(
+  env: Env,
+  id: string,
+  mail: { to: string; body: string; subject: string; threadId: string },
+  expected: string,
+  allowed: () => Promise<boolean>,
+): Promise<{ state: "blocked" | "uncertain" | "sent"; message?: string }> {
+  const now = Date.now();
+  const settings = await get(env, "settings", "main");
+  if (settings?.paused) return { state: "blocked" };
+  const claim = await env.DB.prepare(
+    `INSERT OR IGNORE INTO engine_jobs(id,owner,kind,priority,state,due,created,updated,max_attempts,attempts,lease)
+ SELECT ?,?,'send',5,'sending',?,?,?,1,1,?
+ WHERE (SELECT COUNT(*) FROM engine_jobs WHERE kind='send' AND state IN ('sending','sent','uncertain') AND updated>?)<?`,
+  )
+    .bind(
+      id,
+      owner(env),
+      now,
+      now,
+      now,
+      now + 300000,
+      now - 3600000,
+      settings?.hourlySends ?? 20,
+    )
+    .run();
+  if (!claim.meta.changes) return { state: "blocked" };
+  let state: "blocked" | "uncertain" | "sent" = "blocked";
+  let message: string | undefined;
+  try {
+    if (await allowed()) {
+      state = "uncertain";
+      message = (await send(env, mail, expected, id)).id;
+      if (message) state = "sent";
+    }
+  } catch {
+    /* A failure during provider dispatch may already have delivered. */
+  }
+  await env.DB.prepare(
+    "UPDATE engine_jobs SET state=?,updated=? WHERE id=? AND state='sending'",
+  )
+    .bind(state === "blocked" ? "cancelled" : state, Date.now(), id)
+    .run();
+  return { state, message };
 }

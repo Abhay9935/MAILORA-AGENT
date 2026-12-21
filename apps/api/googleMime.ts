@@ -1,3 +1,4 @@
+import { alternatives } from "./mailFormatting";
 import { z } from "zod";
 
 export function base64(data: Uint8Array) {
@@ -89,6 +90,7 @@ export const mailSchema = z.object({
     .max(180)
     .regex(/^[^\r\n]*$/),
   body: z.string().max(100000),
+  rich: z.boolean().optional(),
   threadId: z
     .string()
     .regex(/^[a-zA-Z0-9_-]+$/)
@@ -103,7 +105,12 @@ export const mailSchema = z.object({
     .max(3)
     .optional(),
 });
-export function mime(input: unknown, from: string, replyId?: string) {
+export function mime(
+  input: unknown,
+  from: string,
+  replyId?: string,
+  deliveryMessageId?: string,
+) {
   const m = mailSchema.parse(input);
   const boundary = crypto.randomUUID();
   const headers = [
@@ -122,15 +129,40 @@ export function mime(input: unknown, from: string, replyId?: string) {
     ...(replyId && /^<[^<>\s]{1,500}>$/.test(replyId)
       ? ["In-Reply-To: " + replyId, "References: " + replyId]
       : []),
+    ...(deliveryMessageId === undefined
+      ? []
+      : [
+          "Message-ID: " +
+            z
+              .string()
+              .regex(/^<mailos\.[A-Za-z0-9._-]{1,120}@mailos\.invalid>$/)
+              .parse(deliveryMessageId),
+        ]),
     "MIME-Version: 1.0",
     'Content-Type: multipart/mixed; boundary="' + boundary + '"',
     "",
     "--" + boundary,
-    "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: base64",
-    "",
-    encode(m.body).replace(/.{76}/g, "$&\r\n"),
   ];
+  const part = (type: string, content: string) =>
+    headers.push(
+      "Content-Type: " + type + "; charset=UTF-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      encode(content).replace(/.{76}/g, "$&\r\n"),
+    );
+  if (m.rich) {
+    const nested = crypto.randomUUID();
+    const { plain, html } = alternatives(m.body);
+    headers.push(
+      'Content-Type: multipart/alternative; boundary="' + nested + '"',
+      "",
+      "--" + nested,
+    );
+    part("text/plain", plain);
+    headers.push("--" + nested);
+    part("text/html", html);
+    headers.push("--" + nested + "--");
+  } else part("text/plain", m.body);
   for (const f of m.attachments || [])
     headers.push(
       "--" + boundary,

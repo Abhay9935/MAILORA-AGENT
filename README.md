@@ -2,7 +2,7 @@
 
 **Your inbox. Managed autonomously.**
 
-Single-owner development release for Gmail. The app runs locally with Cloudflare’s Worker runtime and D1. It starts with no messages, manual review and cloud inference disabled. Live deployment, real accounts and AI inference still require validation. See [coverage and gaps](FEATURES.md) before connecting private data.
+Single-owner development release for Gmail. The app runs locally with Cloudflare’s Worker runtime and D1. It starts with no messages, Assisted mode and cloud inference disabled. Live deployment, real accounts and AI inference still require validation. See [coverage and gaps](FEATURES.md) before connecting private data.
 
 ![MailOS command center before connection](docs/screens/dashboard.png)
 
@@ -32,3 +32,5 @@ Open the local address in [Deployment](DEPLOYMENT.md). Sign in using ADMIN_PASSW
 [Architecture and API](ARCHITECTURE.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Deployment and rollback](DEPLOYMENT.md) · [Test report](TEST_REPORT.md)
 
 [Mail controls](docs/mail.md) · [Agent permissions](docs/engine.md) · [Priority modes](docs/modes.md) · [Assistant and companion](docs/ai.md)
+
+[Additional mailboxes](docs/accounts.md) · [Research connectors](docs/connectors.md) · [Reply monitoring and negotiation](docs/journeys.md)

@@ -1,3 +1,4 @@
+import { personPolicy } from "./people";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -5,9 +6,11 @@ import { get, list, open, seal, type Env, type ContextEnv } from "./shared";
 import { flushOutbox, outbox, cancel } from "./engineSend";
 import {
   plan,
+  ruleSchema,
   type Item,
   type Event,
   type EngineSnapshot,
+  type Failure,
 } from "./enginePolicy";
 export type { Item, Event, EngineSnapshot } from "./enginePolicy";
 
@@ -20,13 +23,20 @@ const due = z
   .int()
   .positive()
   .max(Date.UTC(2100, 0, 1));
-const create = z.object({
+const create = z.strictObject({
+  source: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{1,128}$/)
+    .optional(),
+  rule: ruleSchema.optional(),
   kind: z.enum(["task", "workflow", "rule"]),
   title,
   detail: detail.default(""),
   due: due.nullable().default(null),
 });
-const change = z.object({
+const change = z.strictObject({
+  responsible: z.string().trim().min(1).max(200).optional(),
+  rule: ruleSchema.optional(),
   id: z.string().min(1).max(300),
   action: z.enum([
     "complete",
@@ -58,7 +68,11 @@ export function transition(
   if (action === "edit" && (item.state === "review" || item.state === "active"))
     return {
       ...item,
+      ...(item.kind === "rule" && input.rule ? { rule: input.rule } : {}),
       title: input.title ?? item.title,
+      ...(item.risk === "commitment" && input.responsible
+        ? { responsible: input.responsible }
+        : {}),
       detail: input.detail ?? item.detail,
       due: due === undefined ? item.due : due,
     };
@@ -104,7 +118,31 @@ async function record(
   ).bind(id, await seal(env, "events", id, event), event.at);
 }
 
-async function save(env: Env, item: Item, action: string, previous?: string) {
+type SavedEvent = Event & { before?: Item };
+async function save(
+  env: Env,
+  item: Item,
+  action: string,
+  previous?: string,
+  before?: Item,
+) {
+  const id = crypto.randomUUID();
+  const at = Date.now();
+  const reversible = before && action !== "undo" && action !== "wake";
+  item.revision = reversible ? id : undefined;
+  const event: SavedEvent = {
+    agent: action === "wake" ? "Scheduler" : "Owner",
+    at,
+    action,
+    result: item.state,
+    reason: item.kind + " • " + item.id,
+    source: item.source,
+    itemId: item.id,
+    revision: item.revision,
+    previous: before?.state,
+    before: reversible ? before : undefined,
+  };
+
   const value = await seal(env, "items", item.id, item);
   const stmt = previous
     ? env.DB.prepare(
@@ -144,19 +182,37 @@ async function save(env: Env, item: Item, action: string, previous?: string) {
         value,
       ),
     );
-  const [result] = await env.DB.batch([stmt, ...index]);
+
+  const log = env.DB.prepare(
+    "INSERT INTO records(bucket,id,value,at) SELECT 'events',?,?,? WHERE EXISTS (SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+  ).bind(id, await seal(env, "events", id, event), at, item.id, value);
+  const [result] = await env.DB.batch([stmt, ...index, log]);
   if (!result.meta.changes) conflict();
-  await (
-    await record(env, {
-      agent: action === "wake" ? "Scheduler" : "Owner",
-      action,
-      result: item.state,
-      reason: item.kind + " • " + item.id,
-      at: Date.now(),
-      source: item.source,
-    })
-  ).run();
 }
+app.post("/engine/undo", async (c) => {
+  const { revision } = z
+    .strictObject({ revision: z.uuid() })
+    .parse(await c.req.json());
+  const event = await get<SavedEvent>(c.env, "events", revision);
+  if (
+    !event?.before ||
+    event.revision !== revision ||
+    event.at < Date.now() - 90 * 86400000
+  )
+    conflict();
+  const id = event.before.id;
+  const old = await c.env.DB.prepare(
+    "SELECT value FROM records WHERE bucket='items' AND id=?",
+  )
+    .bind(id)
+    .first<string>("value");
+  if (!old) conflict();
+  const current = await open<Item>(c.env, "items", id, old);
+  if (current.revision !== revision) conflict();
+  const restored = { ...event.before, revision: undefined };
+  await save(c.env, restored, "undo", old, current);
+  return c.json(restored);
+});
 
 app.post("/engine", async (c) => {
   const body = z.union([change, create]).parse(await c.req.json());
@@ -169,7 +225,7 @@ app.post("/engine", async (c) => {
     if (!old) conflict();
     const item = await open<Item>(c.env, "items", body.id, old);
     const next = transition(item, body);
-    await save(c.env, next, body.action, old);
+    await save(c.env, next, body.action, old, item);
     return c.json(next);
   }
   const item: Item = {
@@ -181,20 +237,69 @@ app.post("/engine", async (c) => {
   await save(c.env, item, "create");
   return c.json(item);
 });
+app.post("/engine/recover", async (c) => {
+  const { id, updated, action } = z
+    .strictObject({
+      id: z.string().regex(/^mail-[a-zA-Z0-9_-]{1,128}$/),
+      updated: z.number().int(),
+      action: z.enum(["retry", "dismiss"]),
+    })
+    .parse(await c.req.json());
+  const env = c.env;
+  const now = Date.now();
+  const owner = env.OWNER_EMAIL || "local";
+  const retry = action === "retry";
+  if (retry && !(await get(env, "messages", id.slice(5))))
+    throw new HTTPException(409, {
+      message: "Email no longer cached. Refresh it from Gmail before retrying.",
+    });
+  const state = retry ? "queued" : "dismissed";
+  const eventId = crypto.randomUUID();
+  const event: Event = {
+    agent: "Owner",
+    action,
+    result: state,
+    source: id.slice(5),
+    reason: "Triage failure reviewed",
+    at: now,
+  };
+  const [, result] = await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO records(bucket,id,value,at) SELECT 'events',?,?,? FROM engine_jobs WHERE id=? AND owner=? AND kind='triage' AND state='failed' AND updated=?",
+    ).bind(
+      eventId,
+      await seal(env, "events", eventId, event),
+      now,
+      id,
+      owner,
+      updated,
+    ),
+    env.DB.prepare(
+      "UPDATE engine_jobs SET state=?,updated=?,due=?,attempts=CASE WHEN ? THEN 0 ELSE attempts END,lease=0,error=NULL WHERE id=? AND owner=? AND kind='triage' AND state='failed' AND updated=?",
+    ).bind(state, now, now, Number(retry), id, owner, updated),
+  ]);
+  if (!result.meta.changes) conflict();
+  return c.json({ state });
+});
 app.get("/engine", async (c) => {
   const env = c.env;
-  const [items, events, logs, counts] = await Promise.all([
+  const [items, events, logs, counts, failed] = await Promise.all([
     list<Item>(env, "items", 200),
-    list<Event>(env, "events", 150),
+    list<SavedEvent>(env, "events", 150),
     list(env, "audit", 100),
     env.DB.prepare(
       "SELECT state,COUNT(*) AS n FROM engine_jobs WHERE owner=? GROUP BY state",
     )
       .bind(env.OWNER_EMAIL || "local")
       .all<{ state: string; n: number }>(),
+    env.DB.prepare(
+      "SELECT id,updated,attempts,error FROM engine_jobs WHERE owner=? AND kind='triage' AND state='failed' ORDER BY updated DESC LIMIT 30",
+    )
+      .bind(env.OWNER_EMAIL || "local")
+      .all<Failure>(),
   ]);
   const activity: Event[] = [
-    ...events,
+    ...events.map(({ before, ...event }) => event),
     ...logs.map((l) => ({
       at: l.at,
       agent: "System",
@@ -211,7 +316,12 @@ app.get("/engine", async (c) => {
     rejections: activity.filter((e) => e.action === "reject").length,
     decisions: items.filter((i) => i.state === "review").length,
   };
-  return c.json({ items, activity, stats } satisfies EngineSnapshot);
+  return c.json({
+    items,
+    activity,
+    stats,
+    failures: failed.results,
+  } satisfies EngineSnapshot);
 });
 app.post("/engine/tick", async (c) => {
   await tick(c.env);
@@ -245,6 +355,7 @@ async function wake(env: Env, item: Pick<Item, "id">) {
   else if (latest.state === "active" && latest.kind === "workflow") {
     const proposal: Item = {
       ...latest,
+      revision: undefined,
       id: "next-" + item.id,
       kind: "attention",
       state: "review",
@@ -254,6 +365,7 @@ async function wake(env: Env, item: Pick<Item, "id">) {
     };
     const completed = await seal(env, "items", item.id, {
       ...latest,
+      revision: undefined,
       state: "completed",
     });
     const results = await env.DB.batch([
@@ -286,12 +398,13 @@ async function wake(env: Env, item: Pick<Item, "id">) {
   }
 }
 
-export async function tick(env: Env) {
+export async function tick(env: Env, includeDelivery = true) {
   const now = Date.now(),
     owner = env.OWNER_EMAIL || "local";
   if ((await get(env, "settings", "main"))?.paused) return;
-  await flushOutbox(env);
+  if (includeDelivery) await flushOutbox(env);
   const items = await list<Item>(env, "rules", 200);
+  const profile = (await get<string>(env, "modes", "active")) ?? "Personal";
   const dueItems = await env.DB.prepare(
     "SELECT id FROM records WHERE bucket='timers' AND at<=? ORDER BY at LIMIT 3",
   )
@@ -307,9 +420,9 @@ export async function tick(env: Env) {
     .bind(owner, now, now, now)
     .run();
   await env.DB.prepare(
-    "UPDATE engine_jobs SET state='failed',error='Exhausted leases' WHERE state='running' AND lease<=? AND attempts>=max_attempts",
+    "UPDATE engine_jobs SET state='failed',error='Exhausted leases' WHERE owner=? AND kind='triage' AND state='running'  AND lease<=? AND attempts>=max_attempts",
   )
-    .bind(now)
+    .bind(owner, now)
     .run();
   const jobs = await env.DB.prepare(
     `UPDATE engine_jobs SET state='running',attempts=attempts+1,lease=?,updated=? WHERE id IN (
@@ -322,17 +435,41 @@ export async function tick(env: Env) {
     try {
       const message = await get(env, "messages", id.slice(5));
       const settings = await get(env, "settings", "main");
-      if (settings?.paused) break;
+      if (settings?.paused) {
+        await env.DB.prepare(
+          "UPDATE engine_jobs SET state='queued',lease=0,attempts=attempts-1 WHERE owner=? AND kind='triage' AND state='running' AND lease=?",
+        )
+          .bind(owner, now + 120000)
+          .run();
+        break;
+      }
+      if (!message) {
+        await env.DB.prepare(
+          "UPDATE engine_jobs SET state='failed',updated=?,error='Message no longer cached' WHERE id=? AND attempts=? AND state='running'",
+        )
+          .bind(Date.now(), id, attempts)
+          .run();
+        continue;
+      }
       const statements: D1PreparedStatement[] = [];
       if (
         message &&
-        message.labels.includes("INBOX") &&
+        (message.labels.includes("INBOX") || message.labels.includes("SENT")) &&
         !message.labels.some((label: string) =>
-          ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label),
+          ["SPAM", "TRASH", "DRAFT"].includes(label),
         )
       ) {
-        const mode = settings?.mode || "Manual";
-        const decision = plan(message, items, mode, now);
+        const mode = settings?.mode || "Assisted";
+        const contact = await personPolicy(env, message);
+        const decision = plan(
+          message,
+          items,
+          mode,
+          now,
+          profile,
+          contact,
+          settings?.reviewCategories,
+        );
         const { item } = decision;
         if (item)
           statements.push(
@@ -352,6 +489,8 @@ export async function tick(env: Env) {
                 item?.state || (decision.proposed ? "shadow" : "classified"),
               reason:
                 mode +
+                (contact.vip ? " • VIP" : "") +
+                (contact.review ? " • review contact" : "") +
                 " • attempt " +
                 attempts +
                 (decision.rule ? " • rule " + decision.rule : ""),
@@ -367,11 +506,19 @@ export async function tick(env: Env) {
       );
       await env.DB.batch(statements);
     } catch {
-      await env.DB.prepare(
-        "UPDATE engine_jobs SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'queued' END,error='Processing failed',updated=?,due=? WHERE id=? AND attempts=?",
-      )
-        .bind(now, now + 60000 * 2 ** attempts, id, attempts)
-        .run();
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE engine_jobs SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'queued' END,error='Processing failed',updated=?,due=? WHERE id=? AND attempts=?",
+        ).bind(now, now + 60000 * 2 ** attempts, id, attempts),
+        await record(env, {
+          agent: "Scheduler",
+          at: Date.now(),
+          source: id.slice(5),
+          action: "triage",
+          result: "error",
+          reason: "Processing failed on attempt " + attempts,
+        }),
+      ]);
     }
   }
 }

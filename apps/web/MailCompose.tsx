@@ -1,3 +1,4 @@
+import { MailEditor } from "./MailEditor";
 import { useEffect, useState, useRef } from "react";
 import { Send } from "lucide-react";
 import { api, refresh, useData } from "./shared";
@@ -9,6 +10,9 @@ export type Draft = {
   subject: string;
   body: string;
   threadId?: string;
+  rich?: boolean;
+  files?: File[];
+  originalDraft?: string;
 };
 export const empty: Draft = { to: "", cc: "", bcc: "", subject: "", body: "" };
 export type Contact = { name: string; email: string };
@@ -46,22 +50,28 @@ export function Compose({
   close: () => void;
   notify: (text: string) => void;
 }) {
-  const [draft, set] = useState(initial);
+  const { files: initialFiles, originalDraft, ...message } = initial;
+  const [draft, set] = useState(message);
   const signature = useData<{ text: string }>("/signature");
   const [editingSignature, editSignature] = useState<string>();
   const [updating, update] = useState(false);
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>(initialFiles || []);
   const [busy, lock] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const draftId = useRef<string | undefined>(undefined);
+  const draftId = useRef<string | undefined>(originalDraft);
   const key = useRef(crypto.randomUUID());
   const [delay, setDelay] = useState("0");
   const [when, schedule] = useState("");
   const saving = useRef(false);
+  const [pendingSave, retry] = useState(0);
+  const requested = useRef(false);
   const revision = useRef(0);
   async function save() {
-    if (saving.current) return;
+    if (saving.current) {
+      requested.current = true;
+      return;
+    }
     saving.current = true;
     const current = revision.current;
     setStatus("Saving…");
@@ -77,13 +87,24 @@ export function Compose({
       setStatus("Draft not saved · " + (err as Error).message);
     } finally {
       saving.current = false;
+      if (requested.current && !originalDraft) {
+        requested.current = false;
+        retry((i) => i + 1);
+      }
     }
   }
   useEffect(() => {
-    if (busy || !draft.to || (!draft.subject && !draft.body)) return;
+    if (
+      originalDraft ||
+      !revision.current ||
+      busy ||
+      !draft.to ||
+      (!draft.subject && !draft.body)
+    )
+      return;
     const timer = setTimeout(() => void save(), 2400);
     return () => clearTimeout(timer);
-  }, [draft, busy, files]);
+  }, [draft, busy, files, pendingSave]);
   return (
     <Panel
       title="Compose message"
@@ -126,6 +147,7 @@ export function Compose({
                 draft.to,
                 draft.cc,
                 draft.bcc,
+                ...files.map((file) => "Attach " + file.name),
               ]
                 .filter(Boolean)
                 .join("\n"),
@@ -163,6 +185,12 @@ export function Compose({
           }
         }}
       >
+        {originalDraft && (
+          <small>
+            Editing a plain-text version. Saving manually replaces the Gmail
+            draft. Sending leaves the draft in Gmail.
+          </small>
+        )}
         {contacts && <Suggestions />}
         {(["to", "cc", "bcc", "subject"] as const).map((k) => (
           <label key={k}>
@@ -178,13 +206,14 @@ export function Compose({
             />
           </label>
         ))}
-        <textarea
-          aria-label="Message"
-          rows={7}
-          maxLength={100000}
-          value={draft.body}
-          placeholder="Write a message…"
-          onChange={(e) => set({ ...draft, body: e.target.value })}
+        <MailEditor
+          body={draft.body}
+          rich={!!draft.rich}
+          onChange={(body, rich) => {
+            revision.current++;
+            setStatus("");
+            set({ ...draft, body, rich });
+          }}
         />
         <details>
           <summary>Signature</summary>
@@ -247,11 +276,10 @@ export function Compose({
             type="file"
             multiple
             onChange={(e) => {
-              const selected = Array.from(e.target.files || []);
+              const selected = [...files, ...Array.from(e.target.files || [])];
+              e.target.value = "";
               if (selected.length > 3) {
-                e.target.value = "";
                 setError("Choose up to three files.");
-                setFiles([]);
               } else {
                 setFiles(selected);
                 setError("");
@@ -259,6 +287,22 @@ export function Compose({
             }}
           />
         </label>
+        {files.map((file, i) => (
+          <div className="mx-row" key={i}>
+            <strong>{file.name}</strong>
+            <small>{Math.ceil(file.size / 1024)} KB</small>
+            <button
+              type="button"
+              onClick={() => {
+                setFiles(files.filter((_, j) => i !== j));
+                revision.current++;
+                setStatus("");
+              }}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
         <div className="mx-row">
           <label>
             Delay in minutes · 0 sends now
@@ -283,7 +327,10 @@ export function Compose({
           </label>
         </div>
         <small>
-          {status || "Autosaves to Gmail with a recipient and text."}
+          {status ||
+            (originalDraft
+              ? "Use Save draft to replace the original."
+              : "Autosaves to Gmail with a recipient and text.")}
         </small>
         {(when || !!Number(delay)) && (
           <small>
@@ -297,7 +344,19 @@ export function Compose({
             <Send />
             {when || Number(delay) ? "Queue delivery" : "Send"}
           </button>
-          <button type="button" disabled={busy || !draft.to} onClick={save}>
+          <button
+            type="button"
+            disabled={busy || !draft.to}
+            onClick={() => {
+              if (
+                !originalDraft ||
+                confirm(
+                  "Replace this Gmail draft with the current text and listed files? Formatting and external changes may be lost.",
+                )
+              )
+                void save();
+            }}
+          >
             Save draft
           </button>
         </div>

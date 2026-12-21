@@ -143,3 +143,123 @@ it("checks sensitivity beyond the excerpt and disables local dispatch during pau
   await put(env, "settings", "main", { paused: false });
   expect((await post("/companion/claim", {}, token)).id).toEqual(local.id);
 });
+it("isolates contact guidance, checks feedback approval, detects stale edits and expires cached jobs", async () => {
+  const { post, env, sql } = await fixture();
+  const job = await post("/ai/ask", { mode: "rules", question: "review" });
+  const input = {
+    feedback: job.id,
+    contact: message.from,
+    text: "Use a short closing",
+  };
+  expect(await post("/memory", input)).toBe(400);
+  expect(await post("/memory", { ...input, confirmed: true })).toEqual({
+    ok: true,
+  });
+  const memory = async () =>
+    (await (await app.request("/memory", {}, env)).json()) as any[];
+  const [saved] = await memory();
+  const { personalized } = await import("../apps/api/aiMemory");
+  expect(personalized([saved], "Other <other@example.org>")).toHaveLength(0);
+  expect(personalized([saved], "Staff <staff@example.org>")[0]).toContain(
+    input.text,
+  );
+  const change = {
+    id: saved.id,
+    version: saved.version,
+    text: "Use a formal closing",
+  };
+  expect(await post("/memory", change)).toEqual({ ok: true });
+  expect(await post("/memory", change)).toBe(409);
+  await put(env, "memory", saved.id, { ...saved, expires: 1 });
+  await cleanupAI(env);
+  expect(await memory()).toEqual([]);
+  expect(sql.prepare("SELECT * FROM ai_job").get()).toBeUndefined();
+});
+it("binds semantic result ranks to authorized candidates without cloud generation", async () => {
+  const { env, post, ai } = await fixture();
+  const { token } = await post("/companion/pair", await post("/ai/pair"));
+  await post("/ai/ask", { mode: "semantic", question: "presentation" });
+  expect(await post("/companion/claim", {}, token)).toEqual({});
+  const { id, lease, semantic } = await post(
+    "/companion/claim",
+    { semantic: true },
+    token,
+  );
+  expect(semantic[1]).toContain("slides");
+  expect(await post("/companion/result", { id, lease, rank: [4] }, token)).toBe(
+    403,
+  );
+  expect(
+    await post("/companion/result", { id, lease, rank: [0] }, token),
+  ).toEqual({ ok: true });
+  const state = (await (await app.request("/ai", {}, env)).json()) as any;
+  expect(state.jobs[0].sources[0].id).toBe(message.id);
+  expect(state.jobs[0].answer).toContain("slides");
+  expect(state.jobs[0].semantic).toBeUndefined();
+  expect(ai).not.toHaveBeenCalled();
+});
+it("drafts from exactly one source, refuses mismatched Reply-To and never sends", async () => {
+  const { post, env, ai } = await fixture();
+  const ask = () =>
+    post("/ai/ask", {
+      mode: "rules",
+      question: "draft a response",
+      replyTo: message.id,
+    });
+  const draft = await ask();
+  expect(draft.reply.to).toBe(message.from);
+  expect(draft.reply.excerpt).toBe(message.body);
+  expect(draft.answer).toContain(message.subject);
+  await put(env, "messages", message.id, {
+    ...message,
+    replyTo: "other@example.org",
+  });
+  expect(await ask()).toBe(409);
+  expect(ai).not.toHaveBeenCalled();
+});
+it("requires a cached attachment, hides bytes from history and drops them after analysis", async () => {
+  const { post, env } = await fixture();
+  const { token } = await post("/companion/pair", await post("/ai/pair"));
+  const input = {
+    id: message.id,
+    attachment: "abc",
+    confirmed: true,
+    content: btoa("abc"),
+  };
+  expect(await post("/ai/document", input)).toBe(403);
+  await put(env, "messages", message.id, {
+    ...message,
+    attachments: [{ id: "abc", name: "file.txt", size: 3 }],
+  });
+  const result = await post("/ai/document", input);
+  expect(result.document).toBeUndefined();
+  expect(await post("/companion/claim", {}, token)).toEqual({});
+  const { id, lease, document } = await post(
+    "/companion/claim",
+    { documents: true },
+    token,
+  );
+  expect(document.content).toEqual(input.content);
+  expect(
+    await post("/companion/result", { id, lease, answer: "abc" }, token),
+  ).toEqual({ ok: true });
+  const status = (await (await app.request("/ai", {}, env)).json()) as any;
+  expect(status.jobs[0].document).toBeUndefined();
+  expect(status.jobs[0].documentName).toBe("file.txt");
+});
+it("answers private workspace questions with citations and without AI dispatch", async () => {
+  const { env, post, ai } = await fixture();
+  await put(env, "items", "a", {
+    kind: "commitment",
+    title: "Update slides",
+    source: "abc",
+    state: "review",
+  });
+  const answer = await post("/ai/ask", {
+    question: "Show pending commitments",
+    mode: "rules",
+  });
+  expect(answer.answer).toContain("Update slides · unconfirmed [1]");
+  expect(answer.sources[0].id).toBe("abc");
+  expect(ai).not.toHaveBeenCalled();
+});

@@ -154,3 +154,122 @@ it("holds paused delivery, cancels queued mail, never retries uncertain delivery
   expect(duplicate.state).toBe("uncertain");
   expect(send).toHaveBeenCalledTimes(1);
 });
+it("only undoes the newest local change and rebuilds the active-rule index", async () => {
+  const { env } = setup();
+  const request = (body: object, path = "/engine") =>
+    app.request(path, { method: "POST", body: JSON.stringify(body) }, env);
+  const created = (await (
+    await request({ kind: "rule", title: "invoice", detail: "Review" })
+  ).json()) as Item;
+  const edited = (await (
+    await request({ id: created.id, action: "edit", detail: "Verify" })
+  ).json()) as Item;
+  const paused = (await (
+    await request({ id: created.id, action: "pause" })
+  ).json()) as Item;
+  expect(await list(env, "rules")).toHaveLength(0);
+  const undo = (revision?: string) => request({ revision }, "/engine/undo");
+  expect((await undo(edited.revision)).status).toBe(409);
+  expect((await undo(paused.revision)).status).toBe(200);
+  expect((await list<Item>(env, "rules"))[0]).toMatchObject({
+    detail: "Verify",
+    state: "active",
+  });
+  expect((await undo(paused.revision)).status).toBe(409);
+  const data = (await (await app.request("/engine", {}, env)).json()) as {
+    activity: object[];
+  };
+  expect(data.activity.some((e) => "before" in e)).toBe(false);
+});
+it("surfaces expired triage leases and restricts manual retry to failed triage", async () => {
+  const { db, env } = setup();
+  await put(env, "messages", msg.id, msg);
+  await tick(env);
+  db.exec("UPDATE engine_jobs SET state='running',attempts=4,lease=0");
+  await tick(env);
+  const { failures } = (await (
+    await app.request("/engine", {}, env)
+  ).json()) as { failures: { id: string; updated: number }[] };
+  expect(failures).toHaveLength(1);
+  const { id, updated } = failures[0];
+  const retry = () =>
+    app.request(
+      "/engine/recover",
+      {
+        method: "POST",
+        body: JSON.stringify({ id, updated, action: "retry" }),
+      },
+      env,
+    );
+  expect((await retry()).status).toBe(200);
+  expect((await retry()).status).toBe(409);
+  await tick(env);
+  expect(
+    db.prepare("SELECT attempts,state FROM engine_jobs").get(),
+  ).toMatchObject({ attempts: 1, state: "done" });
+  db.exec(
+    "UPDATE engine_jobs SET state='failed',kind='send',updated=" + updated,
+  );
+  expect((await retry()).status).toBe(409);
+});
+it("enforces the owner cap across send claims and category review rules", async () => {
+  const { env } = setup();
+  await put(env, "settings", "main", { hourlySends: 1 });
+  vi.mocked(send).mockResolvedValue({ id: "known" });
+  const one = await enqueueSend(env, mail, "one", Date.now());
+  const two = await enqueueSend(env, mail, "two", Date.now());
+  expect([one.state, two.state]).toEqual(["sent", "queued"]);
+  expect(
+    plan(msg, [], "Autonomous", Date.now(), "Personal", undefined, ["task"])
+      .item?.state,
+  ).toBe("review");
+});
+import { localClock, publishBrief } from "../apps/api/briefing";
+it("creates one dashboard snapshot per local day after the requested time", async () => {
+  const { env } = setup();
+  const time = Date.parse("2026-06-01T02:30:00Z");
+  expect(localClock(time, "Asia/Kolkata")).toEqual({
+    day: "2026-06-01",
+    time: "08:00",
+  });
+  await put(env, "settings", "brief", {
+    time: "08:00",
+    zone: "Asia/Kolkata",
+    enabled: true,
+  });
+  await publishBrief(env, time - 1);
+  expect(await list(env, "brief")).toHaveLength(0);
+  await publishBrief(env, time);
+  await publishBrief(env, time + 60000);
+  expect(await list(env, "brief")).toMatchObject([{ at: time }]);
+});
+it("keeps outgoing commitments tentative and ignores quoted promises", async () => {
+  const original = {
+    ...msg,
+    labels: ["SENT"],
+    body: "I’ll send the revised proposal tomorrow.",
+  };
+  const item = plan(original, [], "Autonomous").item!;
+  expect(item).toMatchObject({
+    kind: "commitment",
+    state: "review",
+    responsible: "You",
+  });
+  const edited = transition(item, {
+    id: item.id,
+    action: "edit",
+    responsible: "Project team",
+  });
+  expect(transition(edited, { id: item.id, action: "approve" })).toMatchObject({
+    risk: "commitment",
+    responsible: "Project team",
+    kind: "task",
+  });
+  expect(
+    plan(
+      { ...original, body: "Thanks\n> I will send yesterday’s notes" },
+      [],
+      "Autonomous",
+    ).item,
+  ).toBeUndefined();
+});
