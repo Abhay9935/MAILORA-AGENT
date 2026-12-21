@@ -1,6 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
 import { randomUUID } from "node:crypto";
 
 test("owner can persist, complete and review a task on mobile", async ({
@@ -9,7 +7,7 @@ test("owner can persist, complete and review a task on mobile", async ({
   const title = "Assignment " + randomUUID();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#Tasks");
-  const password = parseEnv(readFileSync(".dev.vars", "utf8")).ADMIN_PASSWORD;
+  const password = process.env.TEST_PASSWORD!;
   await page.getByLabel("Owner password", { exact: true }).fill(password);
   await page.getByText("Unlock workspace", { exact: true }).click();
   const button = (name: string) =>

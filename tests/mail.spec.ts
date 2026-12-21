@@ -1,6 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
 
 test("untrusted markup stays inert while viewing and replying to mail", async ({
   page,
@@ -33,7 +31,7 @@ test("untrusted markup stays inert while viewing and replying to mail", async ({
     }),
   );
   await page.goto("/#Smart%20Inbox");
-  const password = parseEnv(readFileSync(".dev.vars", "utf8")).ADMIN_PASSWORD;
+  const password = process.env.TEST_PASSWORD!;
   await page.getByLabel("Owner password", { exact: true }).fill(password);
   await page.getByText("Unlock workspace", { exact: true }).click();
   await page.getByText("Review fixture", { exact: false }).first().click();
