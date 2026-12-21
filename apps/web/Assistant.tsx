@@ -20,7 +20,9 @@ type Memory = {
   feedback?: string;
 };
 import { DraftReview, type Reply } from "./AssistantDraft";
+import { AttachmentForm, DocumentTask } from "./AssistantDocument";
 type Job = {
+  documentName?: string;
   reply?: Reply;
   id: string;
   state: string;
@@ -464,6 +466,7 @@ function Chat() {
           )}
         </details>
       )}
+      {data?.paired && <AttachmentForm queued={() => query.refetch()} />}
       {!!data?.jobs.length && (
         <div className="flex items-center justify-between">
           <h3>Last 24 hours</h3>
@@ -488,7 +491,9 @@ function Chat() {
                     ? "Acknowledgment template"
                     : "Source excerpts",
                   cloud: "Workers AI",
-                  local: "Local Ollama",
+                  local: j.documentName
+                    ? "Local document report"
+                    : "Local Ollama",
                   queued: "Waiting for local companion",
                   running: "Processing locally",
                   failed: "Local attempts exhausted. Try again.",
@@ -501,6 +506,9 @@ function Chat() {
             <DraftReview reply={j.reply} answer={j.answer} />
           ) : (
             <div className="whitespace-pre-wrap">{j.answer}</div>
+          )}
+          {j.documentName && j.answer && (
+            <DocumentTask name={j.documentName} answer={j.answer} />
           )}
           {j.sources.map((s, i) => (
             <div

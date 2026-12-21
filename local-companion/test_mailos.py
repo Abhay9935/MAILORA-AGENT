@@ -40,3 +40,14 @@ def test_semantic_cosine(monkeypatch):
         return {"embeddings": [[1, 0], [100, 9999], [0.1, 0]]}
     monkeypatch.setattr(mailos, "request", fake)
     assert mailos.semantic_search(["development", "kitchen", "engineering"]) == [1, 0]
+
+
+def test_document_report():
+    import base64
+    doc = {"content": base64.b64encode(b"Submit proposal. Due 2027-02-01.").decode(),
+           "suffix": ".txt", "search": "proposal"}
+    result = mailos.document_report(doc)
+    assert "Deadlines\nDue 2027-02-01." in result
+    assert "Matches\nSubmit proposal." in result
+    with pytest.raises(ValueError):
+        mailos.document_report({**doc, "suffix": "../secret"})
