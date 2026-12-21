@@ -191,3 +191,33 @@ describe("live metadata gated delivery", () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+it("tracks exact minor-unit negotiation limits without authorizing delivery", async () => {
+  const { env } = setup();
+  const create = await post(env, "/quotes", {
+    title: "Office supplies",
+    side: "buy",
+    currency: "INR",
+    quote: 1025,
+    limit: 1000,
+  });
+  expect(create.status).toBe(200);
+  const deal = (await create.json()) as {
+    id: string;
+    revision: number;
+    review: boolean;
+    excess: number;
+  };
+  expect(deal.review).toBe(true);
+  expect(deal.excess).toBe(25);
+  const update = {
+    action: "quote",
+    id: deal.id,
+    revision: deal.revision,
+    quote: 1000,
+  };
+  expect((await post(env, "/quotes", update)).status).toBe(200);
+  expect((await post(env, "/quotes", update)).status).toBe(409);
+  const response = await app.request("/journeys/quotes", {}, env);
+  expect(await response.json()).toMatchObject([{ review: false, excess: 0 }]);
+  expect(send).not.toHaveBeenCalled();
+});
