@@ -1,6 +1,6 @@
 # Google setup and verification
 
-This implementation targets one owner and one Google mailbox per installation. Use a fresh database for each owner. Never change the owner on a populated deployment. A separate OAuth grant per mailbox, multi-user isolation and a unified multi-account inbox are future work.
+This implementation targets one owner and one primary Google mailbox per installation. Use a fresh database for each owner. Never change the owner on a populated deployment. For separate read-only OAuth grants see [Additional accounts](accounts.md).
 
 ## Before connecting private data
 
