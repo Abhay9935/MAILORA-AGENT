@@ -19,7 +19,9 @@ type Memory = {
   expires?: number;
   feedback?: string;
 };
+import { DraftReview, type Reply } from "./AssistantDraft";
 type Job = {
+  reply?: Reply;
   id: string;
   state: string;
   question: string;
@@ -226,6 +228,7 @@ function Chat() {
   const [question, write] = useState(
     () => sessionStorage.getItem("mailosQuestion") || "",
   );
+  const [target, setTarget] = useState<{ id: string; subject: string }>();
   const [mode, choose] = useState("rules");
   const [consent, agree] = useState(false);
   const [code, display] = useState("");
@@ -258,9 +261,12 @@ function Chat() {
     try {
       const result = await api(
         "/ai/" + action,
-        action === "ask" ? { question, mode, consent: cloud && consent } : {},
+        action === "ask"
+          ? { question, mode, consent: cloud && consent, replyTo: target?.id }
+          : {},
       );
       if (action === "ask") {
+        setTarget(undefined);
         write("");
         agree(false);
       }
@@ -328,6 +334,22 @@ function Chat() {
           Search the latest 100 cached messages. Review the sources before using
           a draft or recommendation. The assistant cannot send mail.
         </p>
+        {target && (
+          <div className="flex justify-between gap-2 items-center">
+            <strong>Draft reply · {target.subject}</strong>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                setTarget(undefined);
+                write("");
+                agree(false);
+              }}
+            >
+              Cancel reply
+            </button>
+          </div>
+        )}
         <textarea
           required
           rows={3}
@@ -346,11 +368,15 @@ function Chat() {
               agree(false);
             }}
           >
-            <option value="rules">Excerpts only</option>
+            <option value="rules">
+              {target ? "Acknowledgment template" : "Excerpts only"}
+            </option>
             {data?.paired && (
               <>
                 <option value="local">Local Ollama</option>
-                <option value="semantic">Local semantic search</option>
+                {!target && (
+                  <option value="semantic">Local semantic search</option>
+                )}
               </>
             )}
             {data?.cloud && settings.data?.cloudAI && (
@@ -371,7 +397,7 @@ function Chat() {
             disabled={!data || busy || !question.trim() || (cloud && !consent)}
           >
             <ArrowUp size={17} />
-            {busy ? "Working…" : "Ask"}
+            {busy ? "Working…" : target ? "Draft reply" : "Ask"}
           </button>
         </div>
         {mode === "semantic" && (
@@ -458,7 +484,9 @@ function Chat() {
             {
               (
                 {
-                  rules: "Source excerpts",
+                  rules: j.reply
+                    ? "Acknowledgment template"
+                    : "Source excerpts",
                   cloud: "Workers AI",
                   local: "Local Ollama",
                   queued: "Waiting for local companion",
@@ -469,14 +497,38 @@ function Chat() {
             }
           </small>
           <h3>{j.question}</h3>
-          <div className="whitespace-pre-wrap">{j.answer}</div>
+          {j.reply && j.answer ? (
+            <DraftReview reply={j.reply} answer={j.answer} />
+          ) : (
+            <div className="whitespace-pre-wrap">{j.answer}</div>
+          )}
           {j.sources.map((s, i) => (
-            <a
+            <div
               key={s.id}
-              href={"#Smart%20Inbox?message=" + encodeURIComponent(s.id)}
+              className="flex flex-wrap gap-2 items-center justify-between"
             >
-              [{i + 1}] {s.subject || "No subject"}
-            </a>
+              <a href={"#Smart%20Inbox?message=" + encodeURIComponent(s.id)}>
+                [{i + 1}] {s.subject || "No subject"}
+              </a>
+              {!j.reply && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setTarget(s);
+                    agree(false);
+                    if (mode === "semantic") choose("rules");
+                    write("Draft a concise response without commitments.");
+                    document
+                      .querySelector<HTMLTextAreaElement>(
+                        'textarea[aria-label="Question"]',
+                      )
+                      ?.focus();
+                  }}
+                >
+                  Draft reply
+                </button>
+              )}
+            </div>
           ))}
           {j.answer && (
             <details>

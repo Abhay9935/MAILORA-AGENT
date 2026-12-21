@@ -100,3 +100,7 @@ Global guidance applies across queries. When a search returns one source, the as
 ### Local semantic retrieval
 
 Update the companion, run `ollama pull nomic-embed-text:latest` alongside the configured chat model, then choose Local semantic search. This queues the question and up to 24 recent subject and body snippets for the paired computer. The device sends only ranked positions back after cosine comparison. Embeddings are computed on demand and stay in memory. The Worker validates distinct in-range positions and renders the top five source excerpts without generated claims. Searches may return weak matches. If the model is missing, install it before retrying failed requests. Tests mock the embedding API and check numeric ranking and authorization separately.
+
+### Reviewing a suggested reply
+
+Choose Draft reply beside an assistant source. This restricts context to that message and relevant preferences. Choose the acknowledgment template for deterministic processing or an eligible inference provider. The assistant refuses mismatched Reply-To addresses and sent, draft, spam and trashed messages. Sender identity remains unverified. Compare the reply against the original, edit the body and explicitly confirm saving it to Gmail drafts. This flow cannot send email. Unsaved edits are not persisted. Reopening the page and saving again may create another Gmail draft.

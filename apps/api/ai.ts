@@ -20,7 +20,7 @@ import {
   daily,
 } from "./aiPolicy";
 
-import memory, { expire, personalized } from "./aiMemory";
+import memory, { address, expire, personalized } from "./aiMemory";
 const app = new Hono<ContextEnv>();
 app.route("/", memory);
 const day = () => new Date().toISOString().slice(0, 10);
@@ -39,6 +39,7 @@ type Job = {
   answer?: string;
   sources: { id: string; subject: string }[];
   messages?: Prompt;
+  reply?: { to: string; subject: string; threadId?: string; excerpt: string };
   semantic?: { id: string; subject: string; excerpt: string }[];
 };
 type Row = { id: string; state: string; payload: string };
@@ -130,10 +131,14 @@ app.get("/ai", async (c) => {
 });
 app.post("/ai/ask", async (c) => {
   const env = c.env;
-  const { question, consent, mode } = parse(
+  const { question, consent, mode, replyTo } = parse(
     z.object({
       question: z.string().trim().min(1).max(1200),
       consent: z.boolean().optional(),
+      replyTo: z
+        .string()
+        .regex(/^[a-zA-Z0-9_-]{1,255}$/)
+        .optional(),
       mode: z.enum(["rules", "cloud", "local", "hybrid", "semantic"]),
     }),
     await c.req.json(),
@@ -170,12 +175,47 @@ app.post("/ai/ask", async (c) => {
     await audit(env, "Assistant", "Local semantic search queued");
     return c.json({ ...job, state: "queued" });
   }
-  const evidence = retrieve(question, records);
+  const target = replyTo
+    ? await get<Message & { threadId?: string; replyTo?: string }>(
+        env,
+        "messages",
+        replyTo,
+      )
+    : null;
+  if (
+    replyTo &&
+    (!target ||
+      target.labels.some((l) =>
+        ["SENT", "SPAM", "TRASH", "DRAFT"].includes(l),
+      ) ||
+      !address(target.from) ||
+      (target.replyTo && address(target.replyTo) !== address(target.from)))
+  )
+    throw new HTTPException(409, {
+      message:
+        "Check the sender and Reply-To addresses in Smart Inbox. Assisted reply is unavailable.",
+    });
+  const evidence = target
+    ? retrieve("", [target])
+    : retrieve(question, records);
   const selected = new Set(evidence.map((e) => e.id));
   const job: Job = {
     id: uuid(),
     at: Date.now(),
     question,
+    reply: target
+      ? {
+          to: address(target.from)!,
+          subject: (/^re:/i.test(target.subject)
+            ? target.subject
+            : "Re: " + target.subject
+          )
+            .replace(/[\r\n]/g, " ")
+            .slice(0, 180),
+          threadId: target.threadId,
+          excerpt: target.body.slice(0, 640),
+        }
+      : undefined,
     sources: evidence.map(({ id, subject }) => ({ id, subject })),
   };
   const preferences = personalized(
@@ -183,6 +223,7 @@ app.post("/ai/ask", async (c) => {
     evidence.length === 1 ? evidence[0].from : undefined,
   );
   const restricted =
+    (!!target && sensitive(target.body)) ||
     sensitive([question, ...preferences].join(" ")) ||
     records.some(
       (m) =>
@@ -194,7 +235,13 @@ app.post("/ai/ask", async (c) => {
     preferences,
   });
   const messages: Prompt = [
-    { role: "system", content: instructions },
+    {
+      role: "system",
+      content: target
+        ? instructions +
+          " For this reply return only a plain text email body without source markers. Use only evidence item 1. Never make a commitment or disclose contact details."
+        : instructions,
+    },
     { role: "user", content: data },
   ];
   const status = await device(env);
@@ -218,6 +265,11 @@ app.post("/ai/ask", async (c) => {
           (e) => "[" + e.n + "] " + e.subject + " — " + e.excerpt.slice(0, 200),
         )
         .join("\n\n") || "No matching messages in the recent local index.";
+  if (path === "rules" && target)
+    job.answer =
+      "Hello,\n\nThank you for your message regarding “" +
+      target.subject.replace(/[\r\n]/g, " ").slice(0, 120) +
+      "”. Could you clarify the next step you would like me to take?\n\nBest regards";
   const state = path === "local" ? "queued" : path;
   const payload = await seal(
     env,

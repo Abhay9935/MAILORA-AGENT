@@ -193,3 +193,22 @@ it("binds semantic result ranks to authorized candidates without cloud generatio
   expect(state.jobs[0].semantic).toBeUndefined();
   expect(ai).not.toHaveBeenCalled();
 });
+it("drafts from exactly one source, refuses mismatched Reply-To and never sends", async () => {
+  const { post, env, ai } = await fixture();
+  const ask = () =>
+    post("/ai/ask", {
+      mode: "rules",
+      question: "draft a response",
+      replyTo: message.id,
+    });
+  const draft = await ask();
+  expect(draft.reply.to).toBe(message.from);
+  expect(draft.reply.excerpt).toBe(message.body);
+  expect(draft.answer).toContain(message.subject);
+  await put(env, "messages", message.id, {
+    ...message,
+    replyTo: "other@example.org",
+  });
+  expect(await ask()).toBe(409);
+  expect(ai).not.toHaveBeenCalled();
+});
