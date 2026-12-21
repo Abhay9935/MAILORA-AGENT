@@ -14,12 +14,12 @@ import {
   Route,
   Workflow,
 } from "lucide-react";
-import type { Item } from "../api/enginePolicy";
+import { ruleSchema, type Rule, type Item } from "../api/enginePolicy";
 import { api, refresh } from "./shared";
 import { Source, when } from "./WorkHistory";
 import { Panel } from "./MailUtils";
 import "./Mail.css";
-import { ParseRule, RulePreview } from "./WorkRules";
+import { Options, ParseRule, RulePreview } from "./WorkRules";
 import "./Work.css";
 
 const queues = {
@@ -89,6 +89,7 @@ function Form({
   const rule = kind === "rule",
     workflow = kind === "workflow",
     snooze = type === "snooze";
+  const [options, change] = useState<Rule>(item?.rule ?? {});
   const [title, setTitle] = useState(item?.title ?? "");
   const [detail, setDetail] = useState(item?.detail ?? "");
   const [date, setDate] = useState(
@@ -105,10 +106,14 @@ function Form({
         i.id !== item?.id &&
         i.kind === "rule" &&
         !terminal.has(i.state) &&
-        i.title.toLowerCase() === title.trim().toLowerCase(),
+        i.title.toLowerCase() === title.trim().toLowerCase() &&
+        JSON.stringify(ruleSchema.parse(i.rule ?? {})) ===
+          JSON.stringify(ruleSchema.safeParse(options).data),
     );
+  const invalid = rule && !ruleSchema.safeParse(options).success;
   const valid =
-    snooze || Boolean(title.trim() && (!rule || detail.trim()) && !duplicate);
+    snooze ||
+    Boolean(title.trim() && (!rule || detail.trim()) && !duplicate && !invalid);
   const heading = snooze
     ? "Snooze reminder"
     : (item ? "Edit " : "New ") + (rule ? "automation" : (item?.kind ?? kind));
@@ -129,7 +134,12 @@ function Form({
             save({ action: "snooze", id: item!.id, due });
             return;
           }
-          const fields = { title: title.trim(), detail: detail.trim(), due };
+          const fields = {
+            ...(rule ? { rule: options } : {}),
+            title: title.trim(),
+            detail: detail.trim(),
+            due,
+          };
           save(
             item
               ? { id: item.id, action: "edit", ...fields }
@@ -177,7 +187,7 @@ function Form({
             {rule && (
               <p role="status">
                 {duplicate
-                  ? "A rule already uses this keyword. Edit the existing rule or choose another keyword."
+                  ? "An identical rule already uses these settings. Edit the existing rule or choose another keyword."
                   : valid
                     ? "Matching “" +
                       title.trim() +
@@ -189,8 +199,13 @@ function Form({
             )}
           </>
         )}
+        {rule && !snooze && <Options value={options} change={change} />}
+        {invalid && (
+          <p role="alert">Check the address, conditions and time range.</p>
+        )}
         {rule && valid && !snooze && (
           <RulePreview
+            ruleOptions={options}
             title={title.trim()}
             detail={detail.trim()}
             others={items.filter((i) => i.id !== item?.id)}
@@ -259,7 +274,7 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
   const rows = selectable.filter(
     (i) =>
       (tab === "History" ? terminal.has(i.state) : !terminal.has(i.state)) &&
-      (i.title + " " + i.detail)
+      (i.title + " " + i.detail + " " + (i.tag ?? ""))
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
   );
@@ -358,11 +373,27 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
                   · {when(due)}
                 </time>
               )}
+              {item.tag && <span className="wk-status">#{item.tag}</span>}
+              {item.risk && <span className="wk-status">{item.risk}</span>}
               <Source id={source} />
             </div>
             <h2>
               {kind === "rule" ? "Subject contains “" + title + "”" : title}
             </h2>
+            {item.rule && Object.keys(item.rule).length > 0 && (
+              <p>
+                {Object.entries(item.rule)
+                  .map(
+                    ([k, v]) =>
+                      k +
+                      " · " +
+                      (["after", "before"].includes(k)
+                        ? when(Number(v))
+                        : String(v)),
+                  )
+                  .join("  /  ")}
+              </p>
+            )}
             {detail && (
               <p>
                 {kind === "rule" ? "Propose task · " : ""}
