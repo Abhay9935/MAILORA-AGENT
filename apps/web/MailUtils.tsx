@@ -64,8 +64,16 @@ export function utcTime(wall: string, zone: string) {
   throw Error("This time does not exist in the selected time zone.");
 }
 
+// Treat display names as untrusted. Only accept plain addresses or a
+// single explicit bracketed mailbox per entry. Leave complex syntax to review.
 export function addresses(text: string) {
-  return [
-    ...new Set(text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || []),
-  ];
+  const entries = text.replace(/"(?:[^"\\]|\\.)*"/g, "").split(",");
+  const result = new Set<string>();
+  for (const entry of entries) {
+    const trimmed = entry.trim();
+    const candidate = trimmed.match(/^[^<>]*<([^<>]+)>$/)?.[1] ?? trimmed;
+    if (/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(candidate))
+      result.add(candidate);
+  }
+  return [...result];
 }
