@@ -159,12 +159,12 @@ app.get("/api/status", async (c) =>
     scheduler: await get(c.env, "system", "cron"),
     database: true,
     pending: await c.env.DB.prepare(
-      "SELECT count(*) FROM engine_jobs WHERE state='queued'",
+      "SELECT count(*) AS count FROM engine_jobs WHERE state='queued'",
     ).first("count"),
   }),
 );
 app.post("/api/erase", async (c) => {
-  const { confirm } = await c.req.json();
+  const { confirm } = z.object({confirm:z.literal("ERASE")}).parse(await c.req.json());
   if (
     confirm !== "ERASE" ||
     !(await get(c.env, "settings", "main"))?.paused ||

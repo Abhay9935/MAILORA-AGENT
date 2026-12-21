@@ -34,6 +34,7 @@ if (publish) {
     GOOGLE_CLIENT_SECRET: z.string().min(1),
     ADMIN_PASSWORD: z.string().min(16),
     KEY: z.base64().refine((key) => Buffer.from(key, "base64").length === 32),
+    GOOGLE_POLICY_REVIEWED: z.literal("true"),
     AI_TERMS_VERIFIED: z.enum(["yes", "no"]),
   });
   let secrets;
