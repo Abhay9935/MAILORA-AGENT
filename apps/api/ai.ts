@@ -20,7 +20,9 @@ import {
   daily,
 } from "./aiPolicy";
 
+import memory, { expire, personalized } from "./aiMemory";
 const app = new Hono<ContextEnv>();
+app.route("/", memory);
 const day = () => new Date().toISOString().slice(0, 10);
 const uuid = () => crypto.randomUUID();
 const digest = async (token: string) =>
@@ -61,6 +63,7 @@ async function device(env: Env) {
   return { online: !!row && row.heartbeat > Date.now() - 90000, paired: !!row };
 }
 async function clean(env: Env) {
+  const preferences = await expire(env);
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM ai_job WHERE at<?").bind(now - 86400000),
@@ -68,6 +71,7 @@ async function clean(env: Env) {
       "UPDATE ai_job SET state='failed' WHERE state='running' AND until_ms<? AND attempts>=3",
     ).bind(now),
   ]);
+  return preferences;
 }
 const verified = (env: Env) => !!env.AI && env.AI_TERMS_VERIFIED === "yes";
 async function cloudAnswer(env: Env, messages: Prompt) {
@@ -133,7 +137,7 @@ app.post("/ai/ask", async (c) => {
     }),
     await c.req.json(),
   );
-  await clean(env);
+  const allPreferences = await clean(env);
   const records = await list<Message>(env, "messages", 100);
   const evidence = retrieve(question, records);
   const selected = new Set(evidence.map((e) => e.id));
@@ -143,8 +147,9 @@ app.post("/ai/ask", async (c) => {
     question,
     sources: evidence.map(({ id, subject }) => ({ id, subject })),
   };
-  const preferences = (await list<{ text: string }>(env, "memory", 8)).map(
-    (m) => m.text.slice(0, 180),
+  const preferences = personalized(
+    allPreferences,
+    evidence.length === 1 ? evidence[0].from : undefined,
   );
   const restricted =
     sensitive([question, ...preferences].join(" ")) ||

@@ -143,3 +143,35 @@ it("checks sensitivity beyond the excerpt and disables local dispatch during pau
   await put(env, "settings", "main", { paused: false });
   expect((await post("/companion/claim", {}, token)).id).toEqual(local.id);
 });
+it("isolates contact guidance, checks feedback approval, detects stale edits and expires cached jobs", async () => {
+  const { post, env, sql } = await fixture();
+  const job = await post("/ai/ask", { mode: "rules", question: "review" });
+  const input = {
+    feedback: job.id,
+    contact: message.from,
+    text: "Use a short closing",
+  };
+  expect(await post("/memory", input)).toBe(400);
+  expect(await post("/memory", { ...input, confirmed: true })).toEqual({
+    ok: true,
+  });
+  const memory = async () =>
+    (await (await app.request("/memory", {}, env)).json()) as any[];
+  const [saved] = await memory();
+  const { personalized } = await import("../apps/api/aiMemory");
+  expect(personalized([saved], "Other <other@example.org>")).toHaveLength(0);
+  expect(personalized([saved], "Staff <staff@example.org>")[0]).toContain(
+    input.text,
+  );
+  const change = {
+    id: saved.id,
+    version: saved.version,
+    text: "Use a formal closing",
+  };
+  expect(await post("/memory", change)).toEqual({ ok: true });
+  expect(await post("/memory", change)).toBe(409);
+  await put(env, "memory", saved.id, { ...saved, expires: 1 });
+  await cleanupAI(env);
+  expect(await memory()).toEqual([]);
+  expect(sql.prepare("SELECT * FROM ai_job").get()).toBeUndefined();
+});
