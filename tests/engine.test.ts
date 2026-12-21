@@ -224,3 +224,22 @@ it("enforces the owner cap across send claims and category review rules", async 
       .item?.state,
   ).toBe("review");
 });
+import { localClock, publishBrief } from "../apps/api/briefing";
+it("creates one dashboard snapshot per local day after the requested time", async () => {
+  const { env } = setup();
+  const time = Date.parse("2026-06-01T02:30:00Z");
+  expect(localClock(time, "Asia/Kolkata")).toEqual({
+    day: "2026-06-01",
+    time: "08:00",
+  });
+  await put(env, "settings", "brief", {
+    time: "08:00",
+    zone: "Asia/Kolkata",
+    enabled: true,
+  });
+  await publishBrief(env, time - 1);
+  expect(await list(env, "brief")).toHaveLength(0);
+  await publishBrief(env, time);
+  await publishBrief(env, time + 60000);
+  expect(await list(env, "brief")).toMatchObject([{ at: time }]);
+});
