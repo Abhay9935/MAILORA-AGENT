@@ -1,3 +1,4 @@
+import { usage } from "./budget";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
@@ -158,6 +159,7 @@ app.get("/api/status", async (c) =>
   c.json({
     scheduler: await get(c.env, "system", "cron"),
     database: true,
+    budget: await usage(c.env),
     pending: await c.env.DB.prepare(
       "SELECT count(*) AS count FROM engine_jobs WHERE state='queued'",
     ).first("count"),

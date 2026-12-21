@@ -1,3 +1,4 @@
+import { meter, usage } from "./budget";
 import app from "./core";
 import google, { sync } from "./google";
 import ai, { cleanupAI } from "./ai";
@@ -8,29 +9,47 @@ app.route("/api", ai);
 app.route("/api", engine);
 app.notFound((c) => c.json({ error: "Unknown endpoint" }, 404));
 export default {
-  fetch: app.fetch,
-  async scheduled(_event: ScheduledController, env: Env) {
-    const at = Date.now();
-    const failed: string[] = [];
-    if (!(await get(env, "settings", "main"))?.paused) {
-      for (const [name, run] of [
-        ["sync", sync],
-        ["engine", tick],
-      ] as const) {
-        try {
-          await run(env);
-        } catch {
-          failed.push(name);
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const m = meter(env);
+    try {
+      return await app.fetch(request, m.env, ctx);
+    } finally {
+      ctx.waitUntil(m.record(false));
+    }
+  },
+  async scheduled(
+    _event: ScheduledController,
+    raw: Env,
+    ctx: ExecutionContext,
+  ) {
+    const m = meter(raw);
+    const env = m.env;
+    try {
+      const at = Date.now();
+      const failed: string[] = [];
+      const { defer } = await usage(env);
+      if (!defer && !(await get(env, "settings", "main"))?.paused) {
+        for (const [name, run] of [
+          ["sync", sync],
+          ["engine", tick],
+        ] as const) {
+          try {
+            await run(env);
+          } catch {
+            failed.push(name);
+          }
         }
       }
+      await cleanupAI(env);
+      await put(env, "system", "cron", { at, failed, defer });
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM attempts WHERE expires<?").bind(at),
+        env.DB.prepare(
+          "DELETE FROM records WHERE (bucket='session' AND at<?) OR (bucket IN ('audit','events') AND at<?)",
+        ).bind(at - 43200000, at - 90 * 86400000),
+      ]);
+    } finally {
+      ctx.waitUntil(m.record(true));
     }
-    await cleanupAI(env);
-    await put(env, "system", "cron", { at, failed });
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM attempts WHERE expires<?").bind(at),
-      env.DB.prepare(
-        "DELETE FROM records WHERE (bucket='session' AND at<?) OR (bucket IN ('audit','events') AND at<?)",
-      ).bind(at - 43200000, at - 90 * 86400000),
-    ]);
   },
 };
