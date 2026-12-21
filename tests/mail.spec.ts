@@ -38,9 +38,9 @@ test("untrusted markup stays inert while viewing and replying to mail", async ({
   await expect(page.locator(".mx-body")).toHaveText(unsafe);
   await expect(page.locator(".mx-body img")).toHaveCount(0);
   await page.getByRole("button", { name: "Reply", exact: true }).click();
-  await expect(page.getByRole("dialog").locator("input[required]")).toHaveValue(
-    "person@example.com",
-  );
+  await expect(
+    page.getByRole("dialog").locator("input[type=email][required]"),
+  ).toHaveValue("person@example.com");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
