@@ -68,7 +68,7 @@ python3 -m venv /tmp/ai-venv
 /tmp/ai-venv/bin/python -m pytest -q local-companion
 ```
 
-Tests use SQLite and mocked provider responses. Live inference, macOS login, and provider compliance need separate verification. The paired service supports chat generation only. Document analysis is a separate offline command. Embeddings, Whisper, streaming and general-purpose workflow execution are outside this implementation.
+Tests use SQLite and mocked provider responses. Live inference, macOS login, and provider compliance need separate verification. The paired service supports chat generation only. Document analysis is a separate offline command. Whisper, streaming and general-purpose workflow execution are outside this implementation.
 
 ## Preferences and voice
 
@@ -96,3 +96,7 @@ The document tests exercise actual PDF text extraction and rasterized OCR of a g
 ### Sender profiles and feedback
 
 Global guidance applies across queries. When a search returns one source, the assistant prioritizes guidance for its exact sender address. A sender string is unverified and conveys no authority. Each answer offers Teach a preference to record only owner-entered text after confirmation, along with the originating job ID. Direct edits preserve this provenance. Up to 100 entries are allowed. Set a UTC end date to expire an entry. Editing, deleting or expiring any entry clears all assistant jobs to remove old preferences. Scheduled cleanup checks expiry along with the next memory read or question. Edits from the web form include the version shown when editing began. A stale edit is rejected and requires review after a refresh. Conflicting guidance is resolved manually, never by changing permissions automatically.
+
+### Local semantic retrieval
+
+Update the companion, run `ollama pull nomic-embed-text:latest` alongside the configured chat model, then choose Local semantic search. This queues the question and up to 24 recent subject and body snippets for the paired computer. The device sends only ranked positions back after cosine comparison. Embeddings are computed on demand and stay in memory. The Worker validates distinct in-range positions and renders the top five source excerpts without generated claims. Searches may return weak matches. If the model is missing, install it before retrying failed requests. Tests mock the embedding API and check numeric ranking and authorization separately.

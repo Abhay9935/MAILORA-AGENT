@@ -31,3 +31,12 @@ def test_offline_then_reconnect(monkeypatch):
     assert calls[3][0] == mailos.OLLAMA + "chat"
     assert calls[3][2] is None
     assert calls[4][1] == {"id": "1", "lease": "2", "answer": "Answer"}
+
+
+def test_semantic_cosine(monkeypatch):
+    def fake(url, data, timeout):
+        assert url == "http://127.0.0.1:11434/api/embed"
+        assert data["input"][0] == "search_query: development"
+        return {"embeddings": [[1, 0], [100, 9999], [0.1, 0]]}
+    monkeypatch.setattr(mailos, "request", fake)
+    assert mailos.semantic_search(["development", "kitchen", "engineering"]) == [1, 0]

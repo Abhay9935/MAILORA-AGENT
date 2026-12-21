@@ -39,6 +39,7 @@ type Job = {
   answer?: string;
   sources: { id: string; subject: string }[];
   messages?: Prompt;
+  semantic?: { id: string; subject: string; excerpt: string }[];
 };
 type Row = { id: string; state: string; payload: string };
 function demand(condition: unknown): asserts condition {
@@ -107,7 +108,7 @@ app.get("/ai", async (c) => {
     .all<Row>();
   const jobs = await Promise.all(
     rows.results.map(async (row) => {
-      const { messages, ...job } = await open<Job>(
+      const { messages, semantic, ...job } = await open<Job>(
         env,
         "ai",
         row.id,
@@ -133,12 +134,42 @@ app.post("/ai/ask", async (c) => {
     z.object({
       question: z.string().trim().min(1).max(1200),
       consent: z.boolean().optional(),
-      mode: z.enum(["rules", "cloud", "local", "hybrid"]),
+      mode: z.enum(["rules", "cloud", "local", "hybrid", "semantic"]),
     }),
     await c.req.json(),
   );
   const allPreferences = await clean(env);
   const records = await list<Message>(env, "messages", 100);
+  if (mode === "semantic") {
+    if ((await paused(env)) || !(await device(env)).paired)
+      throw new HTTPException(409, {
+        message: "Unpause and pair a companion first.",
+      });
+    const semantic = records
+      .filter(
+        (m) => !m.labels.some((l) => ["SPAM", "TRASH", "DRAFT"].includes(l)),
+      )
+      .sort((a, b) => b.date - a.date)
+      .slice(0, 24)
+      .map((m) => ({
+        id: m.id,
+        subject: m.subject.slice(0, 180),
+        excerpt: m.body.slice(0, 640),
+      }));
+    if (!semantic.length)
+      throw new HTTPException(409, {
+        message: "No cached messages available.",
+      });
+    const job = { id: uuid(), at: Date.now(), question, sources: [] };
+    const payload = await seal(env, "ai", job.id, { ...job, semantic });
+    await env.DB.prepare(
+      "INSERT INTO ai_job(id,payload,state,at) VALUES (?,?,'queued',?)",
+    )
+      .bind(job.id, payload, job.at)
+      .run();
+    await audit(env, "Assistant", "Local semantic search queued");
+    return c.json({ ...job, state: "queued" });
+  }
   const evidence = retrieve(question, records);
   const selected = new Set(evidence.map((e) => e.id));
   const job: Job = {
@@ -266,16 +297,26 @@ app.post("/companion/claim", async (c) => {
     .first<Row>();
   if (!row) return c.json({});
   const job = await open<Job>(env, "ai", row.id, row.payload);
+  if (job.semantic)
+    return c.json({
+      id: row.id,
+      lease,
+      semantic: [
+        job.question,
+        ...job.semantic.map((m) => m.subject + " " + m.excerpt),
+      ],
+    });
   return c.json({ id: row.id, lease, messages: job.messages });
 });
 app.post("/companion/result", async (c) => {
   const env = c.env;
   const hash = await auth(env, c.req.header("Authorization"));
-  const { id, lease, answer } = parse(
+  let { id, lease, answer, rank } = parse(
     z.object({
       id: z.uuid(),
       lease: z.uuid(),
-      answer: z.string().trim().min(1).max(6000),
+      answer: z.string().trim().min(1).max(6000).optional(),
+      rank: z.array(z.number().int().nonnegative()).min(1).max(5).optional(),
     }),
     await c.req.json(),
   );
@@ -285,7 +326,28 @@ app.post("/companion/result", async (c) => {
     .bind(id, lease)
     .first<Row>();
   demand(row);
-  const { messages, ...job } = await open<Job>(env, "ai", id, row.payload);
+  const { messages, semantic, ...job } = await open<Job>(
+    env,
+    "ai",
+    id,
+    row.payload,
+  );
+  if (semantic) {
+    demand(
+      rank &&
+        new Set(rank).size === rank.length &&
+        rank.every((i) => i < semantic.length),
+    );
+    job.sources = rank.map((i) => ({
+      id: semantic[i].id,
+      subject: semantic[i].subject,
+    }));
+    answer =
+      "Closest matches by local embedding similarity\n\n" +
+      rank
+        .map((i, n) => "[" + (n + 1) + "] " + semantic[i].excerpt.slice(0, 220))
+        .join("\n\n");
+  } else demand(answer && !rank);
   const payload = await seal(env, "ai", id, { ...job, answer });
   demand(
     await env.DB.prepare(
