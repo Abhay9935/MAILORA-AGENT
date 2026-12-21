@@ -19,6 +19,7 @@ import { api, refresh } from "./shared";
 import { Source, when } from "./WorkHistory";
 import { Panel } from "./MailUtils";
 import "./Mail.css";
+import { ParseRule, RulePreview } from "./WorkRules";
 import "./Work.css";
 
 const queues = {
@@ -138,6 +139,14 @@ function Form({
       >
         {!snooze && (
           <>
+            {rule && (
+              <ParseRule
+                apply={(subject, task) => {
+                  setTitle(subject);
+                  setDetail(task);
+                }}
+              />
+            )}
             <label>
               {rule
                 ? "When the subject contains"
@@ -160,7 +169,7 @@ function Form({
               <textarea
                 rows={3}
                 required={rule}
-                maxLength={1000}
+                maxLength={rule ? 200 : 1000}
                 value={detail}
                 onChange={(e) => setDetail(e.target.value)}
               />
@@ -179,6 +188,16 @@ function Form({
               </p>
             )}
           </>
+        )}
+        {rule && valid && !snooze && (
+          <RulePreview
+            title={title.trim()}
+            detail={detail.trim()}
+            others={items.filter((i) => i.id !== item?.id)}
+          />
+        )}
+        {snooze && item?.due && (
+          <p>Snoozing replaces the current due date of {when(item.due)}.</p>
         )}
         {(!rule || snooze) && (
           <label>
