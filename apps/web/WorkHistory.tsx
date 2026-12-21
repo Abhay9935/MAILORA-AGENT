@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Activity, ArrowUpRight, History } from "lucide-react";
-import type { EngineSnapshot } from "../api/engine";
+import type { EngineSnapshot } from "../api/enginePolicy";
 import "./WorkHistory.css";
 
 export function Source({ id }: { id?: string }) {

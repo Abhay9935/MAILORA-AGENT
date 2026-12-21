@@ -1,0 +1,57 @@
+.wk-tools .btn[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+.wk-add {
+  margin-left: auto;
+}
+.wk-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding-block: 60px !important;
+}
+.wk-empty svg {
+  color: var(--accent);
+  margin-bottom: 20px;
+}
+.wk-entry {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.wk-entry time {
+  font-size: 12px;
+}
+.wk-entry .wk-overdue,
+.wk-stack [role="alert"] {
+  color: light-dark(#aa342b, #ffad95);
+}
+.wk-entry p {
+  white-space: pre-wrap;
+}
+.wk-entry fieldset {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.wk-entry .wk-source {
+  margin-left: auto;
+}
+.wk-form label {
+  display: grid;
+  gap: 6px;
+}
+.wk-form :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+.wk-form {
+  margin-top: 20px;
+}
+@media (max-width: 580px) {
+  .wk-tools :is(input[type="search"], .wk-add) {
+    width: 100%;
+  }
+}
