@@ -1,7 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 import { audit, get, seal, open, type Env } from "./shared";
 import { mailSchema } from "./googleMime";
-import { send } from "./google";
+import { send, reconcileSent } from "./google";
 
 type Job = { id: string; state: string; due: number; value: string | null };
 const owner = (env: Env) => env.OWNER_EMAIL || "local";
@@ -91,6 +91,34 @@ export async function flushOutbox(env: Env) {
     .bind(owner(env), Date.now())
     .all<Job>();
   for (const job of jobs.results) await deliver(env, job.id);
+  // A missing provider response never authorizes a retry. Only positive
+  // evidence from Sent can settle a manual delivery after the fact.
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    "UPDATE engine_jobs SET lease=? WHERE id=(SELECT id FROM engine_jobs WHERE owner=? AND kind='send' AND id LIKE 'send-%' AND state='uncertain' AND lease<=? AND updated>? ORDER BY lease LIMIT 1) RETURNING id",
+  )
+    .bind(now + 3600000, owner(env), now, now - 7 * 86400000)
+    .first<string>("id");
+  if (row) {
+    await env.DB.prepare("DELETE FROM records WHERE bucket='outbox' AND id=?")
+      .bind(row)
+      .run();
+    let confirmed = false;
+    try {
+      confirmed = await reconcileSent(env, row);
+    } catch {
+      return;
+    }
+    if (confirmed) {
+      const result = await env.DB.prepare(
+        "UPDATE engine_jobs SET state='sent',error=NULL,updated=? WHERE id=? AND state='uncertain'",
+      )
+        .bind(now, row)
+        .run();
+      if (result.meta.changes)
+        await audit(env, "Delivery confirmed in Gmail Sent", row);
+    }
+  }
 }
 
 export async function outbox(env: Env) {

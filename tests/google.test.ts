@@ -242,3 +242,60 @@ it("supports a resumable full scan while advancing the incremental checkpoint", 
   expect((await post("history", { full: false })).status).toBe(200);
   expect(records.get("google/full")).toBe(false);
 });
+it("refuses automated dispatch when new replies appear", async () => {
+  grant();
+  const { send } = await import("../apps/api/google");
+  fetcher.mockResolvedValueOnce(Response.json({ messages: [{ id: "new" }] }));
+  await expect(
+    send(
+      env,
+      {
+        to: "a@example.org",
+        subject: "subject",
+        body: "body",
+        threadId: "thread",
+      },
+      "old",
+      "chase-1",
+    ),
+  ).rejects.toThrow("Conversation changed");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it("settles uncertain delivery only against an exact Message-ID in Gmail Sent", async () => {
+  grant();
+  const { send, reconcileSent } = await import("../apps/api/google");
+  fetcher.mockResolvedValueOnce(Response.json({ id: "sent" }));
+  await send(
+    env,
+    { to: "a@example.org", subject: "subject", body: "body" },
+    undefined,
+    "send-one",
+  );
+  const content = new TextDecoder().decode(
+    decode64(JSON.parse(fetcher.mock.calls[0][1].body).raw),
+  );
+  const value = content.match(/Message-ID: (<mailos\.[^>]+>)/)![1];
+  for (const [label, matched, expectation] of [
+    ["SENT", false, false],
+    ["INBOX", true, false],
+    ["SENT", true, true],
+  ]) {
+    fetcher.mockResolvedValueOnce(
+      Response.json({ messages: [{ id: "sent" }] }),
+    );
+    fetcher.mockResolvedValueOnce(
+      Response.json({
+        labelIds: [label],
+        payload: {
+          headers: [{ name: "Message-ID", value: matched ? value : "<other>" }],
+        },
+      }),
+    );
+    expect(await reconcileSent(env, "send-one")).toBe(expectation);
+  }
+  expect(
+    fetcher.mock.calls
+      .slice(1)
+      .every(([, options]) => options.method === "GET"),
+  ).toBe(true);
+});

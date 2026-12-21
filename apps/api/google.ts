@@ -298,6 +298,8 @@ async function outgoing(
   input: unknown,
   draftId?: string,
   isDraft = false,
+  expectedMessageId?: string,
+  deliveryId?: string,
 ) {
   const m = mailSchema.parse(input);
   const g = await auth(env);
@@ -312,10 +314,16 @@ async function outgoing(
         )
       ).messages.at(-1)
     : null;
+  if (expectedMessageId !== undefined && ref?.id !== expectedMessageId)
+    return fail(
+      "Conversation changed. Review the latest reply before sending.",
+      409,
+    );
   const message = mime(
     m,
     g.email,
     ref ? header(ref.payload, "message-id") : undefined,
+    deliveryId ? await deliveryHeader(deliveryId) : undefined,
   );
   if (isDraft)
     return request(
@@ -328,8 +336,48 @@ async function outgoing(
     return fail("Delivery paused", 409);
   return request(g.token, base + "messages/send", message);
 }
-export async function send(env: Env, input: unknown): Promise<{ id: string }> {
-  const { id } = await outgoing(env, input);
+async function deliveryHeader(job: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(job),
+  );
+  return "<mailos." + url64(new Uint8Array(digest)) + "@mailos.invalid>";
+}
+export async function reconcileSent(env: Env, job: string) {
+  const g = await auth(env);
+  const expected = await deliveryHeader(job);
+  const params = new URLSearchParams({
+    q: "in:sent rfc822msgid:" + expected.slice(1, -1),
+    maxResults: "2",
+  });
+  const data = await request(g.token, base + "messages?" + params);
+  if (data.messages?.length !== 1) return false;
+  const item = await request(
+    g.token,
+    base +
+      "messages/" +
+      id.parse(data.messages[0].id) +
+      "?format=metadata&metadataHeaders=Message-ID",
+  );
+  return (
+    item.labelIds?.includes("SENT") === true &&
+    header(item.payload, "message-id") === expected
+  );
+}
+export async function send(
+  env: Env,
+  input: unknown,
+  expectedMessageId?: string,
+  deliveryId?: string,
+): Promise<{ id: string }> {
+  const { id } = await outgoing(
+    env,
+    input,
+    undefined,
+    false,
+    expectedMessageId,
+    deliveryId,
+  );
   return { id };
 }
 app.post("/draft", async (c) => {
