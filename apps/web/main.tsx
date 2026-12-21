@@ -1,3 +1,4 @@
+import Subscriptions from "./Subscriptions";
 import PeopleInsights from "./PeopleInsights";
 import "./base.css";
 import "./shell.css";
@@ -247,6 +248,7 @@ function Shell() {
             <p role="alert">{(pause.error || settings.error)?.message}</p>
           )}
           <Suspense fallback={<p>Loading workspace…</p>}>
+            {page === "Subscription Manager" && <Subscriptions />}
             {["Contacts", "Relationship Graph"].includes(page) && (
               <PeopleInsights key={page} page={page} />
             )}

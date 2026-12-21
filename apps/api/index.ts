@@ -1,3 +1,4 @@
+import subscriptions, { archiveSubscriptions } from "./subscriptions";
 import people from "./people";
 import modes from "./modes";
 import snooze from "./snooze";
@@ -12,6 +13,7 @@ app.route("/api", ai);
 app.route("/api", engine);
 app.route("/api", modes);
 app.route("/api", people);
+app.route("/api", subscriptions);
 app.route("/api", snooze);
 app.notFound((c) => c.json({ error: "Unknown endpoint" }, 404));
 export default {
@@ -38,6 +40,7 @@ export default {
         for (const [name, run] of [
           ["sync", sync],
           ["engine", tick],
+          ["subscriptions", archiveSubscriptions],
         ] as const) {
           try {
             await run(env);
