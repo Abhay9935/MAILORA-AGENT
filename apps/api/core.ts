@@ -1,0 +1,158 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
+import { audit, del, get, list, put, type ContextEnv } from "./shared";
+const app = new Hono<ContextEnv>();
+const digest = async (s: string) =>
+  Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)),
+    ),
+    (x) => x.toString(16).padStart(2, "0"),
+  ).join("");
+const defaults = { paused: false, mode: "Manual", cloudAI: false };
+const preferences = z
+  .object({
+    paused: z.boolean(),
+    mode: z.enum(["Manual", "Shadow", "Assisted", "Autonomous"]),
+    cloudAI: z.boolean(),
+  })
+  .partial()
+  .strict();
+app.onError((e, c) => {
+  if (e instanceof HTTPException)
+    return c.json({ error: e.message || "Request refused" }, e.status);
+  if (e instanceof SyntaxError || e instanceof z.ZodError)
+    return c.json({ error: "Invalid request" }, 400);
+  return c.json(
+    {
+      error: "Operation failed. Check configuration and service availability.",
+    },
+    500,
+  );
+});
+app.use("*", async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "no-referrer");
+  if (
+    c.req.method !== "GET" &&
+    !c.req.path.startsWith("/api/companion/") &&
+    (c.req.header("Origin") !== c.env.ORIGIN ||
+      !c.req.header("Content-Type")?.startsWith("application/json"))
+  )
+    return c.json({ error: "Invalid origin or request format" }, 403);
+  await next();
+});
+app.use(
+  "*",
+  bodyLimit({
+    maxSize: 12 * 1024 * 1024,
+    onError: (c) => c.json({ error: "Request too large" }, 413),
+  }),
+);
+app.get("/api/health", async (c) => {
+  await c.env.DB.prepare("SELECT count(*) FROM attempts").first();
+  return c.json({ ok: true });
+});
+app.post("/api/login", async (c) => {
+  const env = c.env;
+  if (
+    !env.ADMIN_PASSWORD ||
+    env.ADMIN_PASSWORD.length < 16 ||
+    !env.KEY ||
+    atob(env.KEY).length !== 32
+  )
+    return c.json(
+      { error: "Configure ADMIN_PASSWORD and KEY before login" },
+      503,
+    );
+  const source = await digest(c.req.header("CF-Connecting-IP") || "local");
+  const now = Date.now();
+  const tries = await env.DB.prepare(
+    "INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(source) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END,expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count",
+  )
+    .bind(source, now + 300000, now, now)
+    .first<number>("count");
+  if (!tries || tries > 10)
+    return c.json({ error: "Too many attempts. Retry in five minutes." }, 429);
+  const { password } = z
+    .object({ password: z.string().max(512) })
+    .parse(await c.req.json());
+  const nonce = crypto.randomUUID();
+  if (
+    (await digest(nonce + password)) !==
+    (await digest(nonce + env.ADMIN_PASSWORD))
+  )
+    return c.json({ error: "Incorrect password" }, 401);
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  await put(env, "session", await digest(token), { expires: now + 43200000 });
+  await env.DB.prepare("DELETE FROM attempts WHERE source=?")
+    .bind(source)
+    .run();
+  setCookie(c, "mailos", token, {
+    secure: env.ORIGIN.startsWith("https:"),
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 43200,
+  });
+  await audit(env, "Login", "Owner session started");
+  return c.json({ ok: true });
+});
+app.use("*", async (c, next) => {
+  if (c.req.path.startsWith("/api/companion/")) return next();
+  const token = getCookie(c, "mailos");
+  const authenticated =
+    !!token &&
+    (await get(c.env, "session", await digest(token)))?.expires > Date.now();
+  if (c.req.path === "/api/session") return c.json({ authenticated });
+  if (!authenticated) return c.json({ error: "Sign in required" }, 401);
+  await next();
+});
+app.post("/api/logout", async (c) => {
+  await del(c.env, "session", await digest(getCookie(c, "mailos")!));
+  deleteCookie(c, "mailos", { path: "/" });
+  return c.json({ ok: true });
+});
+app.get("/api/settings", async (c) =>
+  c.json({ ...defaults, ...(await get(c.env, "settings", "main")) }),
+);
+app.post("/api/settings", async (c) => {
+  const change = preferences.parse(await c.req.json());
+  const settings = {
+    ...defaults,
+    ...(await get(c.env, "settings", "main")),
+    ...change,
+  };
+  await put(c.env, "settings", "main", settings);
+  await audit(c.env, "Preferences", JSON.stringify(change));
+  return c.json(settings);
+});
+app.get("/api/memory", async (c) => c.json(await list(c.env, "memory")));
+app.post("/api/memory", async (c) => {
+  const body = z
+    .union([
+      z.object({ id: z.uuid() }),
+      z.object({ text: z.string().trim().min(1).max(500) }),
+    ])
+    .parse(await c.req.json());
+  if ("id" in body) await del(c.env, "memory", body.id);
+  else {
+    const id = crypto.randomUUID();
+    await put(c.env, "memory", id, { id, text: body.text });
+  }
+  await audit(
+    c.env,
+    "Memory",
+    "id" in body ? "Removed preference" : "Added preference",
+  );
+  return c.json({ ok: true });
+});
+app.get("/api/audit", async (c) => c.json(await list(c.env, "audit")));
+app.get("/api/status", async (c) =>
+  c.json({ scheduler: await get(c.env, "system", "cron"), database: true }),
+);
+export default app;
