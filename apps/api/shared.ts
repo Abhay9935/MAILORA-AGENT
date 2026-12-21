@@ -3,6 +3,9 @@ export type Env = {
   AI?: Ai;
   GOOGLE_POLICY_REVIEWED?: string;
   AI_TERMS_VERIFIED?: string;
+  MS_CLIENT_ID?: string;
+  MS_CLIENT_SECRET?: string;
+  MS_POLICY_REVIEWED?: string;
   ADMIN_PASSWORD: string;
   KEY: string;
   GOOGLE_CLIENT_ID: string;
