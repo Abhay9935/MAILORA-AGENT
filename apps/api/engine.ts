@@ -5,6 +5,7 @@ import { get, list, open, seal, type Env, type ContextEnv } from "./shared";
 import { flushOutbox, outbox, cancel } from "./engineSend";
 import {
   plan,
+  ruleSchema,
   type Item,
   type Event,
   type EngineSnapshot,
@@ -20,13 +21,15 @@ const due = z
   .int()
   .positive()
   .max(Date.UTC(2100, 0, 1));
-const create = z.object({
+const create = z.strictObject({
+  rule: ruleSchema.optional(),
   kind: z.enum(["task", "workflow", "rule"]),
   title,
   detail: detail.default(""),
   due: due.nullable().default(null),
 });
-const change = z.object({
+const change = z.strictObject({
+  rule: ruleSchema.optional(),
   id: z.string().min(1).max(300),
   action: z.enum([
     "complete",
@@ -58,6 +61,7 @@ export function transition(
   if (action === "edit" && (item.state === "review" || item.state === "active"))
     return {
       ...item,
+      ...(item.kind === "rule" && input.rule ? { rule: input.rule } : {}),
       title: input.title ?? item.title,
       detail: input.detail ?? item.detail,
       due: due === undefined ? item.due : due,
@@ -292,6 +296,7 @@ export async function tick(env: Env) {
   if ((await get(env, "settings", "main"))?.paused) return;
   await flushOutbox(env);
   const items = await list<Item>(env, "rules", 200);
+  const profile = (await get<string>(env, "modes", "active")) ?? "Personal";
   const dueItems = await env.DB.prepare(
     "SELECT id FROM records WHERE bucket='timers' AND at<=? ORDER BY at LIMIT 3",
   )
@@ -332,7 +337,7 @@ export async function tick(env: Env) {
         )
       ) {
         const mode = settings?.mode || "Manual";
-        const decision = plan(message, items, mode, now);
+        const decision = plan(message, items, mode, now, profile);
         const { item } = decision;
         if (item)
           statements.push(
