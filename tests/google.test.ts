@@ -10,12 +10,17 @@ vi.mock("../apps/api/shared", () => ({
     records.set(b + "/" + k, v),
   del: async (_: unknown, b: string, k: string) => records.delete(b + "/" + k),
   audit: vi.fn(),
-  seal: async () => "sealed",
+  seal: async (_: unknown, _b: string, _k: string, value: unknown) =>
+    JSON.stringify(value),
 }));
 const env = {
   DB: {
+    batch: ([insert]: any[]) =>
+      records.set("messages/" + insert.args[0], JSON.parse(insert.args[1])),
     prepare: () => ({
-      bind() {
+      args: [] as unknown[],
+      bind(...args: unknown[]) {
+        this.args = args;
         return this;
       },
       run: () => ({ meta: { changes: 1 } }),
