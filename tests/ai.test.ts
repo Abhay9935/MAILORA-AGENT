@@ -175,3 +175,21 @@ it("isolates contact guidance, checks feedback approval, detects stale edits and
   expect(await memory()).toEqual([]);
   expect(sql.prepare("SELECT * FROM ai_job").get()).toBeUndefined();
 });
+it("binds semantic result ranks to authorized candidates without cloud generation", async () => {
+  const { env, post, ai } = await fixture();
+  const { token } = await post("/companion/pair", await post("/ai/pair"));
+  await post("/ai/ask", { mode: "semantic", question: "presentation" });
+  const { id, lease, semantic } = await post("/companion/claim", {}, token);
+  expect(semantic[1]).toContain("slides");
+  expect(await post("/companion/result", { id, lease, rank: [4] }, token)).toBe(
+    403,
+  );
+  expect(
+    await post("/companion/result", { id, lease, rank: [0] }, token),
+  ).toEqual({ ok: true });
+  const state = (await (await app.request("/ai", {}, env)).json()) as any;
+  expect(state.jobs[0].sources[0].id).toBe(message.id);
+  expect(state.jobs[0].answer).toContain("slides");
+  expect(state.jobs[0].semantic).toBeUndefined();
+  expect(ai).not.toHaveBeenCalled();
+});

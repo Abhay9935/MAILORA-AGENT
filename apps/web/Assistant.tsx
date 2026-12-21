@@ -347,7 +347,12 @@ function Chat() {
             }}
           >
             <option value="rules">Excerpts only</option>
-            {data?.paired && <option value="local">Local Ollama</option>}
+            {data?.paired && (
+              <>
+                <option value="local">Local Ollama</option>
+                <option value="semantic">Local semantic search</option>
+              </>
+            )}
             {data?.cloud && settings.data?.cloudAI && (
               <>
                 <option value="cloud">Workers AI</option>
@@ -369,6 +374,12 @@ function Chat() {
             {busy ? "Working…" : "Ask"}
           </button>
         </div>
+        {mode === "semantic" && (
+          <p>
+            Rank up to 24 recent subjects and excerpts on your paired computer.
+            Install nomic-embed-text there first.
+          </p>
+        )}
         {cloud && (
           <label>
             <input

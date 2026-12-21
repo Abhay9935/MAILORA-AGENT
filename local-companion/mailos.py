@@ -2,6 +2,7 @@
 import argparse
 import getpass
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -53,15 +54,43 @@ def infer(model, messages):
     return answer
 
 
+def semantic_search(inputs):
+    """Return indices only. Embeddings never leave local process memory."""
+    if not isinstance(inputs, list) or not 2 <= len(inputs) <= 25:
+        raise ValueError("Invalid candidate count")
+    if any(not isinstance(text, str) or len(text) > 1200 for text in inputs):
+        raise ValueError("Invalid candidate")
+    texts = ["search_query: " + inputs[0]]
+    texts.extend("search_document: " + text for text in inputs[1:])
+    vectors = request(OLLAMA + "embed", {
+        "model": "nomic-embed-text:latest", "input": texts,
+    }, timeout=120)["embeddings"]
+    if len(vectors) != len(texts):
+        raise ValueError("Incomplete embeddings")
+
+    def unit(vector):
+        norm = math.hypot(*vector)
+        if not math.isfinite(norm) or norm == 0 or len(vector) != len(vectors[0]):
+            raise ValueError("Invalid embedding")
+        return [value / norm for value in vector]
+
+    query = unit(vectors[0])
+    scores = [sum(a * b for a, b in zip(query, unit(v))) for v in vectors[1:]]
+    return sorted(range(len(scores)), key=scores.__getitem__, reverse=True)[:5]
+
+
 def poll(url, token, model):
     models = request(OLLAMA + "tags")["models"]
     if model not in {item["name"] for item in models}:
         raise ValueError("Missing local model")
     job = request(url + "/api/companion/claim", {}, token)
     if job.get("id"):
-        answer = infer(model, job["messages"])
+        if "semantic" in job:
+            output = {"rank": semantic_search(job["semantic"])}
+        else:
+            output = {"answer": infer(model, job["messages"])}
         request(url + "/api/companion/result", {
-            "id": job["id"], "lease": job["lease"], "answer": answer,
+            "id": job["id"], "lease": job["lease"], **output,
         }, token)
         return 2
     return 30
