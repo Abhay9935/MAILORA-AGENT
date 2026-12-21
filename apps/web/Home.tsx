@@ -1,3 +1,4 @@
+import Setup from "./Setup";
 import BriefPanel from "./Brief";
 import { Accounts } from "./Unified";
 import Connectors from "./Connectors";
@@ -379,6 +380,7 @@ export default function Home({ page }: { page: string }) {
           </form>
           <Modes page={page} />
           <BriefPanel />
+          <Setup />
           <div className="pair">
             {health}
             <section className="card">
