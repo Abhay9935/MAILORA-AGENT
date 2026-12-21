@@ -299,3 +299,18 @@ it("settles uncertain delivery only against an exact Message-ID in Gmail Sent", 
       .every(([, options]) => options.method === "GET"),
   ).toBe(true);
 });
+it("resolves individual cached messages and pages draft identifiers", async () => {
+  grant();
+  records.set("messages/found", { id: "found" });
+  expect((await google.request("/google/cached/missing", {}, env)).status).toBe(
+    404,
+  );
+  expect(
+    await (await google.request("/google/cached/found", {}, env)).json(),
+  ).toEqual({ id: "found" });
+  fetcher.mockResolvedValueOnce(Response.json({ nextPageToken: "two" }));
+  expect(
+    await (await google.request("/google/drafts?page=one", {}, env)).json(),
+  ).toEqual({ drafts: [], nextPageToken: "two" });
+  expect(fetcher.mock.calls[0][0]).toContain("pageToken=one");
+});

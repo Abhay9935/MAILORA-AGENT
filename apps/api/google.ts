@@ -453,6 +453,7 @@ function extractMessage(data: GmailMessage, historical: boolean) {
     from: header(p, "From"),
     to: header(p, "To"),
     cc: header(p, "Cc"),
+    bcc: header(p, "Bcc"),
     replyTo: header(p, "Reply-To"),
     unsubscribe: header(p, "List-Unsubscribe").slice(0, 1000),
     ...readBody(p),
@@ -489,6 +490,30 @@ app.get("/thread/:threadId", async (c) => {
     extractMessage(item, true),
   );
   return c.json(messages.sort((a, b) => a.date - b.date));
+});
+app.get("/cached/:id", async (c) => {
+  const row = await get(c.env, "messages", id.parse(c.req.param("id")));
+  if (!row)
+    throw new HTTPException(404, {
+      message: "Message unavailable in local cache",
+    });
+  return c.json(row);
+});
+app.get("/drafts", async (c) => {
+  const params = new URLSearchParams({
+    maxResults: "50",
+    fields: "nextPageToken,drafts(id,message(id,threadId))",
+  });
+  if (c.req.query("page"))
+    params.set("pageToken", z.string().max(2048).parse(c.req.query("page")));
+  const data = await request(
+    (await auth(c.env)).token,
+    base + "drafts?" + params,
+  );
+  return c.json({
+    drafts: data.drafts || [],
+    nextPageToken: data.nextPageToken,
+  });
 });
 app.get("/cache", async (c) => {
   const page = z.coerce
