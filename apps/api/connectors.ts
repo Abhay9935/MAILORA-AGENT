@@ -15,7 +15,13 @@ const change = z.discriminatedUnion("action", [
     target: z.string().trim().max(180),
     token: z.string().trim().max(320),
   }),
-  z.strictObject({ action: z.literal("read") }),
+  z.strictObject({
+    action: z.literal("read"),
+    issue: z
+      .string()
+      .regex(/^[1-9]\d{0,9}$/)
+      .optional(),
+  }),
   z.strictObject({ action: z.literal("disconnect") }),
 ]);
 export type Provider = keyof typeof providers;
@@ -78,10 +84,16 @@ app.post("/:provider", async (c) => {
       409,
     );
   const token = input.action === "connect" ? input.token : stored?.token;
-  const target = input.action === "connect" ? input.target : stored?.target;
+  let target = input.action === "connect" ? input.target : stored?.target;
+  if (input.action === "read" && input.issue) {
+    if (provider !== "github" || !stored?.token)
+      return c.json({ error: "Select a connected GitHub repository." }, 400);
+    target = stored.target.split("#")[0] + "#" + input.issue;
+  }
   if (
     !token ||
     !target ||
+    target.includes(token) ||
     !adapter.token.test(token) ||
     !adapter.target.test(target)
   )

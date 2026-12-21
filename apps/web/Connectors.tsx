@@ -19,7 +19,7 @@ const sources = {
     target: "Issue or pull request",
     example: "owner/repository#42",
     credential: "Fine-grained personal access token",
-    help: "Select one repository and grant read access to Issues and Pull requests. Reads the issue or PR and up to 10 comments, 10 reviews and 10 inline comments.",
+    help: "Choose a repository and grant read access to Issues and Pull requests. You can look up other numbers in this repository. Reads the issue or PR and up to 10 comments, 10 reviews and 10 inline comments.",
     revoke: "Delete the token in GitHub developer settings.",
   },
   notion: {
@@ -193,9 +193,35 @@ function Source({
             </button>
           </form>
         )}
+        {status?.saved && id === "github" && (
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const issue = String(new FormData(e.currentTarget).get("issue"));
+              void run({ action: "read", issue });
+            }}
+          >
+            <label>
+              Issue or pull request number
+              <input
+                key={status.target}
+                name="issue"
+                required
+                inputMode="numeric"
+                pattern="[1-9][0-9]{0,9}"
+                className="block w-full mt-1"
+                defaultValue={status.target.split("#")[1]}
+              />
+            </label>
+            <button className="btn primary" disabled={busy || wait}>
+              Look up
+            </button>
+          </form>
+        )}
         {status && (
           <div className="flex flex-wrap gap-2">
-            {status.saved && (
+            {status.saved && id !== "github" && (
               <button
                 className="btn primary"
                 disabled={busy || wait}
@@ -218,9 +244,7 @@ function Source({
             </button>
           </div>
         )}
-        <small>
-          {info.revoke}
-        </small>
+        <small>{info.revoke}</small>
         {busy && <p role="status">Updating connection…</p>}
         {error && <p role="alert">{error}</p>}
         {current && current.connection.state !== "Connected" && (
