@@ -82,7 +82,13 @@ export function Compose({
     }
   }
   useEffect(() => {
-    if (busy || !draft.to || (!draft.subject && !draft.body)) return;
+    if (
+      !revision.current ||
+      busy ||
+      !draft.to ||
+      (!draft.subject && !draft.body)
+    )
+      return;
     const timer = setTimeout(() => void save(), 2400);
     return () => clearTimeout(timer);
   }, [draft, busy, files]);
