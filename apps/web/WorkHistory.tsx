@@ -45,23 +45,57 @@ function Distribution({ title, values }: { title: string; values: string[] }) {
 }
 
 export function Analytics({ data }: { data: EngineSnapshot }) {
+  const inbox = data.activity.filter((e) => e.agent === "Inbox");
+  const resolved = data.stats.approvals + data.stats.rejections;
   const workflows = data.items.filter((i) => i.kind === "workflow");
   const tasks = data.items.filter((i) => i.kind === "task");
   return (
     <div className="wk-stack">
       <p>
         Based on {data.items.length} recent records and {data.activity.length}{" "}
-        logged events. Counts reflect the available history.
+        logged events. Job counts include all retained jobs.
       </p>
       <div className="wk-totals">
+        <div className="card">
+          <span>Processed inbox mail</span>
+          <strong>{inbox.length}</strong>
+        </div>
+        <div className="card">
+          <span>Auto-created tasks</span>
+          <strong>{inbox.filter((e) => e.result === "active").length}</strong>
+        </div>
+        {resolved > 0 && (
+          <div className="card">
+            <span>Rejection rate</span>
+            <strong>
+              {(data.stats.rejections / resolved).toLocaleString(undefined, {
+                style: "percent",
+                maximumFractionDigits: 1,
+              })}
+            </strong>
+            <small>Of approved or rejected proposals</small>
+          </div>
+        )}
         {Object.entries(data.stats).map(([key, count]) => (
           <div key={key} className="card">
-            <span>{label(key)}</span>
+            <span>
+              {["approvals", "rejections", "decisions"].includes(key)
+                ? label(key)
+                : "Jobs · " + label(key)}
+            </span>
             <strong>{count.toLocaleString()}</strong>
           </div>
         ))}
       </div>
       <div className="wk-charts">
+        <Distribution
+          title="Inbox categories"
+          values={inbox.map((e) => e.action)}
+        />
+        <Distribution
+          title="Inbox outcomes"
+          values={inbox.map((e) => e.result)}
+        />
         <Distribution
           title="Actions by agent"
           values={data.activity.map((e) => e.agent)}
@@ -87,9 +121,14 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
   const [agent, setAgent] = useState("");
   const [action, setAction] = useState("");
   const [result, setResult] = useState("");
+  const [workflow, setWorkflow] = useState("");
+  const workflows = data.items.filter(
+    (i) => i.kind === "workflow" || i.kind === "rule",
+  );
   const [date, setDate] = useState("");
   const events = data.activity.filter(
     (e) =>
+      (!workflow || e.reason.includes(workflow)) &&
       (!agent || e.agent === agent) &&
       (!result || e.result === result) &&
       (!action || e.action === action) &&
@@ -121,6 +160,20 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
     <div className="wk-stack">
       <div className="wk-tools">
         {filter("agent", agent, setAgent)}
+        {Boolean(workflows.length || workflow) && (
+          <select
+            aria-label="Filter by workflow or rule"
+            value={workflow}
+            onChange={(e) => setWorkflow(e.target.value)}
+          >
+            <option value="">All workflows and rules</option>
+            {workflows.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.title}
+              </option>
+            ))}
+          </select>
+        )}
         {filter("action", action, setAction)}
         {filter("result", result, setResult)}
         <input
@@ -129,13 +182,14 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
           value={date}
           onChange={(e) => setDate(e.target.value)}
         />
-        {(agent || action || date || result) && (
+        {(agent || action || date || result || workflow) && (
           <button
             className="btn"
             onClick={() => {
               setAgent("");
               setAction("");
               setDate("");
+              setWorkflow("");
               setResult("");
             }}
           >
