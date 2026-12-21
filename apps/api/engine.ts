@@ -394,11 +394,11 @@ async function wake(env: Env, item: Pick<Item, "id">) {
   }
 }
 
-export async function tick(env: Env) {
+export async function tick(env: Env, includeDelivery = true) {
   const now = Date.now(),
     owner = env.OWNER_EMAIL || "local";
   if ((await get(env, "settings", "main"))?.paused) return;
-  await flushOutbox(env);
+  if (includeDelivery) await flushOutbox(env);
   const items = await list<Item>(env, "rules", 200);
   const profile = (await get<string>(env, "modes", "active")) ?? "Personal";
   const dueItems = await env.DB.prepare(

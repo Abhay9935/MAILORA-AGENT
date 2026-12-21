@@ -170,6 +170,7 @@ app.get("/api/status", async (c) =>
   c.json({
     scheduler: await get(c.env, "system", "cron"),
     database: true,
+    services: await list(c.env, "service", 10),
     budget: await usage(c.env),
     pending: await c.env.DB.prepare(
       "SELECT count(*) AS count FROM engine_jobs WHERE state='queued'",

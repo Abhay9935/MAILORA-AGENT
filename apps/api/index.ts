@@ -1,3 +1,5 @@
+import { services, type Service } from "./schedule";
+import { flushOutbox } from "./engineSend";
 import briefing, { publishBrief } from "./briefing";
 import accounts from "./accounts";
 import connectors from "./connectors";
@@ -42,34 +44,44 @@ export default {
     const env = m.env;
     try {
       const at = Date.now();
-      const failed: string[] = [];
       const { defer } = await usage(env);
-      if (!defer && !(await get(env, "settings", "main"))?.paused) {
-        for (const [name, run] of [
-          ["sync", sync],
-          ["engine", tick],
-          ["journeys", advance],
-          ["subscriptions", archiveSubscriptions],
-          ["brief", publishBrief],
-        ] as const) {
+      const paused = !!(await get(env, "settings", "main"))?.paused;
+      const actions: Record<Service, (env: Env) => Promise<unknown>> = {
+        sync,
+        engine: (env) => tick(env, false),
+        delivery: flushOutbox,
+        journeys: advance,
+        subscriptions: archiveSubscriptions,
+        brief: publishBrief,
+        maintenance: async (env) => {
+          await cleanupAI(env);
+
+          await env.DB.batch([
+            env.DB.prepare(
+              "DELETE FROM records WHERE bucket='accountAuth' AND at<?",
+            ).bind(at - 600000),
+            env.DB.prepare("DELETE FROM attempts WHERE expires<?").bind(at),
+            env.DB.prepare(
+              "DELETE FROM records WHERE (bucket='session' AND at<?) OR (bucket IN ('audit','events') AND at<?)",
+            ).bind(at - 43200000, at - 90 * 86400000),
+          ]);
+        },
+      };
+      const failed: Service[] = [];
+      for (const name of services(_event.cron)) {
+        let state = "ok";
+        if (name !== "maintenance" && (defer || paused))
+          state = paused ? "paused" : "deferred";
+        else
           try {
-            await run(env);
+            await actions[name](env);
           } catch {
+            state = "failed";
             failed.push(name);
           }
-        }
+        await put(env, "service", name, { name, at, state });
       }
-      await cleanupAI(env);
       await put(env, "system", "cron", { at, failed, defer });
-      await env.DB.batch([
-        env.DB.prepare(
-          "DELETE FROM records WHERE bucket='accountAuth' AND at<?",
-        ).bind(at - 600000),
-        env.DB.prepare("DELETE FROM attempts WHERE expires<?").bind(at),
-        env.DB.prepare(
-          "DELETE FROM records WHERE (bucket='session' AND at<?) OR (bucket IN ('audit','events') AND at<?)",
-        ).bind(at - 43200000, at - 90 * 86400000),
-      ]);
     } finally {
       ctx.waitUntil(m.record(true));
     }
