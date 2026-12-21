@@ -1,3 +1,4 @@
+import { MailEditor } from "./MailEditor";
 import { useEffect, useState, useRef } from "react";
 import { Send } from "lucide-react";
 import { api, refresh, useData } from "./shared";
@@ -9,6 +10,7 @@ export type Draft = {
   subject: string;
   body: string;
   threadId?: string;
+  rich?: boolean;
 };
 export const empty: Draft = { to: "", cc: "", bcc: "", subject: "", body: "" };
 export type Contact = { name: string; email: string };
@@ -178,13 +180,14 @@ export function Compose({
             />
           </label>
         ))}
-        <textarea
-          aria-label="Message"
-          rows={7}
-          maxLength={100000}
-          value={draft.body}
-          placeholder="Write a message…"
-          onChange={(e) => set({ ...draft, body: e.target.value })}
+        <MailEditor
+          body={draft.body}
+          rich={!!draft.rich}
+          onChange={(body, rich) => {
+            revision.current++;
+            setStatus("");
+            set({ ...draft, body, rich });
+          }}
         />
         <details>
           <summary>Signature</summary>
