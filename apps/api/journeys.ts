@@ -15,7 +15,8 @@ import { journeyThread } from "./google";
 import { header, type Part } from "./googleMime";
 import { dispatchFollowup } from "./engineSend";
 import { preset, prioritize, type Profile } from "./modes";
-import { classify } from "./enginePolicy";
+import { categoryOf } from "./enginePolicy";
+import { personPolicy } from "./people";
 import {
   DAY,
   templates,
@@ -92,6 +93,7 @@ async function permits(env: Env, j: Stored) {
     !settings?.paused &&
     settings?.mode === "Autonomous" &&
     Date.now() < j.deadline &&
+    !(await personPolicy(env, { from: j.to })).review &&
     !(await quiet(env))
   );
 }
@@ -172,7 +174,7 @@ app.post("/journeys", async (c) => {
     /[\r\n]/.test(m.subject) ||
     !z.email().safeParse(to).success ||
     to === env.OWNER_EMAIL.toLowerCase() ||
-    classify(m.subject, m.body) === "sensitive" ||
+    ["sensitive", "subscription"].includes(categoryOf(m)) ||
     /\b(?:unsubscribe|offer|otp|code|agreement|reset|bank|legal|password|contract)\b/i.test(
       m.subject + " " + m.body,
     )
@@ -264,6 +266,10 @@ app.post("/journeys/change", async (c) => {
     b.body === templates[j.sent] &&
     b.to === j.to
   ) {
+    if ((await personPolicy(env, { from: j.to })).review)
+      return fail(
+        "Contact requires manual review. Use Smart Inbox for this reply.",
+      );
     const settings = await get(env, "settings", "main");
     if (
       settings?.paused ||
