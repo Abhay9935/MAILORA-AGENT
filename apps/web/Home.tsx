@@ -141,6 +141,24 @@ export default function Home({ page }: { page: string }) {
         <Server size={18} /> System health
       </h2>
       <p>API & database · Online</p>
+      {sys.budget.defer && (
+        <p role="alert">
+          Background mail and tasks deferred due to local resource thresholds.
+        </p>
+      )}
+      <details>
+        <summary>Usage today · UTC</summary>
+        {Object.entries(sys.budget.limits).map(([k, v]) => (
+          <p key={k}>
+            {k} · {sys.budget.counters[k].toLocaleString()} /{" "}
+            {Number(v).toLocaleString()}
+          </p>
+        ))}
+        <small>
+          Observed API and D1 activity, excluding metering overhead. Thresholds
+          control background processing. Check Cloudflare for account totals.
+        </small>
+      </details>
       <p>
         Scheduler · {date(sys.scheduler?.at)}{" "}
         {sys.scheduler?.failed?.join(", ")}

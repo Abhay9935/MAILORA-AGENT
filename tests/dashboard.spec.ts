@@ -25,6 +25,9 @@ test("private workspace, keyboard navigation, emergency pause and erasure", asyn
     .fill(process.env.TEST_PASSWORD!);
   await page.keyboard.press("Enter");
   await expect(page.getByText("Welcome to MailOS")).toBeVisible();
+  const usage = await (await page.request.get("/api/status")).json();
+  expect(usage.budget.counters.requests).toBeGreaterThan(0);
+  expect(usage.budget.counters.reads).toBeGreaterThan(0);
   await capture("dashboard");
   const r = page.request;
   const post = (path: string, data: any) =>
