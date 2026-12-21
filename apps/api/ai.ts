@@ -296,7 +296,8 @@ app.post("/ai/ask", async (c) => {
     evidence.length === 1 ? evidence[0].from : undefined,
   );
   const restricted =
-    (!!target && sensitive(target.body)) ||
+    (!!target &&
+      sensitive([target.subject, target.from, target.body].join(" "))) ||
     sensitive([question, ...preferences].join(" ")) ||
     records.some(
       (m) =>
