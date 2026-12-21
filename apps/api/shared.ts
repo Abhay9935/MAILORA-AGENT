@@ -1,7 +1,7 @@
 export type Env = {
   DB: D1Database;
   AI?: Ai;
-  GOOGLE_POLICY_REVIEWED?:string;
+  GOOGLE_POLICY_REVIEWED?: string;
   AI_TERMS_VERIFIED?: string;
   ADMIN_PASSWORD: string;
   KEY: string;

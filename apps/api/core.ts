@@ -164,7 +164,9 @@ app.get("/api/status", async (c) =>
   }),
 );
 app.post("/api/erase", async (c) => {
-  const { confirm } = z.object({confirm:z.literal("ERASE")}).parse(await c.req.json());
+  const { confirm } = z
+    .object({ confirm: z.literal("ERASE") })
+    .parse(await c.req.json());
   if (
     confirm !== "ERASE" ||
     !(await get(c.env, "settings", "main"))?.paused ||
