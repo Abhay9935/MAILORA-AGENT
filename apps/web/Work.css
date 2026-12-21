@@ -55,3 +55,31 @@
     width: 100%;
   }
 }
+.wk-mode {
+  display: grid;
+  gap: 8px;
+  text-align: left;
+  align-content: start;
+  padding: 17px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.wk-mode strong {
+  font-weight: 600;
+}
+.wk-mode span {
+  line-height: 1.55;
+  color: var(--muted);
+}
+.wk-mode:hover,
+.wk-mode[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
+.wk-mode[aria-pressed="true"] {
+  opacity: 1;
+  cursor: default;
+}
+.wk-mode[aria-pressed="true"] svg {
+  color: var(--accent);
+}
