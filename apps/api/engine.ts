@@ -109,7 +109,31 @@ async function record(
   ).bind(id, await seal(env, "events", id, event), event.at);
 }
 
-async function save(env: Env, item: Item, action: string, previous?: string) {
+type SavedEvent = Event & { before?: Item };
+async function save(
+  env: Env,
+  item: Item,
+  action: string,
+  previous?: string,
+  before?: Item,
+) {
+  const id = crypto.randomUUID();
+  const at = Date.now();
+  const reversible = before && action !== "undo" && action !== "wake";
+  item.revision = reversible ? id : undefined;
+  const event: SavedEvent = {
+    agent: action === "wake" ? "Scheduler" : "Owner",
+    at,
+    action,
+    result: item.state,
+    reason: item.kind + " • " + item.id,
+    source: item.source,
+    itemId: item.id,
+    revision: item.revision,
+    previous: before?.state,
+    before: reversible ? before : undefined,
+  };
+
   const value = await seal(env, "items", item.id, item);
   const stmt = previous
     ? env.DB.prepare(
@@ -149,19 +173,37 @@ async function save(env: Env, item: Item, action: string, previous?: string) {
         value,
       ),
     );
-  const [result] = await env.DB.batch([stmt, ...index]);
+
+  const log = env.DB.prepare(
+    "INSERT INTO records(bucket,id,value,at) SELECT 'events',?,?,? WHERE EXISTS (SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+  ).bind(id, await seal(env, "events", id, event), at, item.id, value);
+  const [result] = await env.DB.batch([stmt, ...index, log]);
   if (!result.meta.changes) conflict();
-  await (
-    await record(env, {
-      agent: action === "wake" ? "Scheduler" : "Owner",
-      action,
-      result: item.state,
-      reason: item.kind + " • " + item.id,
-      at: Date.now(),
-      source: item.source,
-    })
-  ).run();
 }
+app.post("/engine/undo", async (c) => {
+  const { revision } = z
+    .strictObject({ revision: z.uuid() })
+    .parse(await c.req.json());
+  const event = await get<SavedEvent>(c.env, "events", revision);
+  if (
+    !event?.before ||
+    event.revision !== revision ||
+    event.at < Date.now() - 90 * 86400000
+  )
+    conflict();
+  const id = event.before.id;
+  const old = await c.env.DB.prepare(
+    "SELECT value FROM records WHERE bucket='items' AND id=?",
+  )
+    .bind(id)
+    .first<string>("value");
+  if (!old) conflict();
+  const current = await open<Item>(c.env, "items", id, old);
+  if (current.revision !== revision) conflict();
+  const restored = { ...event.before, revision: undefined };
+  await save(c.env, restored, "undo", old, current);
+  return c.json(restored);
+});
 
 app.post("/engine", async (c) => {
   const body = z.union([change, create]).parse(await c.req.json());
@@ -174,7 +216,7 @@ app.post("/engine", async (c) => {
     if (!old) conflict();
     const item = await open<Item>(c.env, "items", body.id, old);
     const next = transition(item, body);
-    await save(c.env, next, body.action, old);
+    await save(c.env, next, body.action, old, item);
     return c.json(next);
   }
   const item: Item = {
@@ -190,7 +232,7 @@ app.get("/engine", async (c) => {
   const env = c.env;
   const [items, events, logs, counts] = await Promise.all([
     list<Item>(env, "items", 200),
-    list<Event>(env, "events", 150),
+    list<SavedEvent>(env, "events", 150),
     list(env, "audit", 100),
     env.DB.prepare(
       "SELECT state,COUNT(*) AS n FROM engine_jobs WHERE owner=? GROUP BY state",
@@ -199,7 +241,7 @@ app.get("/engine", async (c) => {
       .all<{ state: string; n: number }>(),
   ]);
   const activity: Event[] = [
-    ...events,
+    ...events.map(({ before, ...event }) => event),
     ...logs.map((l) => ({
       at: l.at,
       agent: "System",
@@ -250,6 +292,7 @@ async function wake(env: Env, item: Pick<Item, "id">) {
   else if (latest.state === "active" && latest.kind === "workflow") {
     const proposal: Item = {
       ...latest,
+      revision: undefined,
       id: "next-" + item.id,
       kind: "attention",
       state: "review",
@@ -259,6 +302,7 @@ async function wake(env: Env, item: Pick<Item, "id">) {
     };
     const completed = await seal(env, "items", item.id, {
       ...latest,
+      revision: undefined,
       state: "completed",
     });
     const results = await env.DB.batch([
