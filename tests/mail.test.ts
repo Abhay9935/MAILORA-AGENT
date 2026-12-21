@@ -43,3 +43,17 @@ test("undo targets only messages changed by a mixed bulk operation", () => {
   expect(() => planChange(rows, { remove: ["STARRED"] })).toThrow();
   expect(() => planChange(rows, { add: ["INBOX", "SPAM"] })).toThrow();
 });
+import { highlights } from "../apps/web/MailBrief";
+test("conversation highlights prefer action sentences and skip quoted lines", () => {
+  expect(
+    highlights([
+      {
+        id: "1",
+        labels: ["INBOX"],
+        date: 1,
+        from: "Alice",
+        body: "> Previous deadline?\nHello there. Please review by Friday.",
+      },
+    ])[0].lead,
+  ).toBe("Please review by Friday.");
+});
