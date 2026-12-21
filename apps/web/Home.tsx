@@ -1,3 +1,4 @@
+import { clearLocalDrafts } from "./OfflineDrafts";
 import Setup from "./Setup";
 import BriefPanel from "./Brief";
 import { Accounts } from "./Unified";
@@ -196,6 +197,7 @@ export default function Home({ page }: { page: string }) {
     mutationFn: async (body: any) => {
       if (body.confirm) {
         await api("/erase", body);
+        clearLocalDrafts(true);
         sessionStorage.clear();
         location.replace("/");
         location.reload();
@@ -343,7 +345,7 @@ export default function Home({ page }: { page: string }) {
                 ["Attention Center", e.stats.decisions, Bell],
                 ["Tasks", count("task"), SquareCheckBig],
                 ["Workflows", count("workflow"), Workflow],
-                ["Smart Inbox", g.email ? "Open" : "Offline", Inbox],
+                ["Smart Inbox", g.email ? "Open" : "Not linked", Inbox],
               ] as const
             ).map(([name, value, Icon]) => (
               <a href={"#" + name} className="card" key={name}>

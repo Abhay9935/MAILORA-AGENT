@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   BadgeCheck,
@@ -268,6 +268,21 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
   const { kind, icon: Icon, description } = queues[page as keyof typeof queues];
   const [tab, setTab] = useState("Open");
   const [search, setSearch] = useState("");
+  useEffect(() => {
+    function locate() {
+      const params = new URLSearchParams(location.hash.split("?")[1]);
+      const item = items.find(
+        (i) => i.id === params.get("item") && i.kind === kind,
+      );
+      if (!item) return;
+      setTab(terminal.has(item.state) ? "History" : "Open");
+      setSearch(item.title);
+      history.replaceState(null, "", "#" + encodeURIComponent(page));
+    }
+    locate();
+    window.addEventListener("hashchange", locate);
+    return () => window.removeEventListener("hashchange", locate);
+  }, [items, kind, page]);
   const [dialog, setDialog] = useState<Editor | null>(null);
   const mutation = useMutation({
     mutationFn: (data: object) => api("/engine", data),
