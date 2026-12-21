@@ -1,3 +1,4 @@
+import { personPolicy } from "./people";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -337,7 +338,8 @@ export async function tick(env: Env) {
         )
       ) {
         const mode = settings?.mode || "Manual";
-        const decision = plan(message, items, mode, now, profile);
+        const contact = await personPolicy(env, message);
+        const decision = plan(message, items, mode, now, profile, contact);
         const { item } = decision;
         if (item)
           statements.push(
@@ -357,6 +359,8 @@ export async function tick(env: Env) {
                 item?.state || (decision.proposed ? "shadow" : "classified"),
               reason:
                 mode +
+                (contact.vip ? " • VIP" : "") +
+                (contact.review ? " • review contact" : "") +
                 " • attempt " +
                 attempts +
                 (decision.rule ? " • rule " + decision.rule : ""),

@@ -281,7 +281,9 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
   if (tab === "Open")
     rows.sort(
       (a, b) =>
-        (a.due ?? Infinity) - (b.due ?? Infinity) || b.created - a.created,
+        Number(!!b.vip) - Number(!!a.vip) ||
+        (a.due ?? Infinity) - (b.due ?? Infinity) ||
+        b.created - a.created,
     );
   const canAdd = ["task", "workflow", "rule"].includes(kind);
   const busy = mutation.isPending;
@@ -373,6 +375,7 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
                   · {when(due)}
                 </time>
               )}
+              {item.vip && <strong>VIP</strong>}
               {item.tag && <span className="wk-status">#{item.tag}</span>}
               {item.risk && <span className="wk-status">{item.risk}</span>}
               <Source id={source} />
