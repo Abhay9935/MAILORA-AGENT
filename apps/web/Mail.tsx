@@ -33,6 +33,7 @@ type Message = {
   from: string;
   to: string;
   cc: string;
+  bcc?: string;
   body: string;
   attachments: Attachment[];
 };
@@ -494,6 +495,80 @@ function Inbox({
       report((e as Error).message);
     }
   }
+  const prepare = useMutation({
+    mutationFn: async ({
+      m,
+      edit,
+    }: {
+      m: Message;
+      edit: boolean;
+    }): Promise<Draft> => {
+      if (
+        m.attachments.length > 3 ||
+        m.attachments.reduce((n, a) => n + a.size, 0) > 720000 ||
+        m.attachments.some((a) => !/^[a-zA-Z0-9 _.-]{1,100}$/.test(a.name))
+      )
+        throw Error(
+          "These files exceed composer limits. Download the attachments and prepare a new message.",
+        );
+      let originalDraft: string | undefined;
+      if (edit) {
+        if (m.body.length >= 50000 || m.subject.length > 180)
+          throw Error("Long drafts cannot safely be replaced here.");
+        let token = "";
+        for (let page = 0; page < 10; page++) {
+          const result = await api<{
+            drafts: { id: string; message: { id: string } }[];
+            nextPageToken?: string;
+          }>("/google/drafts?page=" + encodeURIComponent(token));
+          originalDraft = result.drafts.find((d) => d.message.id === m.id)?.id;
+          if (originalDraft || !result.nextPageToken) break;
+          token = result.nextPageToken;
+        }
+        if (!originalDraft)
+          throw Error(
+            "Draft changed or unavailable in the first 500 results. Sync and try again.",
+          );
+      }
+      const files = await Promise.all(
+        m.attachments.map(async (a) => {
+          const response = await fetch(
+            "/api/google/attachment/" +
+              encodeURIComponent(m.id) +
+              "/" +
+              encodeURIComponent(a.id),
+            { redirect: "error" },
+          );
+          if (
+            !response.ok ||
+            response.headers.get("Content-Type") !== "application/octet-stream"
+          )
+            throw Error("Unable to load attachments.");
+          const blob = await response.blob();
+          if (blob.size !== a.size) throw Error("Attachment length changed.");
+          return new File([blob], a.name);
+        }),
+      );
+      return edit
+        ? {
+            to: addresses(m.to).join(", "),
+            cc: addresses(m.cc).join(", "),
+            bcc: addresses(m.bcc || "").join(", "),
+            body: m.body,
+            subject: m.subject,
+            files,
+            originalDraft,
+            threadId: m.threadId,
+          }
+        : {
+            ...empty,
+            subject: "Fwd: " + m.subject,
+            body: "\n\nFrom: " + m.from + "\n" + m.body,
+            files,
+          };
+    },
+    onSuccess: (d) => compose(d),
+  });
   function reply(m: Message, all = false) {
     const recipients = addresses(m.labels.includes("SENT") ? m.to : m.from);
     compose({
@@ -547,6 +622,7 @@ function Inbox({
     };
   });
   const issue =
+    prepare.error ||
     linked.error ||
     cache.error ||
     snooze.error ||
@@ -910,6 +986,22 @@ function Inbox({
                     <AttachmentView key={a.id} file={a} message={m.id} />
                   ))}
                   <div className="mx-row">
+                    {m.labels.includes("DRAFT") && (
+                      <button
+                        disabled={prepare.isPending}
+                        onClick={() => prepare.mutate({ m, edit: true })}
+                      >
+                        Edit draft
+                      </button>
+                    )}
+                    {!!m.attachments.length && (
+                      <button
+                        disabled={prepare.isPending}
+                        onClick={() => prepare.mutate({ m, edit: false })}
+                      >
+                        Forward with files
+                      </button>
+                    )}
                     <button onClick={() => reply(m)}>
                       <Reply />
                       Reply
