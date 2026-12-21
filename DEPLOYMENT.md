@@ -1,6 +1,6 @@
 # Run MailOS
 
-Use Linux or macOS with Node 24 and npm. Work from the repository root. Install Python 3.10+ and Ollama separately for local inference. Each installation supports one owner and one Google account. Never share the Worker or database between unrelated owners.
+Use Linux or macOS with Node 24 and npm. Work from the repository root. Install Python 3.10+ and Ollama separately for local inference. Each installation supports one owner, one primary Gmail account and optional read-only secondary mailboxes. Never share the Worker or database between unrelated owners.
 
 ## Local development
 
