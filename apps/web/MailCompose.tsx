@@ -47,6 +47,9 @@ export function Compose({
   notify: (text: string) => void;
 }) {
   const [draft, set] = useState(initial);
+  const signature = useData<{ text: string }>("/signature");
+  const [editingSignature, editSignature] = useState<string>();
+  const [updating, update] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, lock] = useState(false);
   const [status, setStatus] = useState("");
@@ -183,6 +186,61 @@ export function Compose({
           placeholder="Write a message…"
           onChange={(e) => set({ ...draft, body: e.target.value })}
         />
+        <details>
+          <summary>Signature</summary>
+          <label>
+            Plain text signature
+            <textarea
+              rows={3}
+              maxLength={1500}
+              value={editingSignature ?? signature.data?.text ?? ""}
+              onChange={(e) => editSignature(e.target.value)}
+            />
+          </label>
+          <div className="mx-row">
+            <button
+              type="button"
+              disabled={busy || updating || editingSignature === undefined}
+              onClick={async () => {
+                update(true);
+                try {
+                  await api("/signature", { text: editingSignature });
+                  await refresh();
+                  editSignature(undefined);
+                  setError("");
+                } catch (err) {
+                  setError((err as Error).message);
+                } finally {
+                  update(false);
+                }
+              }}
+            >
+              {updating
+                ? "Saving…"
+                : editingSignature?.trim() === ""
+                  ? "Remove saved signature"
+                  : "Save signature"}
+            </button>
+            <button
+              type="button"
+              disabled={!(editingSignature ?? signature.data?.text)?.trim()}
+              onClick={() => {
+                set({
+                  ...draft,
+                  body:
+                    draft.body +
+                    "\n\n-- \n" +
+                    (editingSignature ?? signature.data?.text)?.trim(),
+                });
+                revision.current++;
+                setStatus("");
+              }}
+            >
+              Insert signature
+            </button>
+          </div>
+          {signature.error && <p role="alert">{signature.error.message}</p>}
+        </details>
         <label>
           Up to 3 files · 1 MB combined after encoding
           <input
