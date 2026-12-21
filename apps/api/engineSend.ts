@@ -118,8 +118,8 @@ export async function cancel(env: Env, id: string) {
       "UPDATE engine_jobs SET state='cancelled',updated=? WHERE owner=? AND id=? AND kind='send' AND state='queued'",
     ).bind(Date.now(), owner(env), id),
     env.DB.prepare(
-      "DELETE FROM records WHERE bucket='outbox' AND id=? AND changes()>0",
-    ).bind(id),
+      "DELETE FROM records WHERE bucket='outbox' AND id=? AND EXISTS (SELECT 1 FROM engine_jobs WHERE id=? AND owner=? AND state='cancelled')",
+    ).bind(id, id, owner(env)),
   ]);
   if (!result.meta.changes)
     throw new HTTPException(409, { message: "No queued delivery to cancel" });
