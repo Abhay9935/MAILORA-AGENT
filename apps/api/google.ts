@@ -1,3 +1,4 @@
+import { availability, initialHours } from "./googleSlots";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
@@ -780,6 +781,15 @@ app.get("/attachment/:messageId/:attachmentId", async (c) => {
   });
 });
 
+app.get("/availability", async (c) =>
+  c.json((await get(c.env, "preferences", "hours")) || initialHours),
+);
+app.post("/availability", async (c) => {
+  const schedule = availability.parse(await c.req.json());
+  await put(c.env, "preferences", "hours", schedule);
+  await audit(c.env, "Calendar availability updated", "Working hours");
+  return c.json(schedule);
+});
 const calendar =
   "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const dates = z.object({
@@ -795,6 +805,7 @@ type Event = {
   start: { dateTime?: string; date?: string };
   end: { dateTime?: string; date?: string };
   attendees?: { email: string }[];
+  transparency?: string;
 };
 app.get("/calendar", async (c) => {
   const range = dates.refine(validRange).parse(c.req.query());
@@ -807,9 +818,12 @@ app.get("/calendar", async (c) => {
     maxResults: "1000",
   });
   const data = await request(g.token, calendar + "?" + query);
+  if (data.nextPageToken)
+    return fail("Too many events in this range. Choose a shorter view.", 409);
   return c.json(
     (data.items || []).map((item: Event) => ({
       id: item.id,
+      busy: item.transparency !== "transparent",
       title: item.summary || "(Untitled)",
       description: item.description || "",
       start: item.start.dateTime || item.start.date,
@@ -825,6 +839,7 @@ app.post("/calendar", async (c) => {
       id: id.optional(),
       description: z.string().max(10000).optional(),
       guests: z.array(z.email()).max(50).optional(),
+      reminder: z.number().int().min(0).max(40320).nullable().optional(),
     })
     .refine(validRange)
     .parse(await c.req.json());
@@ -839,6 +854,16 @@ app.post("/calendar", async (c) => {
       description: v.description,
       start: { dateTime: v.start },
       end: { dateTime: v.end },
+      reminders:
+        v.reminder === undefined
+          ? undefined
+          : {
+              useDefault: false,
+              overrides:
+                v.reminder === null
+                  ? []
+                  : [{ method: "popup", minutes: v.reminder }],
+            },
       attendees: v.guests?.map((email) => ({ email })),
     },
     v.id ? "PATCH" : "POST",
