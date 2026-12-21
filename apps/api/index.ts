@@ -1,3 +1,4 @@
+import accounts from "./accounts";
 import connectors from "./connectors";
 import journeys, { advance } from "./journeys";
 import subscriptions, { archiveSubscriptions } from "./subscriptions";
@@ -15,6 +16,7 @@ app.route("/api", ai);
 app.route("/api", engine);
 app.route("/api", modes);
 app.route("/api", people);
+app.route("/api", accounts);
 app.route("/api", connectors);
 app.route("/api", journeys);
 app.route("/api", subscriptions);
@@ -57,6 +59,9 @@ export default {
       await cleanupAI(env);
       await put(env, "system", "cron", { at, failed, defer });
       await env.DB.batch([
+        env.DB.prepare(
+          "DELETE FROM records WHERE bucket='accountAuth' AND at<?",
+        ).bind(at - 600000),
         env.DB.prepare("DELETE FROM attempts WHERE expires<?").bind(at),
         env.DB.prepare(
           "DELETE FROM records WHERE (bucket='session' AND at<?) OR (bucket IN ('audit','events') AND at<?)",
