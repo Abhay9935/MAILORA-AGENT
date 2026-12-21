@@ -105,9 +105,11 @@ def document_report(job):
 
 def poll(url, token, model, documents=False):
     models = request(OLLAMA + "tags")["models"]
-    if model not in {item["name"] for item in models}:
+    available = {item["name"] for item in models}
+    if model not in available:
         raise ValueError("Missing local model")
-    job = request(url + "/api/companion/claim", {}, token)
+    capabilities = {"documents": documents, "semantic": "nomic-embed-text:latest" in available}
+    job = request(url + "/api/companion/claim", capabilities, token)
     if job.get("id"):
         if "document" in job:
             if not documents:

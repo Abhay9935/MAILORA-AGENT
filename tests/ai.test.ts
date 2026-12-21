@@ -179,7 +179,12 @@ it("binds semantic result ranks to authorized candidates without cloud generatio
   const { env, post, ai } = await fixture();
   const { token } = await post("/companion/pair", await post("/ai/pair"));
   await post("/ai/ask", { mode: "semantic", question: "presentation" });
-  const { id, lease, semantic } = await post("/companion/claim", {}, token);
+  expect(await post("/companion/claim", {}, token)).toEqual({});
+  const { id, lease, semantic } = await post(
+    "/companion/claim",
+    { semantic: true },
+    token,
+  );
   expect(semantic[1]).toContain("slides");
   expect(await post("/companion/result", { id, lease, rank: [4] }, token)).toBe(
     403,
@@ -228,7 +233,12 @@ it("requires a cached attachment, hides bytes from history and drops them after 
   });
   const result = await post("/ai/document", input);
   expect(result.document).toBeUndefined();
-  const { id, lease, document } = await post("/companion/claim", {}, token);
+  expect(await post("/companion/claim", {}, token)).toEqual({});
+  const { id, lease, document } = await post(
+    "/companion/claim",
+    { documents: true },
+    token,
+  );
   expect(document.content).toEqual(input.content);
   expect(
     await post("/companion/result", { id, lease, answer: "abc" }, token),
