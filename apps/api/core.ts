@@ -155,28 +155,6 @@ app.post("/api/settings", async (c) => {
   }
   return c.json({ error: "Simultaneous change. Retry." }, 409);
 });
-app.get("/api/memory", async (c) => c.json(await list(c.env, "memory")));
-app.post("/api/memory", async (c) => {
-  const body = z
-    .object({
-      id: z.uuid().optional(),
-      text: z.string().trim().min(1).max(500).optional(),
-    })
-    .refine((b) => b.id || b.text)
-    .parse(await c.req.json());
-  if (!body.text) await del(c.env, "memory", body.id!);
-  else {
-    const id = body.id || crypto.randomUUID();
-    await put(c.env, "memory", id, { id, text: body.text, at: Date.now() });
-  }
-  if (body.id) await c.env.DB.prepare("DELETE FROM ai_job").run();
-  await audit(
-    c.env,
-    "Memory",
-    !body.text ? "Removed preference" : "Saved preference",
-  );
-  return c.json({ ok: true });
-});
 app.get("/api/audit", async (c) => c.json(await list(c.env, "audit")));
 app.get("/api/status", async (c) =>
   c.json({
