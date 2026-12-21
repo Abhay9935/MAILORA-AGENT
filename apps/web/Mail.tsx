@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { useState, useEffect } from "react";
 import {
   Archive,
@@ -97,6 +98,31 @@ function Mailbox({
   } = useData<Message[]>("/google/messages");
   const [draft, compose] = useState<Draft>();
   const [notice, notify] = useState("");
+  useEffect(() => {
+    function handoff() {
+      const recipient = new URLSearchParams(location.hash.split("?")[1]).get(
+        "unsubscribe",
+      );
+      if (page !== "Smart Inbox" || !recipient) return;
+      history.replaceState(null, "", "#Smart%20Inbox");
+      if (!z.email().safeParse(recipient).success) {
+        notify("Invalid unsubscribe address.");
+        return;
+      }
+      compose(
+        (current) =>
+          current ?? {
+            ...empty,
+            to: recipient,
+            subject: "Unsubscribe",
+            body: "Please unsubscribe this email address from your mailing list.",
+          },
+      );
+    }
+    handoff();
+    addEventListener("hashchange", handoff);
+    return () => removeEventListener("hashchange", handoff);
+  }, [page]);
   return (
     <section className="mx">
       {notice && (
