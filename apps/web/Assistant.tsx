@@ -10,7 +10,15 @@ import {
 } from "lucide-react";
 import { api, client, useData } from "./shared";
 
-type Memory = { id: string; text: string; at?: number };
+type Memory = {
+  id: string;
+  text: string;
+  at?: number;
+  contact?: string;
+  version?: string;
+  expires?: number;
+  feedback?: string;
+};
 type Job = {
   id: string;
   state: string;
@@ -31,18 +39,34 @@ function MemoryView() {
   const query = useData<Memory[]>("/memory");
   const [search, filter] = useState("");
   const [text, edit] = useState("");
+  const [contact, scope] = useState("");
+  const [expires, expire] = useState("");
+  const [version, revision] = useState<string>();
   const [id, select] = useState<string>();
   const [error, fail] = useState("");
   const [busy, lock] = useState(false);
   function reset() {
     edit("");
     select(undefined);
+    scope("");
+    expire("");
+    revision(undefined);
   }
   async function save(value: { id?: string; text?: string }) {
     lock(true);
     fail("");
     try {
-      await api("/memory", value);
+      await api("/memory", {
+        ...value,
+        version: value.id === id ? version : undefined,
+        ...(value.text
+          ? {
+              contact: contact.trim() || undefined,
+              expires: expires ? Date.parse(expires + "T23:59:59Z") : undefined,
+              confirmed: true,
+            }
+          : {}),
+      });
       if (value.id) client.removeQueries({ queryKey: ["/ai"] });
       reset();
       await query.refetch();
@@ -60,10 +84,11 @@ function MemoryView() {
         onSubmit={(e) => {
           e.preventDefault();
           if (
-            !id ||
-            confirm(
-              "Save changes and clear assistant history and pending requests?",
-            )
+            (!id && confirm("Approve this guidance for assistant use?")) ||
+            (id &&
+              confirm(
+                "Save changes and clear assistant history and pending requests?",
+              ))
           )
             save({ id, text });
         }}
@@ -75,6 +100,27 @@ function MemoryView() {
           confidential information out of memory. Editing or deleting clears
           assistant history and cancels pending requests.
         </p>
+        <div className="flex flex-wrap gap-4">
+          <label>
+            Apply to one sender
+            <br />
+            <input
+              type="email"
+              value={contact}
+              placeholder="All senders"
+              onChange={(e) => scope(e.target.value)}
+            />
+          </label>
+          <label>
+            Expire at end of day (UTC)
+            <br />
+            <input
+              type="date"
+              value={expires}
+              onChange={(e) => expire(e.target.value)}
+            />
+          </label>
+        </div>
         <textarea
           aria-label="Preference"
           placeholder="For professors, use a formal greeting and a short closing."
@@ -118,12 +164,21 @@ function MemoryView() {
         </div>
       )}
       {entries
-        .filter((m) => m.text.toLowerCase().includes(search.toLowerCase()))
+        .filter((m) =>
+          (m.text + " " + (m.contact || ""))
+            .toLowerCase()
+            .includes(search.toLowerCase()),
+        )
         .map((m) => (
           <article className="card flex items-center gap-3" key={m.id}>
             <div className="flex-1 min-w-0 break-words">
               <small>
-                Added by you {m.at && " · " + new Date(m.at).toLocaleString()}
+                {m.feedback ? "Approved feedback" : "Added by you"} ·{" "}
+                {m.contact || "All senders"}{" "}
+                {m.expires &&
+                  " · Expires " +
+                    new Date(m.expires).toISOString().slice(0, 10)}{" "}
+                {m.at && " · " + new Date(m.at).toLocaleString()}
               </small>
               <div>{m.text}</div>
             </div>
@@ -131,6 +186,13 @@ function MemoryView() {
               className="btn"
               aria-label="Edit preference"
               onClick={() => {
+                scope(m.contact || "");
+                expire(
+                  m.expires
+                    ? new Date(m.expires).toISOString().slice(0, 10)
+                    : "",
+                );
+                revision(m.version);
                 edit(m.text);
                 select(m.id);
               }}
@@ -405,6 +467,57 @@ function Chat() {
               [{i + 1}] {s.subject || "No subject"}
             </a>
           ))}
+          {j.answer && (
+            <details>
+              <summary>Teach a preference</summary>
+              <form
+                className="grid gap-2 mt-3"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  const values = new FormData(form);
+                  if (
+                    !confirm("Approve this correction as a lasting preference?")
+                  )
+                    return;
+                  try {
+                    await api("/memory", {
+                      text: values.get("text"),
+                      contact: values.get("contact") || undefined,
+                      confirmed: true,
+                      feedback: j.id,
+                    });
+                    client.invalidateQueries({ queryKey: ["/memory"] });
+                    form.reset();
+                    form.closest("details")?.removeAttribute("open");
+                    fail("");
+                    alert("Approved correction saved in AI Memory.");
+                  } catch (error) {
+                    fail((error as Error).message);
+                  }
+                }}
+              >
+                <p>
+                  Save only the guidance you enter. The original answer stays
+                  out of memory.
+                </p>
+                <input
+                  name="text"
+                  aria-label="Correction"
+                  required
+                  maxLength={500}
+                  placeholder="Always use my full name in formal replies"
+                />
+                <input
+                  name="contact"
+                  aria-label="Only for sender"
+                  type="email"
+                  placeholder="Optional sender email"
+                />
+                <button className="btn">Approve correction</button>
+              </form>
+            </details>
+          )}
           {window.speechSynthesis && j.answer && (
             <div className="flex gap-3">
               <button className="btn" onClick={() => read(j.answer!)}>
