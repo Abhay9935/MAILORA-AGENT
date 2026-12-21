@@ -1,0 +1,71 @@
+# MailOS Assistant
+
+## What leaves the mailbox
+
+The Worker searches the latest 100 locally cached message records, ignoring drafts, trash and spam. Matching is lexical, with an unread filter. The answer can cite up to five matches. This is neither full-history semantic search nor a guarantee of completeness. Source numbers follow the order of the returned sources. Check claims against those emails. Model outputs are plain, untrusted text with no tools, outbound actions or authority to change settings.
+
+In rules mode the Worker returns excerpts without model inference. In local mode the paired computer performs generation. The Worker and encrypted D1 cache still handle the question and source data. With a paired computer offline, local requests queue for up to 24 hours. Without a pairing they return excerpts. Hybrid prefers an online local device, then eligible cloud processing, then queues for the paired device or returns excerpts. Cloud-only mode falls back to excerpts. Pausing blocks new model dispatch, though it cannot retract a prompt already delivered.
+
+Model input includes the question, up to eight saved preferences (180 characters each), and up to five subject lines, sender addresses, dates and body excerpts (640 characters each). A heuristic blocks sensitive prompts from cloud generation, but may miss sensitive material. Keep cloud processing off for private inboxes. Never use a public or remote Ollama endpoint.
+
+### Workers AI prerequisites
+
+Leave AI_TERMS_VERIFIED unset by default. Before enabling inference review the [Google data policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy), [Gmail policy](https://developers.google.com/workspace/gmail/api/policy), [Workers AI data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/), [model license and availability](https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct-fast/) and [pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/). Confirm that your intended use, retention and transfers are permitted, and that the account is on Free without paid overages. Official pages were unreachable from the build environment, so this review remains outstanding.
+
+Only after review, bind Workers AI as AI and set the Worker variable AI_TERMS_VERIFIED to yes. Enable cloudAI in Settings and explicitly consent on each request. The Worker reserves a maximum of 20 attempts per UTC day across this installation, with a maximum 512 generated tokens per attempt. Failed attempts count. This application limit is not a guarantee of account-wide free capacity. No automatic plan changes or payments are performed.
+
+## Pair a local computer
+
+Install Python 3.10+ and [Ollama](https://ollama.com/download). Configure Ollama with OLLAMA_NO_CLOUD=1 in its server environment, keep its default loopback binding and restart it. On macOS with the desktop app, run `launchctl setenv OLLAMA_NO_CLOUD 1`, then quit and reopen Ollama. Ensure this setting is applied again after login. Use a trusted physical device with disk encryption.
+
+```sh
+./local-companion/install.sh
+python3 ~/.mailos/mailos.py --pair https://your-worker.workers.dev
+python3 ~/.mailos/mailos.py
+```
+
+Generate a pairing code in MailOS immediately before pairing. Paste the code into the hidden terminal prompt only. Codes expire after five minutes, work once, and replace any existing device on successful pairing. The device receives any pending requests, so clear assistant history before replacing a device. For development only, use the loopback Worker origin. To use another installed local model supply MODEL to the installer and the same explicit model tag via --model during pairing.
+
+The companion uses Python's standard library and stores its bearer credential in SQLite at ~/.mailos/device.db, protected by file permissions. It never opens a listening socket. Revoke through the app before removing that directory. Revocation prevents further access and removes pending jobs. A computer already processing a request may still see that input.
+
+### macOS automatic startup
+
+Enable Ollama at login and create a LaunchAgent after pairing.
+
+```sh
+mkdir -p "$HOME/Library/LaunchAgents"
+python3 - <<'PY'
+import pathlib, plistlib, sys
+home = pathlib.Path.home()
+path = home/'Library/LaunchAgents/app.mailos.companion.plist'
+with path.open('xb') as f:
+    plistlib.dump(dict(Label='app.mailos.companion', RunAtLoad=True,
+                       KeepAlive=True, ThrottleInterval=30,
+                       ProgramArguments=[sys.executable, str(home/'.mailos/mailos.py')]), f)
+PY
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/app.mailos.companion.plist"
+```
+
+Run only one process. Stop with `launchctl bootout "gui/$(id -u)/app.mailos.companion"` and remove the plist to disable future startup.
+
+## API and retention
+
+Owner requests use the application session and same-origin protection.
+
+- GET /api/ai reports presence, configured cloud eligibility, daily reservations and latest 20 jobs from the last 24 hours.
+- POST /api/ai/ask takes question, mode (rules, cloud, hybrid, local), and optional boolean consent. Returns a job with state, sources and answer when available. Query GET /api/ai for updates.
+- POST /api/ai/clear deletes all requests and responses. POST /api/ai/pair issues a code. POST /api/ai/revoke removes pairing and queued or running jobs.
+- POST /api/companion/pair consumes a code and returns a bearer credential. POST /api/companion/claim uses that bearer to heartbeat and lease a request. POST /api/companion/result takes id, lease and a nonempty answer of up to 6000 characters with the same authentication.
+
+D1 ai_device stores only hashes, expiry and heartbeat. ai_budget stores daily counts. ai_job holds encrypted questions, sources, pending prompts and answers alongside clear scheduling metadata. Jobs expire after 24 hours and are removed by scheduled cleanup or the next question. A three-minute lease permits recovery after disconnect. After three unsuccessful attempts, cleanup marks the request failed. The companion polls every 30 seconds idle, backs off after errors and only reports presence if its local model is listed. A heartbeat older than 90 seconds appears offline even during long generations.
+
+## Verification
+
+```sh
+npx vitest run tests/ai.test.ts
+python3 -m venv /tmp/ai-venv
+/tmp/ai-venv/bin/pip install pytest
+/tmp/ai-venv/bin/python -m pytest -q local-companion
+```
+
+Tests use SQLite and mocked provider responses. Live inference, macOS login, and provider compliance need separate verification. The companion currently supports chat generation only. Embeddings, Whisper, attachment parsing, OCR, streaming and general-purpose workflow execution are outside this implementation.
