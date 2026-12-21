@@ -10,6 +10,7 @@ import {
   type Item,
   type Event,
   type EngineSnapshot,
+  type Failure,
 } from "./enginePolicy";
 export type { Item, Event, EngineSnapshot } from "./enginePolicy";
 
@@ -23,7 +24,10 @@ const due = z
   .positive()
   .max(Date.UTC(2100, 0, 1));
 const create = z.strictObject({
-  source: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
+  source: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{1,128}$/)
+    .optional(),
   rule: ruleSchema.optional(),
   kind: z.enum(["task", "workflow", "rule"]),
   title,
@@ -229,9 +233,53 @@ app.post("/engine", async (c) => {
   await save(c.env, item, "create");
   return c.json(item);
 });
+app.post("/engine/recover", async (c) => {
+  const { id, updated, action } = z
+    .strictObject({
+      id: z.string().regex(/^mail-[a-zA-Z0-9_-]{1,128}$/),
+      updated: z.number().int(),
+      action: z.enum(["retry", "dismiss"]),
+    })
+    .parse(await c.req.json());
+  const env = c.env;
+  const now = Date.now();
+  const owner = env.OWNER_EMAIL || "local";
+  const retry = action === "retry";
+  if (retry && !(await get(env, "messages", id.slice(5))))
+    throw new HTTPException(409, {
+      message: "Email no longer cached. Refresh it from Gmail before retrying.",
+    });
+  const state = retry ? "queued" : "dismissed";
+  const eventId = crypto.randomUUID();
+  const event: Event = {
+    agent: "Owner",
+    action,
+    result: state,
+    source: id.slice(5),
+    reason: "Triage failure reviewed",
+    at: now,
+  };
+  const [, result] = await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO records(bucket,id,value,at) SELECT 'events',?,?,? FROM engine_jobs WHERE id=? AND owner=? AND kind='triage' AND state='failed' AND updated=?",
+    ).bind(
+      eventId,
+      await seal(env, "events", eventId, event),
+      now,
+      id,
+      owner,
+      updated,
+    ),
+    env.DB.prepare(
+      "UPDATE engine_jobs SET state=?,updated=?,due=?,attempts=CASE WHEN ? THEN 0 ELSE attempts END,lease=0,error=NULL WHERE id=? AND owner=? AND kind='triage' AND state='failed' AND updated=?",
+    ).bind(state, now, now, Number(retry), id, owner, updated),
+  ]);
+  if (!result.meta.changes) conflict();
+  return c.json({ state });
+});
 app.get("/engine", async (c) => {
   const env = c.env;
-  const [items, events, logs, counts] = await Promise.all([
+  const [items, events, logs, counts, failed] = await Promise.all([
     list<Item>(env, "items", 200),
     list<SavedEvent>(env, "events", 150),
     list(env, "audit", 100),
@@ -240,6 +288,11 @@ app.get("/engine", async (c) => {
     )
       .bind(env.OWNER_EMAIL || "local")
       .all<{ state: string; n: number }>(),
+    env.DB.prepare(
+      "SELECT id,updated,attempts,error FROM engine_jobs WHERE owner=? AND kind='triage' AND state='failed' ORDER BY updated DESC LIMIT 30",
+    )
+      .bind(env.OWNER_EMAIL || "local")
+      .all<Failure>(),
   ]);
   const activity: Event[] = [
     ...events.map(({ before, ...event }) => event),
@@ -259,7 +312,12 @@ app.get("/engine", async (c) => {
     rejections: activity.filter((e) => e.action === "reject").length,
     decisions: items.filter((i) => i.state === "review").length,
   };
-  return c.json({ items, activity, stats } satisfies EngineSnapshot);
+  return c.json({
+    items,
+    activity,
+    stats,
+    failures: failed.results,
+  } satisfies EngineSnapshot);
 });
 app.post("/engine/tick", async (c) => {
   await tick(c.env);
@@ -358,9 +416,9 @@ export async function tick(env: Env) {
     .bind(owner, now, now, now)
     .run();
   await env.DB.prepare(
-    "UPDATE engine_jobs SET state='failed',error='Exhausted leases' WHERE state='running' AND lease<=? AND attempts>=max_attempts",
+    "UPDATE engine_jobs SET state='failed',error='Exhausted leases' WHERE owner=? AND kind='triage' AND state='running'  AND lease<=? AND attempts>=max_attempts",
   )
-    .bind(now)
+    .bind(owner, now)
     .run();
   const jobs = await env.DB.prepare(
     `UPDATE engine_jobs SET state='running',attempts=attempts+1,lease=?,updated=? WHERE id IN (
@@ -373,7 +431,22 @@ export async function tick(env: Env) {
     try {
       const message = await get(env, "messages", id.slice(5));
       const settings = await get(env, "settings", "main");
-      if (settings?.paused) break;
+      if (settings?.paused) {
+        await env.DB.prepare(
+          "UPDATE engine_jobs SET state='queued',lease=0,attempts=attempts-1 WHERE owner=? AND kind='triage' AND state='running' AND lease=?",
+        )
+          .bind(owner, now + 120000)
+          .run();
+        break;
+      }
+      if (!message) {
+        await env.DB.prepare(
+          "UPDATE engine_jobs SET state='failed',updated=?,error='Message no longer cached' WHERE id=? AND attempts=? AND state='running'",
+        )
+          .bind(Date.now(), id, attempts)
+          .run();
+        continue;
+      }
       const statements: D1PreparedStatement[] = [];
       if (
         message &&
@@ -421,11 +494,19 @@ export async function tick(env: Env) {
       );
       await env.DB.batch(statements);
     } catch {
-      await env.DB.prepare(
-        "UPDATE engine_jobs SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'queued' END,error='Processing failed',updated=?,due=? WHERE id=? AND attempts=?",
-      )
-        .bind(now, now + 60000 * 2 ** attempts, id, attempts)
-        .run();
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE engine_jobs SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'queued' END,error='Processing failed',updated=?,due=? WHERE id=? AND attempts=?",
+        ).bind(now, now + 60000 * 2 ** attempts, id, attempts),
+        await record(env, {
+          agent: "Scheduler",
+          at: Date.now(),
+          source: id.slice(5),
+          action: "triage",
+          result: "error",
+          reason: "Processing failed on attempt " + attempts,
+        }),
+      ]);
     }
   }
 }
