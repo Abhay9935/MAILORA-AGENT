@@ -1,3 +1,4 @@
+import Unified from "./Unified";
 import Subscriptions from "./Subscriptions";
 import PeopleInsights from "./PeopleInsights";
 import "./base.css";
@@ -7,6 +8,7 @@ import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { QueryClientProvider, useMutation } from "@tanstack/react-query";
 import {
   LayoutDashboard,
+  Mails,
   Inbox,
   Sparkles,
   Bell,
@@ -47,6 +49,7 @@ const groups = [
     "Workspace",
     "Command Center",
     "Smart Inbox",
+    "Unified Inbox",
     "AI Assistant",
     "Attention Center",
     "Tasks",
@@ -75,6 +78,7 @@ const pages = groups.flatMap((g) => g.slice(1));
 const icons = [
   LayoutDashboard,
   Inbox,
+  Mails,
   Sparkles,
   Bell,
   SquareCheckBig,
@@ -252,13 +256,15 @@ function Shell() {
             {["Contacts", "Relationship Graph"].includes(page) && (
               <PeopleInsights key={page} page={page} />
             )}
-            {[
-              "Smart Inbox",
-              "Calendar",
-              "Contacts",
-              "Relationship Graph",
-              "Subscription Manager",
-            ].includes(page) ? (
+            {page === "Unified Inbox" ? (
+              <Unified />
+            ) : [
+                "Smart Inbox",
+                "Calendar",
+                "Contacts",
+                "Relationship Graph",
+                "Subscription Manager",
+              ].includes(page) ? (
               <Mail page={page} />
             ) : ["AI Assistant", "AI Memory"].includes(page) ? (
               <Assistant page={page} />

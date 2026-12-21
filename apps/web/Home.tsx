@@ -1,3 +1,4 @@
+import { Accounts } from "./Unified";
 import Connectors from "./Connectors";
 import Modes from "./Modes";
 import { useQuery } from "@tanstack/react-query";
@@ -174,6 +175,7 @@ function Integrations({ google: g }: { google: any }) {
         {request.error && <p role="alert">{request.error.message}</p>}
       </section>
       {g.scopes.includes("drive") && <Drive />}
+      <Accounts />
       <Connectors />
       <section className="card">
         <h2>Local companion</h2>
