@@ -36,6 +36,7 @@ type Message = {
 };
 const folders = {
   INBOX: "Inbox",
+  SNOOZED: "Snoozed",
   STARRED: "Starred",
   IMPORTANT: "Important",
   UNREAD: "Unread",
@@ -283,6 +284,14 @@ function Inbox({
 }) {
   const labels = useData<{ id: string; name: string }[]>("/google/labels");
   const engine = useData<EngineSnapshot>("/engine");
+  const snoozes = useData<Record<string, number>>("/snooze");
+  const snooze = useMutation({
+    mutationFn: (until: number | null) => api("/snooze", { id, until }),
+    onSuccess: async () => {
+      await snoozes.refetch();
+      select("");
+    },
+  });
   const custom = labels.data?.filter((l) => l.id.startsWith("Label_")) || [];
   const [folder, open] = useState(
     outbox() ? "OUTBOX" : source() ? "ALL" : "INBOX",
@@ -298,11 +307,15 @@ function Inbox({
     (m) =>
       !!search ||
       folder === "ALL" ||
-      (folder === "ARCHIVE"
-        ? !m.labels.some((v) =>
-            ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
-          )
-        : m.labels.includes(folder)),
+      (folder === "SNOOZED"
+        ? !!snoozes.data?.[m.id]
+        : folder === "INBOX"
+          ? m.labels.includes(folder) && !snoozes.data?.[m.id]
+          : folder === "ARCHIVE"
+            ? !m.labels.some((v) =>
+                ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
+              )
+            : m.labels.includes(folder)),
   );
   const selected = filtered.find((m) => m.id === id);
   const thread = selected
@@ -400,7 +413,8 @@ function Inbox({
       removeEventListener("hashchange", hash);
     };
   });
-  const issue = action.error || find.error || labels.error;
+  const issue =
+    snooze.error || snoozes.error || action.error || find.error || labels.error;
   return (
     <>
       <div className="mx-row">
@@ -539,6 +553,36 @@ function Inbox({
               )}
               {(checked.length > 0 || selected) && (
                 <fieldset disabled={action.isPending} className="mx-row">
+                  {!checked.length &&
+                    selected &&
+                    (snoozes.data?.[id] ? (
+                      <button
+                        disabled={snooze.isPending}
+                        onClick={() => snooze.mutate(null)}
+                      >
+                        Unsnooze · {date(snoozes.data[id])}
+                      </button>
+                    ) : (
+                      selected.labels.includes("INBOX") && (
+                        <select
+                          aria-label="Snooze in MailOS"
+                          value=""
+                          disabled={snooze.isPending}
+                          onChange={(e) =>
+                            snooze.mutate(
+                              Date.now() + Number(e.target.value) * 3600000,
+                            )
+                          }
+                        >
+                          <option value="" disabled>
+                            Snooze in MailOS
+                          </option>
+                          <option value="1">1 hour</option>
+                          <option value="24">1 day</option>
+                          <option value="168">1 week</option>
+                        </select>
+                      )
+                    ))}
                   <button onClick={() => modify({ remove: ["INBOX"] })}>
                     <Archive />
                     Archive
