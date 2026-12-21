@@ -1,3 +1,4 @@
+import { schema } from "./production.mjs";
 // This script never provisions an account, creates a database or changes plans.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, statSync } from "node:fs";
@@ -27,19 +28,6 @@ if (publish) {
       "Use a private secrets JSON file outside the checkout with mode 600.",
     );
 
-  const schema = z.strictObject({
-    ORIGIN: z.string().regex(/^https:\/\/mailos\.[a-z0-9-]+\.workers\.dev$/),
-    OWNER_EMAIL: z.email(),
-    GOOGLE_CLIENT_ID: z.string().endsWith(".apps.googleusercontent.com"),
-    GOOGLE_CLIENT_SECRET: z.string().min(1),
-    ADMIN_PASSWORD: z.string().min(16),
-    KEY: z.base64().refine((key) => Buffer.from(key, "base64").length === 32),
-    MS_CLIENT_ID: z.string().optional(),
-    MS_CLIENT_SECRET: z.string().optional(),
-    MS_POLICY_REVIEWED: z.enum(["true", "false"]).optional(),
-    GOOGLE_POLICY_REVIEWED: z.literal("true"),
-    AI_TERMS_VERIFIED: z.enum(["yes", "no"]),
-  });
   let secrets;
   try {
     secrets = schema.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -80,5 +68,11 @@ if (publish) {
     throw new Error(
       "Deployment returned, but API health is unverified. Check deployment status.",
     );
+  const check = await fetch(origin + "/api/settings", {
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (check.status !== 401)
+    throw new Error("Unexpected authorization response. Check Worker routes.");
   console.log("API health check passed at", origin);
 }

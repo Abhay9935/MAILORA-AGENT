@@ -100,3 +100,16 @@ The target infrastructure charge is zero. No account plan change or paid provisi
 ## Local usage thresholds
 
 The dashboard displays the UTC day's observed API requests, D1 rows read and written, and the most recent database size in bytes. The Worker records one usage update per request or scheduled run. Recorded rows exclude the meter itself. The deferral check adds an estimate of one write per usage update. The scheduler defers synchronization and engine work at 70,000 API requests, 3,500,000 rows read, 65,000 estimated writes or 400,000,000 bytes. These are application thresholds, not verified provider limits. Counts are approximate under concurrency, missing metadata, failures and day rollover. Storage is sampled again with new queries. Static assets, external API quotas, CPU, account-wide usage and actual AI neurons require provider monitoring. Manual requests, delivery initiated by the owner, device polling and maintenance can continue. A connected browser refetches active queries every 30 seconds. Close idle tabs. Stay on Free without automatic overage billing. No paid service was provisioned.
+
+### First deployment before Google authorization
+
+For a fresh D1 database, follow steps 1 and 2 and use the following instead of steps 3 and 4. Register a workers.dev subdomain in your account first. Use a trusted private terminal. On remote computers Wrangler also supports device login with `npx wrangler login --device`. Never send credentials or device authorization codes in chat.
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/mailos"
+export MAILOS_SECRETS="$HOME/.config/mailos/production.json"
+node scripts/init-production.mjs https://mailos.YOUR-SUBDOMAIN.workers.dev
+```
+
+Replace YOUR-SUBDOMAIN with the registered lowercase subdomain. The initializer refuses to overwrite an existing file. Store a private backup of the generated values, including ADMIN_PASSWORD and KEY. Continue with steps 5 and 6. The publisher checks public health and that anonymous settings access returns 401. No Google, Microsoft or AI credentials are required for this initial deployment. Only sign in to the expected HTTPS origin. Test private tasks and settings before connecting mail. On a later deployment keep the same KEY and password, add the Google fields and record actual policy review before enabling Google. Revoke at the provider and disconnect in MailOS before removing any previously configured access.
