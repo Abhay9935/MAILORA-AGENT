@@ -1,49 +1,23 @@
-- [ ] 1. Your role and mission
-- [ ] 2. Non-negotiable requirements
-- [ ] 3. Technology stack
-- [ ] 4. System architecture
-- [ ] 5. Hybrid AI inference system
-- [ ] 6. Complete email client
-- [ ] 7. Email synchronization
-- [ ] 8. Multi-agent AI system
-- [ ] 9. Autonomous action engine
-- [ ] 10. Autonomy modes
-- [ ] 11. Personal AI memory and digital twin
-- [ ] 12. Chat with your entire inbox
-- [ ] 13. Zero-inbox intelligence
-- [ ] 14. Attention Center
-- [ ] 15. Long-running autonomous workflows
-- [ ] 16. Commitment Radar
-- [ ] 17. Relationship management
-- [ ] 18. Subscription manager
-- [ ] 19. Document intelligence
-- [ ] 20. Smart scheduling and calendar
-- [ ] 21. Automation builder
-- [ ] 22. Personal operating modes
-- [ ] 23. Daily executive briefing
-- [ ] 24. Voice assistant
-- [ ] 25. User interface and design system
-- [ ] 26. Application navigation
-- [ ] 27. Command Center design
-- [ ] 28. Smart Inbox design
-- [ ] 29. Agent Control Center
-- [ ] 30. Agent Replay and audit logs
-- [ ] 31. Analytics
-- [ ] 32. Database design
-- [ ] 33. Backend API
-- [ ] 34. Security requirements
-- [ ] 35. Autonomy security boundaries
-- [ ] 36. Google API and AI data compliance
-- [ ] 37. Zero-cost resource management
-- [ ] 38. Background reliability
-- [ ] 39. Onboarding experience
-- [ ] 40. External integrations
-- [ ] 41. Deployment
-- [ ] 42. Recommended repository structure
-- [ ] 43. Engineering workstreams
-- [ ] 44. Testing scenarios
-- [ ] 45. Full audit and improvement
-- [ ] 46. Definition of done
-- [ ] 47. Final deliverables
-- [ ] 48. Official references and development resources
-- [ ] 49. Final instruction
+# Feature coverage and remaining work
+
+The 20 navigation destinations are implemented with different depths of functionality. A local pass does not establish production readiness. Sections refer to the original MailOS specification.
+
+| Sections | Implemented scope | Gaps and next verification |
+| --- | --- | --- |
+| 1–4, 32–33, 41–43 | Single-owner SPA, Worker, D1, cron, migrations, local companion, CI and guarded deploy | No live URL, multi-tenant isolation, remote database, published CI result or uptime verification |
+| 5, 12, 24 | Lexical retrieval, linked excerpts, optional local and cloud generation, pairing, quota and fallback, browser speech controls | No live model, audio or device validation. Recent 100 records only. No embeddings, Whisper, global semantic search, voice action execution or guaranteed answer accuracy |
+| 6–7 | Plain-text Gmail, threads, labels, sender suggestions, draft autosave, signature, attachments, bulk controls, snooze, undo window via delayed outbox, history sync and search | One account. Initial backfill limited to 50. No full mirror, push, rich editor, attachment previews, automatic draft cleanup or uncertain-send reconciliation |
+| 8–10, 13–16, 21, 29–30, 38 | Four modes for deterministic task triage, review, single-step reminders, keyword commitments, subject rules with sentence syntax and preview, leased jobs, emergency pause, decision events | No independent research, negotiation, auto-reply, multi-step agent plans, automated mailbox cleanup, generalized rule language, automatic reply-aware follow-ups, arbitrary rollback or complete replay |
+| 11, 17–18 | Explicit memory CRUD, contact and sender views, subscription identification | No automatic learning, digital twin, graph visualization, relationship scoring, automatic unsubscribe or full preference history |
+| 19 | Local text, DOCX, PDF, image OCR, extractive summary and evidence search | Manual download and task creation. No web attachment pipeline or isolated parser VM |
+| 20, 22–23 | Primary calendar views, events, invitation review, conflict checks, time zones, eight priority profiles, dashboard briefing | No recurring series editor, automatic rescheduling, scheduled briefing delivery, full calendar sync, agenda agent or provider-side quiet hours |
+| 25–28, 31, 39 | Responsive shell, theme, keyboard palette, manifest, real counts, setup guidance, contextual onboarding and recent activity | No offline mailbox, complete guided wizard, long-term analytics, comprehensive keyboard testing or WCAG certification |
+| 34–37 | Encryption, throttling, state/PKCE, consent, scoped APIs, data erasure, workload thresholds and bounded generation | Provider policies inaccessible during build. No certification, full resource accounting, automatic key rotation or production security audit |
+| 40 | Gmail with optional Calendar, People and Drive metadata | Live OAuth required. Outlook, GitHub, Slack, Notion and Telegram adapters unimplemented |
+| 44–49 | Local tests, security controls, screenshots and deployment guide | [Test matrix](TEST_REPORT.md) identifies untested scenarios. Production acceptance remains open |
+
+## Recommended sequence
+
+1. Review current terms, validate a private staging environment on Workers Free, and exercise Google token expiry and controlled self-delivery.
+2. Verify real companion and cloud inference on permitted data. Measure CPU, D1 and inference usage over a full billing cycle before expanding throughput.
+3. Add full history and sent reconciliation, then multi-account isolation, attachment workflows, advanced automation and additional providers. Keep manual authorization for sensitive actions.
