@@ -1,3 +1,4 @@
+import people from "./people";
 import modes from "./modes";
 import snooze from "./snooze";
 import { meter, usage } from "./budget";
@@ -10,6 +11,7 @@ app.route("/api", google);
 app.route("/api", ai);
 app.route("/api", engine);
 app.route("/api", modes);
+app.route("/api", people);
 app.route("/api", snooze);
 app.notFound((c) => c.json({ error: "Unknown endpoint" }, 404));
 export default {
