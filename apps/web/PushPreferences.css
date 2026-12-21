@@ -1,0 +1,46 @@
+.push-settings {
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.push-settings fieldset {
+  min-width: 0;
+}
+.push-settings legend {
+  font-weight: 600;
+}
+.push-settings .push-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+}
+.push-settings label {
+  display: flex;
+  align-items: center;
+  text-transform: none;
+  gap: 6px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.push-settings label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.push-settings [role="alert"] {
+  color: var(--text);
+  border-inline-start: 3px solid #ec757c;
+  padding-inline-start: 10px;
+}
+.push-settings [role="status"]:empty {
+  display: none;
+}
+.push-settings details p {
+  margin-block: 10px;
+}
+.push-settings summary {
+  padding-block: 11px;
+  color: var(--accent);
+}

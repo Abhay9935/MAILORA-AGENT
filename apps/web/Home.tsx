@@ -1,3 +1,5 @@
+import { preference, sessionEnded } from "./deviceStorage";
+import { clearLocalDrafts } from "./OfflineDrafts";
 import Setup from "./Setup";
 import BriefPanel from "./Brief";
 import { Accounts } from "./Unified";
@@ -6,7 +8,7 @@ import Modes from "./Modes";
 import { useQuery } from "@tanstack/react-query";
 import { localTime, utcTime, day } from "./MailUtils";
 function Meetings() {
-  const zone = localStorage.getItem("mailos.zone") || "Asia/Kolkata";
+  const zone = preference("mailos.zone") || "Asia/Kolkata";
   const start = localTime(Date.now(), zone).slice(0, 10);
   const next = new Date(Date.parse(start) + day).toISOString().slice(0, 10);
   const path =
@@ -196,9 +198,8 @@ export default function Home({ page }: { page: string }) {
     mutationFn: async (body: any) => {
       if (body.confirm) {
         await api("/erase", body);
-        sessionStorage.clear();
-        location.replace("/");
-        location.reload();
+        clearLocalDrafts(true);
+        sessionEnded();
       } else await api("/settings", body);
       await refresh();
     },
@@ -343,7 +344,7 @@ export default function Home({ page }: { page: string }) {
                 ["Attention Center", e.stats.decisions, Bell],
                 ["Tasks", count("task"), SquareCheckBig],
                 ["Workflows", count("workflow"), Workflow],
-                ["Smart Inbox", g.email ? "Open" : "Offline", Inbox],
+                ["Smart Inbox", g.email ? "Open" : "Not linked", Inbox],
               ] as const
             ).map(([name, value, Icon]) => (
               <a href={"#" + name} className="card" key={name}>

@@ -263,3 +263,26 @@ it("answers private workspace questions with citations and without AI dispatch",
   expect(answer.sources[0].id).toBe("abc");
   expect(ai).not.toHaveBeenCalled();
 });
+it("screens the exact reply target even outside the recent retrieval window", async () => {
+  const { post, env, ai, sql } = await fixture();
+  await put(env, "messages", message.id, {
+    ...message,
+    subject: "Confidential staff review",
+  });
+  sql.exec("UPDATE records SET at=1 WHERE bucket='messages'");
+  for (let i = 0; i < 100; i++) {
+    const id = "recent-" + i;
+    await put(env, "messages", id, { ...message, id });
+  }
+  const ask = (replyTo: string) =>
+    post("/ai/ask", {
+      mode: "cloud",
+      consent: true,
+      question: "draft a response",
+      replyTo,
+    });
+  expect((await ask(message.id)).state).toBe("rules");
+  expect(ai).not.toHaveBeenCalled();
+  expect((await ask("recent-0")).state).toBe("cloud");
+  expect(ai).toHaveBeenCalledTimes(1);
+});

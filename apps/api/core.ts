@@ -1,3 +1,4 @@
+import { clientProtocol } from "../protocol";
 import { usage } from "./budget";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -64,6 +65,9 @@ app.use("*", async (c, next) => {
       !c.req.header("Content-Type")?.startsWith("application/json"))
   )
     return c.json({ error: "Invalid origin or request format" }, 403);
+  const version = c.req.header("X-MailOS-Protocol");
+  if (version && version !== clientProtocol)
+    return c.json({ error: "Update MailOS before continuing." }, 426);
   await next();
 });
 app.use(
