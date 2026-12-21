@@ -9,6 +9,7 @@ import {
   audit,
   list,
   open,
+  seal,
   type ContextEnv,
   type Env,
 } from "./shared";
@@ -89,6 +90,9 @@ async function exchange(env: Env, params: Record<string, string>) {
 app.get("/status", async (c) => {
   const g = await grant(c.env);
   return c.json({
+    full: !!(await get(c.env, "google", "full")),
+    backfilling: !!(await get(c.env, "google", "backfill"))?.active,
+    historyPages: (await get(c.env, "google", "backfill"))?.pages || 0,
     policyReviewed: c.env.GOOGLE_POLICY_REVIEWED === "true",
     configured: configured(c.env),
     email: g?.email,
@@ -456,6 +460,43 @@ app.get("/cache", async (c) => {
   );
   return c.json({ messages, more: rows.results.length > 50 });
 });
+async function exclusive(env: Env, work: () => Promise<void>) {
+  const now = Date.now();
+  const value = await seal(env, "google", "lease", crypto.randomUUID());
+  const lock = await env.DB.prepare(
+    "INSERT INTO records(bucket,id,value,at) VALUES('google','lease',?,?) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value,at=excluded.at WHERE records.at<?",
+  )
+    .bind(value, now, now - 300000)
+    .run();
+  if (!lock.meta.changes) return fail("Synchronization already running", 409);
+  try {
+    await work();
+  } finally {
+    await env.DB.prepare(
+      "DELETE FROM records WHERE bucket='google' AND id='lease' AND value=?",
+    )
+      .bind(value)
+      .run();
+  }
+}
+app.post("/history", async (c) => {
+  const { full } = z.object({ full: z.boolean() }).parse(await c.req.json());
+  await exclusive(c.env, async () => {
+    if (!(await grant(c.env))) return fail("Connect Gmail first", 409);
+    await put(c.env, "google", "full", full);
+    await put(c.env, "google", "backfill", {
+      active: true,
+      pages: 0,
+      started: Date.now(),
+    });
+    await audit(
+      c.env,
+      "Historical sync",
+      full ? "All pages requested" : "Recent messages only",
+    );
+  });
+  return c.json({ ok: true });
+});
 async function pull(env: Env, token: string) {
   let cursor = await get(env, "google", "cursor");
   if (cursor?.history) {
@@ -477,6 +518,13 @@ async function pull(env: Env, token: string) {
       for (const h of data.history || []) {
         for (const m of h.messagesAdded || []) fresh.add(m.message.id);
         for (const m of h.messages || []) keys.add(m.id);
+        for (const entry of [
+          ...(h.messagesAdded || []),
+          ...(h.messagesDeleted || []),
+          ...(h.labelsAdded || []),
+          ...(h.labelsRemoved || []),
+        ])
+          keys.add(entry.message.id);
       }
       // Each bounded chunk resumes at the previous successful offset.
       let count = 0;
@@ -499,17 +547,31 @@ async function pull(env: Env, token: string) {
           ? { history: cursor.history, page: data.nextPageToken }
           : { history: data.historyId },
       );
+      if (count <= 3) await backfill(env, token);
       return;
     }
     cursor = null;
   }
+  // Establish history immediately. Incremental changes take priority during long imports.
   const initial =
     cursor?.initial || (await request(token, base + "profile")).historyId;
+  await put(env, "google", "backfill", {
+    active: true,
+    started: Date.now(),
+    pages: 0,
+  });
+  await put(env, "google", "cursor", { history: initial });
+  await backfill(env, token);
+}
+async function backfill(env: Env, token: string) {
+  const state = await get(env, "google", "backfill");
+  if (!state?.active) return;
+  const full = await get(env, "google", "full");
   const query = new URLSearchParams({
     maxResults: "10",
     includeSpamTrash: "true",
   });
-  if (cursor?.page) query.set("pageToken", cursor.page);
+  if (state.page) query.set("pageToken", state.page);
   const batch = await request(
     token,
     base + "messages?" + query,
@@ -519,43 +581,66 @@ async function pull(env: Env, token: string) {
   );
   if (!batch) return fail("Expired Google page token", 409);
   for (const m of batch.messages || []) await download(env, token, m.id, true);
-  // Bound the historical cache. Older conversations are available via search.
-  const pages = (cursor?.pages || 0) + 1;
-  await put(
-    env,
-    "google",
-    "cursor",
-    batch.nextPageToken && pages < 5
-      ? { initial, pages, page: batch.nextPageToken }
-      : { history: initial },
-  );
+  const pages = state.pages + 1;
+  const active = !!batch.nextPageToken && (full || pages < 5);
+  await put(env, "google", "backfill", {
+    started: state.started,
+    pages,
+    active,
+    page: active ? batch.nextPageToken : undefined,
+    pruning: full && !active,
+  });
+}
+async function prune(env: Env) {
+  if (!(await get(env, "google", "full"))) {
+    await env.DB.prepare(
+      "DELETE FROM records WHERE bucket='messages' AND id IN (SELECT id FROM records WHERE bucket='messages' ORDER BY at DESC,id LIMIT 100 OFFSET 250)",
+    ).run();
+    return;
+  }
+  const state = await get(env, "google", "backfill");
+  if (state?.pruning) {
+    const result = await env.DB.prepare(
+      "DELETE FROM records WHERE bucket='messages' AND id IN (SELECT id FROM records WHERE bucket='messages' AND at<? LIMIT 100)",
+    )
+      .bind(state.started)
+      .run();
+    if (result.meta.changes < 100)
+      await put(env, "google", "backfill", { ...state, pruning: false });
+  }
 }
 export async function sync(env: Env, manual = false): Promise<void> {
   if (!(await grant(env))) {
     if (manual) fail("Connect Gmail first", 409);
     return;
   }
-  const retry = await get(env, "google", "retry");
-  if (!manual && retry?.after > Date.now()) return;
-  try {
-    const g = await auth(env);
-    await pull(env, g.token);
-    await put(env, "google", "lastSync", Date.now());
-    await del(env, "google", "error");
-    await del(env, "google", "retry");
-  } catch (e) {
-    if (e instanceof HTTPException && e.message === "Expired Google page token")
-      await del(env, "google", "cursor");
-    const delay = Math.min(3600000, (retry?.delay || 450000) * 2);
-    await put(env, "google", "retry", { delay, after: Date.now() + delay });
-    await put(
-      env,
-      "google",
-      "error",
-      e instanceof HTTPException ? e.message : "Synchronization failed",
-    );
-    throw e;
-  }
+  await exclusive(env, async () => {
+    const retry = await get(env, "google", "retry");
+    if (!manual && retry?.after > Date.now()) return;
+    try {
+      const g = await auth(env);
+      await pull(env, g.token);
+      await prune(env);
+      await put(env, "google", "lastSync", Date.now());
+      await del(env, "google", "error");
+      await del(env, "google", "retry");
+    } catch (e) {
+      if (
+        e instanceof HTTPException &&
+        e.message === "Expired Google page token"
+      )
+        await del(env, "google", "cursor");
+      const delay = Math.min(3600000, (retry?.delay || 450000) * 2);
+      await put(env, "google", "retry", { delay, after: Date.now() + delay });
+      await put(
+        env,
+        "google",
+        "error",
+        e instanceof HTTPException ? e.message : "Synchronization failed",
+      );
+      throw e;
+    }
+  });
 }
 app.post("/sync", async (c) => {
   await sync(c.env, true);
