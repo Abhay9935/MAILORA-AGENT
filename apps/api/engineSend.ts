@@ -45,14 +45,23 @@ export async function enqueueSend(
 
 async function deliver(env: Env, id: string) {
   const now = Date.now();
-  if ((await get(env, "settings", "main"))?.paused) return;
+  const settings = await get(env, "settings", "main");
+  if (settings?.paused) return;
   // The claim is the point of no automatic retry. A crash after claiming is ambiguous.
   const claimed = await env.DB.prepare(
     `UPDATE engine_jobs SET state='sending',updated=?,attempts=attempts+1,lease=?
  WHERE id=? AND owner=? AND state='queued' AND due<=? AND kind='send'
- AND (SELECT count(*) FROM engine_jobs WHERE kind='send' AND state IN ('sending','sent','uncertain') AND updated>?)<20`,
+ AND (SELECT count(*) FROM engine_jobs WHERE kind='send' AND state IN ('sending','sent','uncertain') AND updated>?)<?`,
   )
-    .bind(now, now + 300000, id, owner(env), now, now - 3600000)
+    .bind(
+      now,
+      now + 300000,
+      id,
+      owner(env),
+      now,
+      now - 3600000,
+      settings?.hourlySends ?? 20,
+    )
     .run();
   if (!claimed.meta.changes) return;
   let state = "uncertain";
@@ -164,12 +173,23 @@ export async function dispatchFollowup(
   allowed: () => Promise<boolean>,
 ): Promise<{ state: "blocked" | "uncertain" | "sent"; message?: string }> {
   const now = Date.now();
+  const settings = await get(env, "settings", "main");
+  if (settings?.paused) return { state: "blocked" };
   const claim = await env.DB.prepare(
     `INSERT OR IGNORE INTO engine_jobs(id,owner,kind,priority,state,due,created,updated,max_attempts,attempts,lease)
  SELECT ?,?,'send',5,'sending',?,?,?,1,1,?
- WHERE (SELECT COUNT(*) FROM engine_jobs WHERE kind='send' AND state IN ('sending','sent','uncertain') AND updated>?)<20`,
+ WHERE (SELECT COUNT(*) FROM engine_jobs WHERE kind='send' AND state IN ('sending','sent','uncertain') AND updated>?)<?`,
   )
-    .bind(id, owner(env), now, now, now, now + 300000, now - 3600000)
+    .bind(
+      id,
+      owner(env),
+      now,
+      now,
+      now,
+      now + 300000,
+      now - 3600000,
+      settings?.hourlySends ?? 20,
+    )
     .run();
   if (!claim.meta.changes) return { state: "blocked" };
   let state: "blocked" | "uncertain" | "sent" = "blocked";

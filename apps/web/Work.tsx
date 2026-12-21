@@ -20,7 +20,13 @@ const modes = {
   Autonomous:
     "Create routine tasks automatically. Flag sensitive proposals for review.",
 };
-type Settings = { paused: boolean; mode: keyof typeof modes };
+type Settings = {
+  paused: boolean;
+  mode: keyof typeof modes;
+  dailyAI: number;
+  hourlySends: number;
+  reviewCategories: string[];
+};
 
 function Control() {
   const settings = useData<Settings>("/settings");
@@ -91,7 +97,7 @@ function Control() {
                 if (
                   name === "Autonomous" &&
                   !window.confirm(
-                    "Allow automatic task creation for routine messages and subject rules?",
+                    "Enable automatic tasks, approved reply monitors and authorized newsletter archive rules?",
                   )
                 )
                   return;
@@ -115,6 +121,70 @@ function Control() {
           messages. Review the original email before acting on suggestions.
         </p>
       </section>
+      <form
+        key={JSON.stringify(settings.data)}
+        className="card wk-entry"
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          const data = new FormData(ev.currentTarget);
+          mutation.mutate({
+            hourlySends: Number(data.get("hourlySends")),
+            dailyAI: Number(data.get("dailyAI")),
+            reviewCategories: data.getAll("categories").map(String),
+          });
+        }}
+      >
+        <h2>Action limits</h2>
+        <p>
+          Deliveries above the hourly cap remain queued. Follow-ups escalate for
+          review. Cloud AI falls back at its UTC daily limit.
+        </p>
+        <div className="row">
+          <label>
+            Deliveries per hour{" "}
+            <input
+              type="number"
+              min={1}
+              max={20}
+              required
+              name="hourlySends"
+              defaultValue={settings.data.hourlySends}
+            />
+          </label>
+          <label>
+            Cloud requests per day{" "}
+            <input
+              type="number"
+              min={0}
+              max={20}
+              required
+              name="dailyAI"
+              defaultValue={settings.data.dailyAI}
+            />
+          </label>
+        </div>
+        <p>
+          Require review before automatic task creation for these categories.
+          Sensitive requests, commitments and opportunities already require
+          review.
+        </p>
+        <div className="row">
+          {["task", "subscription", "other"].map((x) => (
+            <label key={x}>
+              <input
+                type="checkbox"
+                name="categories"
+                defaultChecked={settings.data?.reviewCategories?.includes(x)}
+                value={x}
+              />
+              {x}
+            </label>
+          ))}
+        </div>
+        <button className="btn" disabled={mutation.isPending}>
+          Save limits
+        </button>
+      </form>
       {mutation.error && <p role="alert">{mutation.error.message}</p>}
       {mutation.isSuccess && (
         <p role="status">
