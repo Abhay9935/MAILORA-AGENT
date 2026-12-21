@@ -1,0 +1,49 @@
+{
+  "name": "mailora-agent",
+  "version": "1.0.0",
+  "description": "MailOS single-owner inbox automation",
+  "scripts": {
+    "test": "vitest run --root . --exclude \"**/*.spec.ts\"",
+    "build": "vite build",
+    "dev": "npm run build && wrangler dev --test-scheduled",
+    "check": "tsc --noEmit",
+    "e2e": "playwright test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Abhay9935/MAILORA-AGENT.git"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/Abhay9935/MAILORA-AGENT/issues"
+  },
+  "homepage": "https://github.com/Abhay9935/MAILORA-AGENT#readme",
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@tanstack/react-query": "^5.108.9",
+    "hono": "^5.0.4",
+    "lucide-react": "^1.94.0",
+    "motion": "^15.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-hook-form": "^7.94.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "prettier": "^3.10.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}
