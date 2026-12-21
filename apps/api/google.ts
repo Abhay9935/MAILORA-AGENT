@@ -88,6 +88,7 @@ async function exchange(env: Env, params: Record<string, string>) {
 app.get("/status", async (c) => {
   const g = await grant(c.env);
   return c.json({
+    policyReviewed: c.env.GOOGLE_POLICY_REVIEWED === "true",
     configured: configured(c.env),
     email: g?.email,
     scopes: g?.scopes || [],
@@ -96,6 +97,11 @@ app.get("/status", async (c) => {
   });
 });
 app.post("/connect", async (c) => {
+  if (c.env.GOOGLE_POLICY_REVIEWED !== "true")
+    return fail(
+      "Review Google terms and data handling before connecting. See docs/google.md",
+      403,
+    );
   const env = c.env;
   if (!configured(env))
     return fail("Configure Google credentials and owner email first", 409);
@@ -149,6 +155,11 @@ app.post("/connect", async (c) => {
   });
 });
 app.get("/callback", async (c) => {
+  if (c.env.GOOGLE_POLICY_REVIEWED !== "true")
+    return fail(
+      "Review Google terms and data handling before connecting. See docs/google.md",
+      403,
+    );
   const env = c.env,
     challenge = await get(env, "google", "state"),
     code = c.req.query("code");
@@ -665,8 +676,13 @@ app.get("/contacts", async (c) => {
 });
 app.get("/drive", async (c) => {
   const g = await auth(c.env, "drive");
+  const name = z
+    .string()
+    .max(150)
+    .parse(c.req.query("q") || "")
+    .replace(/[\\']/g, "\\$&");
   const params = new URLSearchParams({
-    q: "trashed = false",
+    q: "trashed = false" + (name ? " and name contains '" + name + "'" : ""),
     fields: "nextPageToken,files(id,name,mimeType,modifiedTime)",
     pageSize: "100",
   });
