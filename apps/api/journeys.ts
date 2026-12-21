@@ -37,8 +37,8 @@ const read = (env: Env, id: string) =>
 const fail = (message: string): never => {
   throw new HTTPException(409, { message });
 };
-type Stored = Journey & { connection: string };
-function visible({ connection, ...j }: Stored): Journey {
+type Stored = Journey & { connection: string; approvedBody?: string };
+function visible({ connection, approvedBody, ...j }: Stored): Journey {
   return j;
 }
 
@@ -164,6 +164,9 @@ app.post("/journeys", async (c) => {
   if (
     !to ||
     !m.labels.includes("SENT") ||
+    !Number.isSafeInteger(m.date) ||
+    m.date < now - DAY * 30 ||
+    m.date > now + 300000 ||
     !m.subject ||
     m.subject.length > 180 ||
     /[\r\n]/.test(m.subject) ||
@@ -271,7 +274,7 @@ app.post("/journeys/change", async (c) => {
         "Enable Autonomous mode and resume processing before approving a pending step.",
       );
     next = move(
-      j,
+      { ...j, approvedBody: b.body },
       "authorized",
       "Owner approved message " + (j.sent + 1) + " only.",
       j.state === "review" ? Date.now() : j.due,
@@ -330,6 +333,10 @@ async function step(env: Env, old: string, j: Stored) {
   if (j.state !== "authorized")
     return save(
       move(j, "review", "Waiting for individual approval.", now + DAY),
+    );
+  if (j.approvedBody !== templates[j.sent])
+    return save(
+      move(j, "review", "Template changed. Approval withdrawn.", now + DAY),
     );
   if ((await get(env, "settings", "main"))?.mode !== "Autonomous")
     return save(

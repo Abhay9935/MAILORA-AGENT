@@ -221,3 +221,45 @@ it("tracks exact minor-unit negotiation limits without authorizing delivery", as
   expect(await response.json()).toMatchObject([{ review: false, excess: 0 }]);
   expect(send).not.toHaveBeenCalled();
 });
+describe("approval boundaries", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+  it("invalidates a changed template after deployment", async () => {
+    const env = await start();
+    await approve(env);
+    const j = await first(env);
+    await put(env, "journeys", j.id, {
+      ...j,
+      approvedBody: "previous version",
+    });
+    vi.advanceTimersByTime(DAY);
+    await advance(env);
+    expect((await first(env)).state).toBe("review");
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("revokes approval in Manual and defers in Do Not Disturb", async () => {
+    const env = await start();
+    await approve(env);
+    vi.advanceTimersByTime(DAY);
+    await put(env, "modes", "active", "Do Not Disturb");
+    await advance(env);
+    expect((await first(env)).state).toBe("authorized");
+    await put(env, "settings", "main", { mode: "Manual" });
+    vi.advanceTimersByTime(DAY);
+    await advance(env);
+    expect((await first(env)).state).toBe("review");
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("escalates when Google grant changes", async () => {
+    const env = await start();
+    await approve(env);
+    await put(env, "google", "grant", { connection: "replacement" });
+    vi.advanceTimersByTime(DAY);
+    await advance(env);
+    expect((await first(env)).state).toBe("escalated");
+    expect(send).not.toHaveBeenCalled();
+  });
+});
