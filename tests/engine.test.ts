@@ -243,3 +243,33 @@ it("creates one dashboard snapshot per local day after the requested time", asyn
   await publishBrief(env, time + 60000);
   expect(await list(env, "brief")).toMatchObject([{ at: time }]);
 });
+it("keeps outgoing commitments tentative and ignores quoted promises", async () => {
+  const original = {
+    ...msg,
+    labels: ["SENT"],
+    body: "I’ll send the revised proposal tomorrow.",
+  };
+  const item = plan(original, [], "Autonomous").item!;
+  expect(item).toMatchObject({
+    kind: "commitment",
+    state: "review",
+    responsible: "You",
+  });
+  const edited = transition(item, {
+    id: item.id,
+    action: "edit",
+    responsible: "Project team",
+  });
+  expect(transition(edited, { id: item.id, action: "approve" })).toMatchObject({
+    risk: "commitment",
+    responsible: "Project team",
+    kind: "task",
+  });
+  expect(
+    plan(
+      { ...original, body: "Thanks\n> I will send yesterday’s notes" },
+      [],
+      "Autonomous",
+    ).item,
+  ).toBeUndefined();
+});

@@ -46,6 +46,8 @@ export type Item = {
   tag?: string;
   risk?: string;
   vip?: boolean;
+  responsible?: string;
+  evidence?: string;
   matched?: string;
   id: string;
   kind:
@@ -200,6 +202,14 @@ export function matches(
     (!f.before || message.date < f.before)
   );
 }
+export function promiseLine(body: string) {
+  const current = body.split(
+    /^(?:>|On .{0,250} wrote:|[- ]+Original Message[- ]+|From: )/im,
+  )[0];
+  return current.match(
+    /\b(?:I will|we will|I promise|I[’']ll|we[’']ll)\s+[^.!?\r\n]{2,240}/i,
+  )?.[0];
+}
 export function plan(
   message: Message,
   rules: Item[],
@@ -209,7 +219,19 @@ export function plan(
   contact = { vip: false, review: false },
   reviewCategories: string[] = [],
 ) {
-  const category = categoryOf(message);
+  const outgoing = message.labels.includes("SENT");
+  const action = promiseLine(message.body);
+  const detected = categoryOf(message);
+  const category =
+    detected === "sensitive"
+      ? detected
+      : action
+        ? "commitment"
+        : detected === "commitment"
+          ? "other"
+          : detected;
+  if (outgoing && category !== "commitment")
+    return { category, proposed: false, item: undefined, rule: undefined };
   const rule = rules.find((r) => matches(message, r, profile, category));
   const base: Item = {
     id: "triage-" + message.id,
@@ -234,6 +256,15 @@ export function plan(
     item = {
       ...base,
       kind: category,
+      ...(category === "commitment"
+        ? {
+            responsible: outgoing
+              ? "You"
+              : (message.from || "Unconfirmed sender").slice(0, 200),
+            evidence: action,
+            title: action?.slice(0, 200) || base.title,
+          }
+        : {}),
       detail:
         "Possible " +
         category +

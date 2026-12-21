@@ -35,6 +35,7 @@ const create = z.strictObject({
   due: due.nullable().default(null),
 });
 const change = z.strictObject({
+  responsible: z.string().trim().min(1).max(200).optional(),
   rule: ruleSchema.optional(),
   id: z.string().min(1).max(300),
   action: z.enum([
@@ -69,6 +70,9 @@ export function transition(
       ...item,
       ...(item.kind === "rule" && input.rule ? { rule: input.rule } : {}),
       title: input.title ?? item.title,
+      ...(item.risk === "commitment" && input.responsible
+        ? { responsible: input.responsible }
+        : {}),
       detail: input.detail ?? item.detail,
       due: due === undefined ? item.due : due,
     };
@@ -450,9 +454,9 @@ export async function tick(env: Env, includeDelivery = true) {
       const statements: D1PreparedStatement[] = [];
       if (
         message &&
-        message.labels.includes("INBOX") &&
+        (message.labels.includes("INBOX") || message.labels.includes("SENT")) &&
         !message.labels.some((label: string) =>
-          ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label),
+          ["SPAM", "TRASH", "DRAFT"].includes(label),
         )
       ) {
         const mode = settings?.mode || "Assisted";
