@@ -23,6 +23,7 @@ const due = z
   .positive()
   .max(Date.UTC(2100, 0, 1));
 const create = z.strictObject({
+  source: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
   rule: ruleSchema.optional(),
   kind: z.enum(["task", "workflow", "rule"]),
   title,
