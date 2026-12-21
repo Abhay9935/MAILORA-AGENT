@@ -261,16 +261,17 @@ export function Compose({
         </label>
         <div className="mx-row">
           <label>
-            Dispatch
-            <select
+            Delay in minutes · 0 sends now
+            <input
+              type="number"
+              min="0"
+              max="525600"
+              required
+              step="1"
               value={delay}
               disabled={!!when}
               onChange={(e) => setDelay(e.target.value)}
-            >
-              <option value="0">Immediate</option>
-              <option value="15">Delay 15 minutes</option>
-              <option value="60">Delay 1 hour</option>
-            </select>
+            />
           </label>
           <label>
             Schedule in device time
@@ -282,9 +283,14 @@ export function Compose({
           </label>
         </div>
         <small>
-          {status ||
-            "Autosaves to Gmail with a recipient and text. Scheduled mail runs on the next scheduler tick."}
+          {status || "Autosaves to Gmail with a recipient and text."}
         </small>
+        {(when || !!Number(delay)) && (
+          <small>
+            Cloud dispatch checks every 15 minutes. Delivery can be later than
+            requested. Cancel in Outbox before processing starts.
+          </small>
+        )}
         {error && <p role="alert">{error}</p>}
         <div className="mx-row">
           <button className="btn primary" disabled={busy}>

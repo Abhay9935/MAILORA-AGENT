@@ -47,6 +47,8 @@ const folders = {
   ALL: "All mail",
   OUTBOX: "Outbox",
 };
+const outbox = () =>
+  new URLSearchParams(location.hash.split("?")[1]).get("folder") === "outbox";
 const source = () =>
   new URLSearchParams(location.hash.split("?")[1]).get("message") || "";
 const date = (t: number) => new Date(t).toLocaleString();
@@ -96,7 +98,14 @@ function Mailbox({
   const [notice, notify] = useState("");
   return (
     <section className="mx">
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <p role="status">
+          {notice}{" "}
+          <a href="#Smart%20Inbox?folder=outbox">
+            Review or cancel pending mail →
+          </a>
+        </p>
+      )}
       {error && <p role="alert">{error.message}</p>}
       {isPending && <p>Loading messages…</p>}
       {page === "Contacts" ? (
@@ -275,7 +284,9 @@ function Inbox({
   const labels = useData<{ id: string; name: string }[]>("/google/labels");
   const engine = useData<EngineSnapshot>("/engine");
   const custom = labels.data?.filter((l) => l.id.startsWith("Label_")) || [];
-  const [folder, open] = useState(source() ? "ALL" : "INBOX");
+  const [folder, open] = useState(
+    outbox() ? "OUTBOX" : source() ? "ALL" : "INBOX",
+  );
   const [id, select] = useState(source);
   const [checked, check] = useState<string[]>([]);
   const [query, setQuery] = useState("");
@@ -376,7 +387,8 @@ function Inbox({
         );
     }
     function hash() {
-      if (source()) {
+      if (outbox()) navigate("OUTBOX");
+      else if (source()) {
         navigate("ALL");
         select(source());
       }
@@ -435,7 +447,11 @@ function Inbox({
               <button
                 aria-current={!search && folder === key}
                 key={key}
-                onClick={() => navigate(key)}
+                onClick={() => {
+                  if (outbox())
+                    history.replaceState(null, "", "#Smart%20Inbox");
+                  navigate(key);
+                }}
               >
                 {name}
               </button>
