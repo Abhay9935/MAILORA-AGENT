@@ -132,3 +132,32 @@ it("does not recreate a disconnected connection when a slow response arrives", a
   expect((await pending).status).toBe(409);
   expect(await (await status()).json()).toEqual([]);
 });
+it("changes the selected GitHub issue only inside the authorized repository", async () => {
+  const { post, f } = setup();
+  const token = "github_pat_" + "a".repeat(30);
+  const payload = { action: "connect", token, target: "team/repo#1" };
+  expect(
+    (await post({ ...payload, target: "team/" + token + "#1" }, "github"))
+      .status,
+  ).toBe(400);
+  for (const number of [1, 2]) {
+    for (const body of [
+      { login: "owner" },
+      { number, title: "Notes", state: "open" },
+      [],
+    ])
+      f.mockResolvedValueOnce(Response.json(body));
+  }
+  await post(payload, "github");
+  const result = await post({ action: "read", issue: "2" }, "github");
+  expect(await result.json()).toMatchObject({
+    connection: { target: "team/repo#2", state: "Connected" },
+  });
+  expect(f.mock.calls[4][0]).toBe(
+    "https://api.github.com/repos/team/repo/issues/2",
+  );
+  expect(
+    (await post({ action: "read", issue: "other/repo#3" }, "github")).status,
+  ).toBe(400);
+  expect(f).toHaveBeenCalledTimes(6);
+});
