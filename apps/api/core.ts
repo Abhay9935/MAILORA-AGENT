@@ -4,7 +4,16 @@ import { HTTPException } from "hono/http-exception";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { audit, del, get, list, put, type ContextEnv } from "./shared";
+import {
+  audit,
+  del,
+  get,
+  list,
+  put,
+  seal,
+  open,
+  type ContextEnv,
+} from "./shared";
 const app = new Hono<ContextEnv>();
 const digest = async (s: string) =>
   Array.from(
@@ -123,14 +132,28 @@ app.get("/api/settings", async (c) =>
 );
 app.post("/api/settings", async (c) => {
   const change = preferences.parse(await c.req.json());
-  const settings = {
-    ...defaults,
-    ...(await get(c.env, "settings", "main")),
-    ...change,
-  };
-  await put(c.env, "settings", "main", settings);
-  await audit(c.env, "Preferences", JSON.stringify(change));
-  return c.json(settings);
+  // Compare encrypted versions to avoid overwriting a concurrent emergency pause.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const prev = await c.env.DB.prepare(
+      "SELECT value FROM records WHERE bucket='settings' AND id='main'",
+    ).first<string>("value");
+    const settings = {
+      ...defaults,
+      ...(prev ? await open(c.env, "settings", "main", prev) : {}),
+      ...change,
+    };
+    const value = await seal(c.env, "settings", "main", settings);
+    const result = await c.env.DB.prepare(
+      "INSERT INTO records VALUES('settings','main',?,?) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value,at=excluded.at WHERE records.value=?",
+    )
+      .bind(value, Date.now(), prev)
+      .run();
+    if (result.meta.changes) {
+      await audit(c.env, "Preferences", JSON.stringify(change));
+      return c.json(settings);
+    }
+  }
+  return c.json({ error: "Simultaneous change. Retry." }, 409);
 });
 app.get("/api/memory", async (c) => c.json(await list(c.env, "memory")));
 app.post("/api/memory", async (c) => {
