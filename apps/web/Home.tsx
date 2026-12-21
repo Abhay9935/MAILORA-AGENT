@@ -241,6 +241,16 @@ export default function Home({ page }: { page: string }) {
         {sys.scheduler?.failed?.join(", ")}
       </p>
       <p>
+        {sys.services?.map(
+          (job: { name: string; state: string; at: number }) => (
+            <span className="block" key={job.name}>
+              {job.name} · {job.state} · {date(job.at)}
+              {Date.now() - job.at > 2100000 ? " · stale" : ""}
+            </span>
+          ),
+        )}
+      </p>
+      <p>
         Pending jobs · {sys.pending} · {s.mode} mode
       </p>
       <p>
