@@ -1,3 +1,5 @@
+import type { Availability } from "../api/googleSlots";
+import { alternatives, type Slot } from "./MailSlots";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { api, useData, refresh } from "./shared";
@@ -10,6 +12,7 @@ type Meeting = {
   end: string;
   description?: string;
   guests?: string[];
+  busy?: boolean;
 };
 const zones = Intl.supportedValuesOf("timeZone");
 export function Calendar() {
@@ -18,6 +21,8 @@ export function Calendar() {
   );
   const today = localTime(Date.now(), zone).slice(0, 10);
   const [date, setDate] = useState(today);
+  const [hours, setHours] = useState(false);
+  const availability = useData<Availability>("/google/availability");
   const [view, setView] = useState("Week");
   const [editing, setEditing] = useState<Meeting>();
   const cursor = new Date(date);
@@ -88,11 +93,26 @@ export function Calendar() {
             <option key={z}>{z}</option>
           ))}
         </select>
+        <button
+          className="btn"
+          onClick={() => setHours(true)}
+          disabled={!availability.data}
+        >
+          Working hours
+        </button>
         <button className="btn primary" onClick={() => add(+cursor)}>
           <Plus />
           New event
         </button>
       </div>
+      {availability.error && <p role="alert">{availability.error.message}</p>}
+      {hours && availability.data && (
+        <Hours
+          current={availability.data}
+          close={() => setHours(false)}
+          zone={zone}
+        />
+      )}
       {error && <p role="alert">{error.message}</p>}
       {isFetching && <p>Updating calendar…</p>}
       {data && (
@@ -165,6 +185,50 @@ function EventEditor({
 }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [window, setWindow] = useState<Slot>({
+    start: meeting.start,
+    end: meeting.end,
+  });
+  const [slots, setSlots] = useState<Slot[]>();
+  async function suggest() {
+    setError("");
+    setSlots(undefined);
+    setBusy(true);
+    try {
+      const date = window.start.slice(0, 10);
+      const duration =
+        (Date.parse(utcTime(window.end, zone)) -
+          Date.parse(utcTime(window.start, zone))) /
+        60000;
+      if (!(duration > 0 && duration < 1440))
+        throw Error("Choose a duration between one minute and one day.");
+      const start = utcTime(date + "T00:00", zone);
+      const end = utcTime(
+        new Date(Date.parse(date) + 7 * day).toISOString().slice(0, 10) +
+          "T00:00",
+        zone,
+      );
+      const [hours, events] = await Promise.all([
+        api<Availability>("/google/availability"),
+        api<Meeting[]>(
+          "/google/calendar?" + new URLSearchParams({ start, end }),
+        ),
+      ]);
+      setSlots(
+        alternatives(
+          date,
+          zone,
+          duration,
+          hours,
+          events.filter((m) => !meeting.id || m.id !== meeting.id),
+        ),
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <Panel
       title={meeting.id ? "Edit event" : "Create event"}
@@ -189,14 +253,18 @@ function EventEditor({
               "/google/calendar?" + new URLSearchParams({ start, end }),
             );
             if (
-              others.some((m) => m.id !== meeting.id) &&
+              others.some((m) => m.busy !== false && m.id !== meeting.id) &&
               !confirm("Another event overlaps this time. Schedule anyway?")
             )
               return;
             if (
-              guests.length &&
+              (guests.length || meeting.guests?.length) &&
               !confirm(
-                "Send invitations or updates to " + guests.join(", ") + "?",
+                "Send invitations, updates or cancellations to " +
+                  [...new Set([...guests, ...(meeting.guests || [])])].join(
+                    ", ",
+                  ) +
+                  "?",
               )
             )
               return;
@@ -207,6 +275,12 @@ function EventEditor({
               start,
               end,
               guests,
+              reminder:
+                text("reminder") === ""
+                  ? undefined
+                  : text("reminder") === "none"
+                    ? null
+                    : Number(text("reminder")),
             });
             refresh();
             close();
@@ -228,7 +302,12 @@ function EventEditor({
             <input
               type="datetime-local"
               name="start"
-              defaultValue={meeting.start}
+              value={window.start}
+              disabled={busy}
+              onChange={(e) => {
+                setWindow({ ...window, start: e.target.value });
+                setSlots(undefined);
+              }}
               required
             />
           </label>
@@ -237,11 +316,63 @@ function EventEditor({
             <input
               type="datetime-local"
               name="end"
-              defaultValue={meeting.end}
+              value={window.end}
+              disabled={busy}
+              onChange={(e) => {
+                setWindow({ ...window, end: e.target.value });
+                setSlots(undefined);
+              }}
               required
             />
           </label>
         </div>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || !window.start || !window.end}
+          onClick={suggest}
+        >
+          Find times this week
+        </button>
+        {slots && (
+          <div>
+            <p role="status">
+              {slots.length
+                ? "Available on your primary calendar over the next seven days from the selected date. Guests may be busy."
+                : "No free times during your working hours. Try a later date or a shorter meeting."}
+            </p>
+            <div className="mx-row">
+              {slots.map((slot) => (
+                <button
+                  key={slot.start}
+                  disabled={busy}
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setWindow(slot);
+                    setSlots(undefined);
+                  }}
+                >
+                  {slot.start.slice(5).replace("T", " ")} – {slot.end.slice(11)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <label>
+          Reminder
+          <select name="reminder" defaultValue="">
+            <option value="">
+              {meeting.id ? "Keep reminders" : "Calendar default"}
+            </option>
+            <option value="none">No reminder</option>
+            {[5, 10, 15, 30, 60, 1440].map((m) => (
+              <option key={m} value={m}>
+                {m === 1440 ? "1 day" : m + " min"} before
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           Guest emails
           <input
@@ -262,6 +393,87 @@ function EventEditor({
         {error && <p role="alert">{error}</p>}
         <button className="btn primary" disabled={busy}>
           {busy ? "Checking calendar…" : "Save to Google Calendar"}
+        </button>
+      </form>
+    </Panel>
+  );
+}
+function Hours({
+  current,
+  close,
+  zone,
+}: {
+  current: Availability;
+  close: () => void;
+  zone: string;
+}) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Panel title="Working hours" close={() => !busy && close()}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const form = new FormData(e.currentTarget);
+          const days = form.getAll("day").map(Number);
+          const start = String(form.get("start")),
+            end = String(form.get("end"));
+          if (!days.length || end <= start) {
+            setError("Select at least one day and choose a later end time.");
+            return;
+          }
+          setBusy(true);
+          try {
+            await api("/google/availability", { days, start, end });
+            refresh();
+            close();
+          } catch (err) {
+            setError((err as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <p>
+          MailOS uses these hours in the selected time zone ({zone}) to suggest
+          available times. Your Google Calendar settings are unchanged.
+        </p>
+        <fieldset>
+          <legend>Working days</legend>
+          <div className="mx-row">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+              (day, index) => (
+                <label key={day} style={{ minWidth: 40 }}>
+                  <input
+                    type="checkbox"
+                    name="day"
+                    value={index}
+                    defaultChecked={current.days.includes(index)}
+                  />
+                  {day}
+                </label>
+              ),
+            )}
+          </div>
+        </fieldset>
+        <div className="mx-row">
+          <label>
+            From
+            <input
+              type="time"
+              name="start"
+              defaultValue={current.start}
+              required
+            />
+          </label>
+          <label>
+            To
+            <input type="time" name="end" defaultValue={current.end} required />
+          </label>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <button className="btn primary" disabled={busy}>
+          Save working hours
         </button>
       </form>
     </Panel>
