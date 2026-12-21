@@ -29,7 +29,7 @@ export default {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM attempts WHERE expires<?").bind(at),
       env.DB.prepare(
-        "DELETE FROM records WHERE (bucket='session' AND at<?) OR (bucket='audit' AND at<?)",
+        "DELETE FROM records WHERE (bucket='session' AND at<?) OR (bucket IN ('audit','events') AND at<?)",
       ).bind(at - 43200000, at - 90 * 86400000),
     ]);
   },

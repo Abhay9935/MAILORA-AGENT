@@ -134,25 +134,49 @@ app.post("/api/settings", async (c) => {
 app.get("/api/memory", async (c) => c.json(await list(c.env, "memory")));
 app.post("/api/memory", async (c) => {
   const body = z
-    .union([
-      z.object({ id: z.uuid() }),
-      z.object({ text: z.string().trim().min(1).max(500) }),
-    ])
+    .object({
+      id: z.uuid().optional(),
+      text: z.string().trim().min(1).max(500).optional(),
+    })
+    .refine((b) => b.id || b.text)
     .parse(await c.req.json());
-  if ("id" in body) await del(c.env, "memory", body.id);
+  if (!body.text) await del(c.env, "memory", body.id!);
   else {
-    const id = crypto.randomUUID();
-    await put(c.env, "memory", id, { id, text: body.text });
+    const id = body.id || crypto.randomUUID();
+    await put(c.env, "memory", id, { id, text: body.text, at: Date.now() });
   }
+  if (body.id) await c.env.DB.prepare("DELETE FROM ai_job").run();
   await audit(
     c.env,
     "Memory",
-    "id" in body ? "Removed preference" : "Added preference",
+    !body.text ? "Removed preference" : "Saved preference",
   );
   return c.json({ ok: true });
 });
 app.get("/api/audit", async (c) => c.json(await list(c.env, "audit")));
 app.get("/api/status", async (c) =>
-  c.json({ scheduler: await get(c.env, "system", "cron"), database: true }),
+  c.json({
+    scheduler: await get(c.env, "system", "cron"),
+    database: true,
+    pending: await c.env.DB.prepare(
+      "SELECT count(*) FROM engine_jobs WHERE state='queued'",
+    ).first("count"),
+  }),
 );
+app.post("/api/erase", async (c) => {
+  const { confirm } = await c.req.json();
+  if (
+    confirm !== "ERASE" ||
+    !(await get(c.env, "settings", "main"))?.paused ||
+    (await get(c.env, "google", "grant"))
+  )
+    return c.json({ error: "Pause and disconnect Google first." }, 409);
+  await c.env.DB.batch(
+    ["engine_jobs", "ai_device", "ai_job", "records"].map((table) =>
+      c.env.DB.prepare("DELETE FROM " + table),
+    ),
+  );
+  deleteCookie(c, "mailos", { path: "/" });
+  return c.json({ ok: true });
+});
 export default app;
