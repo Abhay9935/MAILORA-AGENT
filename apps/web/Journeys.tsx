@@ -232,6 +232,183 @@ export default function Journeys() {
       {rows.data?.map((j) => (
         <Watch key={j.run} j={j} />
       ))}
+      <Negotiations />
     </div>
+  );
+}
+
+type Offer = import("../api/journeysQuotes").Deal & {
+  review: boolean;
+  excess: number;
+};
+function Price({ name, label }: { name: string; label: string }) {
+  return (
+    <label>
+      {label}
+      <input
+        name={name}
+        required
+        inputMode="decimal"
+        maxLength={12}
+        pattern="[0-9]{1,9}([.][0-9]{1,2})?"
+        placeholder="0.00"
+      />
+    </label>
+  );
+}
+function minor(field: FormDataEntryValue | null) {
+  const [whole, fraction = ""] = String(field).split(".");
+  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+function Negotiations() {
+  const rows = useData<Offer[]>("/journeys/quotes");
+  const messages = useData<Message[]>("/google/messages");
+  const edit = useMutation({
+    mutationFn: (body: object) => api("/journeys/quotes", body),
+    onSuccess: () => refresh(),
+  });
+  return (
+    <section className="card wk-entry">
+      <h2>Negotiations</h2>
+      <p>
+        Record quoted prices against your buying ceiling or selling floor.
+        Entries are private and never authorize a deal or a message.
+      </p>
+      <details>
+        <summary>Track an offer</summary>
+        <form
+          className="wk-form wk-stack"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const form = event.currentTarget,
+              data = new FormData(form);
+            try {
+              await edit.mutateAsync({
+                title: data.get("title"),
+                currency: data.get("currency"),
+                side: data.get("side"),
+                limit: minor(data.get("limit")),
+                quote: minor(data.get("quote")),
+                source: data.get("source") || undefined,
+              });
+              form.reset();
+            } catch {
+              /* Render mutation error below. */
+            }
+          }}
+        >
+          <label>
+            Counterparty and scope
+            <input name="title" maxLength={150} required />
+          </label>
+          <label>
+            Supporting email
+            <select name="source" style={{ maxWidth: "100%" }}>
+              <option value="">No reference</option>
+              {messages.data?.map((m) => (
+                <option value={m.id} key={m.id}>
+                  {date(m.date)} · {m.subject}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="wk-tools">
+            <label>
+              Limit applies to
+              <select name="side">
+                <option value="buy">Maximum purchase</option>
+                <option value="sell">Minimum sale</option>
+              </select>
+            </label>
+            <label>
+              Currency
+              <select name="currency">
+                {["INR", "USD", "EUR", "GBP"].map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </label>
+            <Price label="Your limit" name="limit" />
+            <Price label="Quoted price" name="quote" />
+          </div>
+          <button disabled={edit.isPending} className="btn primary">
+            Track negotiation
+          </button>
+        </form>
+      </details>
+      {(rows.error || edit.error) && (
+        <p role="alert">{(edit.error || rows.error)?.message}</p>
+      )}
+      {rows.data?.map((row) => {
+        const amount = (v: number) => row.currency + " " + (v / 100).toFixed(2);
+        const amend = (action: string, quote?: number) =>
+          edit.mutate({ id: row.id, revision: row.revision, action, quote });
+        return (
+          <article key={row.id} className="wk-entry">
+            <h3>
+              {row.title} ·{" "}
+              {row.closed
+                ? "Closed"
+                : row.review
+                  ? "Review required"
+                  : "Within limit"}
+            </h3>
+            <p>
+              {row.side === "buy" ? "Ceiling" : "Floor"} {amount(row.limit)} ·
+              Latest {amount(row.quotes.at(-1)!.value)}
+              {row.review ? " · Outside limit by " + amount(row.excess) : ""}
+            </p>
+            {row.source && (
+              <p>
+                Source ·{" "}
+                {messages.data?.find((m) => m.id === row.source)?.subject ||
+                  row.source}
+              </p>
+            )}
+            <details>
+              <summary>Quote history</summary>
+              {row.quotes.map(({ value, at }, i) => (
+                <p key={i}>
+                  {date(at)} · {amount(value)}
+                </p>
+              ))}
+            </details>
+            <fieldset className="wk-tools" disabled={edit.isPending}>
+              {!row.closed && row.quotes.length < 50 && (
+                <form
+                  className="wk-tools"
+                  key={row.revision}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    amend(
+                      "quote",
+                      minor(new FormData(event.currentTarget).get("quote")),
+                    );
+                  }}
+                >
+                  <Price name="quote" label="Revised offer" />
+                  <button className="btn">Record price</button>
+                </form>
+              )}
+              {row.closed ? (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    if (window.confirm("Delete this negotiation history?"))
+                      amend("delete");
+                  }}
+                >
+                  Delete history
+                </button>
+              ) : (
+                <button className="btn" onClick={() => amend("close")}>
+                  Close tracking
+                </button>
+              )}
+            </fieldset>
+          </article>
+        );
+      })}
+    </section>
   );
 }
