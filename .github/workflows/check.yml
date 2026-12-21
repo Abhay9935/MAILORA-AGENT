@@ -1,0 +1,39 @@
+name: MailOS checks
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    # Private repositories must explicitly confirm their Actions allowance.
+    if: ${{ !github.event.repository.private || vars.MAILOS_FREE_CI == 'yes' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npx wrangler deploy --dry-run
+      - run: node scripts/init-local.mjs
+      - run: npx wrangler d1 migrations apply DB --local
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
