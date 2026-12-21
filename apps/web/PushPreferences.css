@@ -37,3 +37,10 @@
 .push-settings [role="status"]:empty {
   display: none;
 }
+.push-settings details p {
+  margin-block: 10px;
+}
+.push-settings summary {
+  padding-block: 11px;
+  color: var(--accent);
+}

@@ -1,3 +1,4 @@
+import { preference, sessionEnded } from "./deviceStorage";
 import { clearLocalDrafts } from "./OfflineDrafts";
 import Setup from "./Setup";
 import BriefPanel from "./Brief";
@@ -7,7 +8,7 @@ import Modes from "./Modes";
 import { useQuery } from "@tanstack/react-query";
 import { localTime, utcTime, day } from "./MailUtils";
 function Meetings() {
-  const zone = localStorage.getItem("mailos.zone") || "Asia/Kolkata";
+  const zone = preference("mailos.zone") || "Asia/Kolkata";
   const start = localTime(Date.now(), zone).slice(0, 10);
   const next = new Date(Date.parse(start) + day).toISOString().slice(0, 10);
   const path =
@@ -198,9 +199,7 @@ export default function Home({ page }: { page: string }) {
       if (body.confirm) {
         await api("/erase", body);
         clearLocalDrafts(true);
-        sessionStorage.clear();
-        location.replace("/");
-        location.reload();
+        sessionEnded();
       } else await api("/settings", body);
       await refresh();
     },

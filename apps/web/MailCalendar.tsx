@@ -1,3 +1,4 @@
+import { preference, remember } from "./deviceStorage";
 import type { Availability } from "../api/googleSlots";
 import { alternatives, type Slot } from "./MailSlots";
 import { useState } from "react";
@@ -17,7 +18,7 @@ type Meeting = {
 const zones = Intl.supportedValuesOf("timeZone");
 export function Calendar() {
   const [zone, setZone] = useState(
-    () => localStorage.getItem("mailos.zone") || "Asia/Kolkata",
+    () => preference("mailos.zone") || "Asia/Kolkata",
   );
   const today = localTime(Date.now(), zone).slice(0, 10);
   const [date, setDate] = useState(today);
@@ -86,7 +87,7 @@ export function Calendar() {
           value={zone}
           onChange={(e) => {
             setZone(e.target.value);
-            localStorage.setItem("mailos.zone", e.target.value);
+            remember("mailos.zone", e.target.value);
           }}
         >
           {[...new Set([zone, "Asia/Kolkata", "UTC", ...zones])].map((z) => (

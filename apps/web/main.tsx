@@ -1,3 +1,4 @@
+import { preference, remember, sessionEnded } from "./deviceStorage";
 import { Installation, UpdateNotice, Connection } from "./Pwa";
 import { PushPreferences } from "./PushPreferences";
 import { OfflineDrafts, clearLocalDrafts } from "./OfflineDrafts";
@@ -142,6 +143,36 @@ function App() {
     [mobile, show] = useState(false),
     [query, search] = useState("");
   const palette = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const drawer = useRef<HTMLElement>(null);
+  useEffect(() => {
+    function signOut(event: StorageEvent) {
+      if (event.key !== "mailos.signed-out") return;
+      client.clear();
+      client.setQueryData(["/session"], { authenticated: false });
+      palette.current?.close();
+      search("");
+      show(false);
+    }
+    window.addEventListener("storage", signOut);
+    return () => window.removeEventListener("storage", signOut);
+  }, []);
+  useEffect(() => {
+    if (!mobile || !drawer.current) return;
+    const active = drawer.current.querySelector<HTMLElement>("a[aria-current]");
+    (active?.offsetWidth
+      ? active
+      : drawer.current.querySelector("summary")
+    )?.focus();
+    const media = matchMedia("(max-width:900px)");
+    const reset = () => show(false);
+    media.addEventListener("change", reset);
+    const button = trigger.current;
+    return () => {
+      media.removeEventListener("change", reset);
+      button?.focus({ preventScroll: true });
+    };
+  }, [mobile]);
   const settings = useData("/settings", authenticated);
   const paused = settings.data?.paused;
   const pause = useMutation({
@@ -169,6 +200,16 @@ function App() {
         command();
       }
       if (e.key === "Escape") show(false);
+      if (mobile && e.key === "Tab" && !palette.current?.open) {
+        const links = Array.from(
+          drawer.current?.querySelectorAll<HTMLElement>("a,summary,button") ??
+            [],
+        ).filter((el) => el.offsetWidth);
+        if (document.activeElement === (e.shiftKey ? links[0] : links.at(-1))) {
+          e.preventDefault();
+          (e.shiftKey ? links.at(-1) : links[0])?.focus();
+        }
+      }
     }
     window.addEventListener("hashchange", navigate);
     window.addEventListener("keydown", shortcut);
@@ -176,14 +217,14 @@ function App() {
       window.removeEventListener("hashchange", navigate);
       window.removeEventListener("keydown", shortcut);
     };
-  }, [authenticated]);
-  const [light, theme] = useState(localStorage.theme === "light");
+  }, [authenticated, mobile]);
+  const [light, theme] = useState(() => preference("theme") === "light");
   useEffect(() => {
     document.documentElement.classList.toggle("light", light);
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", light ? "#f6f7fb" : "#0b0d12");
-    localStorage.theme = light ? "light" : "dark";
+    remember("theme", light ? "light" : "dark");
   }, [light]);
   function link(p: string) {
     const Icon = icons[pages.indexOf(p)];
@@ -214,6 +255,7 @@ function App() {
         ) : (
           <div className="cover">
             <Brand />
+            <p role="status">Checking your session…</p>
           </div>
         ))}
       <div
@@ -229,11 +271,17 @@ function App() {
             {mobile && (
               <button
                 className="shade"
+                tabIndex={-1}
                 aria-label="Close navigation"
                 onClick={() => show(false)}
               />
             )}
-            <aside className="sidebar">
+            <aside
+              className="sidebar"
+              ref={drawer}
+              aria-label="Workspace navigation"
+              id="sidebar"
+            >
               <Brand />
               <nav>
                 {groups.map(([g, ...links]) => (
@@ -255,9 +303,7 @@ function App() {
                     return;
                   await api("/logout", {});
                   clearLocalDrafts();
-                  sessionStorage.clear();
-                  location.replace("/");
-                  location.reload();
+                  sessionEnded();
                 }}
               >
                 <LogOut size={17} />
@@ -299,6 +345,9 @@ function App() {
               <button
                 className="small"
                 aria-label="Navigation"
+                ref={trigger}
+                aria-expanded={mobile}
+                aria-controls="sidebar"
                 onClick={() => show(true)}
               >
                 <Menu />

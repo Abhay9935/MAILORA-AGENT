@@ -46,6 +46,28 @@ async function readDevice() {
 }
 
 export function PushPreferences() {
+  const [busy, setBusy] = useState(false);
+  const [revision, refresh] = useState(0);
+  const [notice, notify] = useState("");
+  async function reset() {
+    if (
+      !confirm("Stop MailOS push alerts for all browsers, including this one?")
+    )
+      return;
+    setBusy(true);
+    notify("");
+    try {
+      await api("/push/reset", { confirm: "DISABLE_ALL" });
+      refresh(revision + 1);
+      notify(
+        "All server registrations removed. Browser permissions are unchanged.",
+      );
+    } catch {
+      notify("Unable to confirm removal. Check your connection and retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
   const supported =
     window.isSecureContext &&
     "serviceWorker" in navigator &&
@@ -55,7 +77,7 @@ export function PushPreferences() {
     <section className="card push-settings" aria-labelledby="push-title">
       <h2 id="push-title">Push notifications</h2>
       {supported ? (
-        <DeviceSettings />
+        <DeviceSettings key={revision} busy={busy} setBusy={setBusy} />
       ) : (
         <p>
           Push needs HTTPS and a supported browser. On iPhone or iPad with iOS
@@ -63,17 +85,33 @@ export function PushPreferences() {
           from there.
         </p>
       )}
+      <details>
+        <summary>Lost a device or reached the three-browser limit?</summary>
+        <p>
+          Remove all push registrations, then re-enable alerts on trusted
+          devices. Already queued alerts may still arrive.
+        </p>
+        <button type="button" className="btn" disabled={busy} onClick={reset}>
+          Stop alerts on all devices
+        </button>
+        <p role="status">{notice}</p>
+      </details>
     </section>
   );
 }
 
-function DeviceSettings() {
+function DeviceSettings({
+  busy,
+  setBusy,
+}: {
+  busy: boolean;
+  setBusy: (value: boolean) => void;
+}) {
   const [device, setDevice] =
     useState<Awaited<ReturnType<typeof readDevice>>>();
   const [prefs, edit] = useState(defaults);
   const [error, fail] = useState("");
   const [status, announce] = useState("");
-  const [busy, setBusy] = useState(false);
   const [attempt, retry] = useState(0);
 
   useEffect(() => {
