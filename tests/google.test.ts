@@ -10,8 +10,17 @@ vi.mock("../apps/api/shared", () => ({
     records.set(b + "/" + k, v),
   del: async (_: unknown, b: string, k: string) => records.delete(b + "/" + k),
   audit: vi.fn(),
+  seal: async () => "sealed",
 }));
 const env = {
+  DB: {
+    prepare: () => ({
+      bind() {
+        return this;
+      },
+      run: () => ({ meta: { changes: 1 } }),
+    }),
+  },
   ORIGIN: "https://mail.example",
   GOOGLE_CLIENT_ID: "client",
   GOOGLE_POLICY_REVIEWED: "true",
@@ -211,4 +220,25 @@ it("retrieves the complete thread in chronological order without scheduling old 
   ]);
   expect(fetcher.mock.calls[0][0]).toContain("threads/abc?format=full");
   expect(records.has("messages/one")).toBe(false);
+});
+it("supports a resumable full scan while advancing the incremental checkpoint", async () => {
+  grant();
+  expect((await post("history", { full: true })).status).toBe(200);
+  fetcher.mockResolvedValueOnce(Response.json({ historyId: "1" }));
+  for (let i = 1; i <= 7; i++) {
+    if (i > 1)
+      fetcher.mockResolvedValueOnce(Response.json({ historyId: String(i) }));
+    fetcher.mockResolvedValueOnce(
+      Response.json({ nextPageToken: i === 7 ? undefined : "page" + i }),
+    );
+    await sync(env);
+    expect(records.get("google/cursor")).toEqual({ history: String(i) });
+    expect(records.get("google/backfill")).toMatchObject({
+      pages: i,
+      active: i < 7,
+    });
+  }
+  expect(fetcher.mock.calls.at(-1)?.[0]).toContain("pageToken=page6");
+  expect((await post("history", { full: false })).status).toBe(200);
+  expect(records.get("google/full")).toBe(false);
 });
