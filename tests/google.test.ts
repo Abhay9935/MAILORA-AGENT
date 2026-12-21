@@ -14,6 +14,7 @@ vi.mock("../apps/api/shared", () => ({
 const env = {
   ORIGIN: "https://mail.example",
   GOOGLE_CLIENT_ID: "client",
+  GOOGLE_POLICY_REVIEWED: "true",
   GOOGLE_CLIENT_SECRET: "test",
   OWNER_EMAIL: "me@example.org",
 } as Env;
@@ -149,4 +150,44 @@ it("rejects header injection and never loads external content", () => {
     }).body,
   ).toBe("Hello");
   expect(fetcher).not.toHaveBeenCalled();
+});
+it("refuses authorization before owner review", async () => {
+  const response = await google.request(
+    "/google/connect",
+    { method: "POST", body: "{}" },
+    { ...env, GOOGLE_POLICY_REVIEWED: undefined },
+  );
+  expect(response.status).toBe(403);
+  expect(records.has("google/state")).toBe(false);
+});
+it.each([200, 503])(
+  "removes local credentials and reports revocation status %i",
+  async (status) => {
+    grant();
+    records.get("google/grant").refresh = "example";
+    const db = { prepare: vi.fn(), batch: vi.fn() };
+    fetcher.mockResolvedValueOnce(new Response(null, { status }));
+    const response = await google.request(
+      "/google/disconnect",
+      { method: "POST", body: "{}" },
+      { ...env, DB: db },
+    );
+    expect(response.status).toBe(status === 200 ? 200 : 502);
+    expect(records.has("google/grant")).toBe(false);
+    expect(fetcher.mock.calls[0][0]).toBe(
+      "https://oauth2.googleapis.com/revoke",
+    );
+    expect(fetcher.mock.calls[0][1].body.get("token")).toBe("example");
+    expect(db.batch).toHaveBeenCalledOnce();
+  },
+);
+it("limits Drive searches to app-shared files and quotes names", async () => {
+  grant();
+  records.get("google/grant").scopes.push("drive");
+  fetcher.mockResolvedValueOnce(Response.json({ files: [] }));
+  const response = await google.request("/google/drive?q=O%27Brien", {}, env);
+  expect(response.status).toBe(200);
+  expect(new URL(fetcher.mock.calls[0][0]).searchParams.get("q")).toBe(
+    "trashed = false and name contains 'O\\'Brien'",
+  );
 });
