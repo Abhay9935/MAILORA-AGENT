@@ -8,6 +8,7 @@ import {
   del,
   audit,
   list,
+  open,
   type ContextEnv,
   type Env,
 } from "./shared";
@@ -230,7 +231,7 @@ app.post("/disconnect", async (c) => {
   }
   return c.json({ ok: true });
 });
-async function auth(env: Env, key: keyof typeof scopes = "gmail") {
+export async function auth(env: Env, key: keyof typeof scopes = "gmail") {
   const g = await grant(env);
   if (
     !g ||
@@ -262,7 +263,7 @@ async function auth(env: Env, key: keyof typeof scopes = "gmail") {
     });
   return { ...g, token: t.access_token };
 }
-async function request(
+export async function request(
   token: string,
   url: string,
   payload?: unknown,
@@ -376,6 +377,19 @@ async function download(
     await del(env, "messages", key);
     return null;
   }
+  const message = extractMessage(data, historical);
+  await put(env, "messages", key, message);
+  return message;
+}
+type GmailMessage = {
+  id: string;
+  threadId: string;
+  internalDate: string;
+  labelIds?: string[];
+  payload: Part;
+};
+function extractMessage(data: GmailMessage, historical: boolean) {
+  const key = id.parse(data.id);
   const p: Part = data.payload;
   const message = {
     id: key,
@@ -387,12 +401,61 @@ async function download(
     to: header(p, "To"),
     cc: header(p, "Cc"),
     replyTo: header(p, "Reply-To"),
+    unsubscribe: header(p, "List-Unsubscribe").slice(0, 1000),
     ...readBody(p),
     historical,
   };
-  await put(env, "messages", key, message);
   return message;
 }
+
+export async function journeyThread(env: Env, threadId: string) {
+  const params = new URLSearchParams({ format: "metadata" });
+  for (const name of [
+    "From",
+    "To",
+    "Subject",
+    "Cc",
+    "Bcc",
+    "Reply-To",
+    "Auto-Submitted",
+    "List-Id",
+    "Message-ID",
+  ])
+    params.append("metadataHeaders", name);
+  return request(
+    (await auth(env)).token,
+    base + "threads/" + id.parse(threadId) + "?" + params,
+  );
+}
+app.get("/thread/:threadId", async (c) => {
+  const thread = await request(
+    (await auth(c.env)).token,
+    base + "threads/" + id.parse(c.req.param("threadId")) + "?format=full",
+  );
+  const messages = (thread.messages as GmailMessage[]).map((item) =>
+    extractMessage(item, true),
+  );
+  return c.json(messages.sort((a, b) => a.date - b.date));
+});
+app.get("/cache", async (c) => {
+  const page = z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(100000)
+    .parse(c.req.query("page") || 0);
+  const rows = await c.env.DB.prepare(
+    "SELECT id,value FROM records WHERE bucket='messages' ORDER BY at DESC,id LIMIT 51 OFFSET ?",
+  )
+    .bind(50 * page)
+    .all<{ id: string; value: string }>();
+  const messages = await Promise.all(
+    rows.results
+      .slice(0, 50)
+      .map((row) => open(c.env, "messages", row.id, row.value)),
+  );
+  return c.json({ messages, more: rows.results.length > 50 });
+});
 async function pull(env: Env, token: string) {
   let cursor = await get(env, "google", "cursor");
   if (cursor?.history) {

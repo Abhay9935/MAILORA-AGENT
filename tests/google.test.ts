@@ -191,3 +191,24 @@ it("limits Drive searches to app-shared files and quotes names", async () => {
     "trashed = false and name contains 'O\\'Brien'",
   );
 });
+it("retrieves the complete thread in chronological order without scheduling old mail", async () => {
+  grant();
+  const row = {
+    id: "one",
+    threadId: "abc",
+    internalDate: "1",
+    payload: { mimeType: "text/plain", body: { data: encode("old") } },
+  };
+  fetcher.mockResolvedValueOnce(
+    Response.json({
+      messages: [{ ...row, id: "two", internalDate: "2" }, row],
+    }),
+  );
+  const r = await google.request("/google/thread/abc", {}, env);
+  expect(await r.json()).toMatchObject([
+    { id: "one", historical: true },
+    { id: "two", historical: true },
+  ]);
+  expect(fetcher.mock.calls[0][0]).toContain("threads/abc?format=full");
+  expect(records.has("messages/one")).toBe(false);
+});
