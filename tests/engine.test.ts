@@ -1,3 +1,4 @@
+import app from "../apps/api/engine";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { it, expect, vi } from "vitest";
@@ -114,21 +115,26 @@ it("leases once across concurrent ticks and recovers after a lease expires", asy
 });
 it("resumes a workflow once, creating a private review", async () => {
   const { env } = setup();
-  const item: Item = {
-    id: "w",
-    created: 1,
-    kind: "workflow",
-    title: "Reminder",
-    detail: "Apply",
-    state: "active",
-    due: 5,
-  };
-  await put(env, "items", "w", item);
+  const response = await app.request(
+    "/engine",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "workflow",
+        title: "Reminder",
+        detail: "Apply",
+        due: 5,
+      }),
+    },
+    env,
+  );
+  expect(response.status).toBe(200);
+  const workflow = (await response.json()) as Item;
   await tick(env);
   await tick(env);
   const items = await list<Item>(env, "items");
   expect(items).toHaveLength(2);
-  expect(items.find((i) => i.id === "w")?.state).toBe("completed");
+  expect(items.find((i) => i.id === workflow.id)?.state).toBe("completed");
   expect(items.find((i) => i.kind === "attention")?.title).toBe("Apply");
 });
 it("holds paused delivery, cancels queued mail, never retries uncertain delivery", async () => {

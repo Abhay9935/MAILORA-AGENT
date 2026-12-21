@@ -1,15 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import {
-  get,
-  list,
-  open,
-  seal,
-  put,
-  type Env,
-  type ContextEnv,
-} from "./shared";
+import { get, list, open, seal, type Env, type ContextEnv } from "./shared";
 import { flushOutbox, outbox, cancel } from "./engineSend";
 import {
   plan,
@@ -121,7 +113,38 @@ async function save(env: Env, item: Item, action: string, previous?: string) {
     : env.DB.prepare(
         "INSERT INTO records(bucket,id,value,at) VALUES('items',?,?,?)",
       ).bind(item.id, value, Date.now());
-  const result = await stmt.run();
+  // A secondary index keeps reminders and rules runnable after they leave the recent feed.
+  const indexBucket =
+    item.state === "snoozed" ||
+    (item.state === "active" && item.kind === "workflow" && item.due)
+      ? "timers"
+      : item.state === "active" && item.kind === "rule"
+        ? "rules"
+        : null;
+  const index = [
+    env.DB.prepare(
+      "DELETE FROM records WHERE bucket IN ('timers','rules') AND id=? AND EXISTS (SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+    ).bind(item.id, item.id, value),
+  ];
+  if (indexBucket)
+    index.push(
+      env.DB.prepare(
+        "INSERT OR REPLACE INTO records(bucket,id,value,at) SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+      ).bind(
+        indexBucket,
+        item.id,
+        await seal(
+          env,
+          indexBucket,
+          item.id,
+          indexBucket === "rules" ? item : item.id,
+        ),
+        indexBucket === "rules" ? Date.now() : item.due,
+        item.id,
+        value,
+      ),
+    );
+  const [result] = await env.DB.batch([stmt, ...index]);
   if (!result.meta.changes) conflict();
   await (
     await record(env, {
@@ -203,7 +226,7 @@ app.post("/outbox", async (c) => {
   return c.json({ ok: true });
 });
 
-async function wake(env: Env, item: Item) {
+async function wake(env: Env, item: Pick<Item, "id">) {
   const old = await env.DB.prepare(
     "SELECT value FROM records WHERE bucket='items' AND id=?",
   )
@@ -229,22 +252,26 @@ async function wake(env: Env, item: Item) {
       detail: "Workflow due • " + latest.title,
       created: Date.now(),
     };
+    const completed = await seal(env, "items", item.id, {
+      ...latest,
+      state: "completed",
+    });
     const results = await env.DB.batch([
       env.DB.prepare(
         "UPDATE records SET value=?,at=? WHERE bucket='items' AND id=? AND value=?",
-      ).bind(
-        await seal(env, "items", item.id, { ...latest, state: "completed" }),
-        Date.now(),
-        item.id,
-        old,
-      ),
+      ).bind(completed, Date.now(), item.id, old),
       env.DB.prepare(
-        "INSERT OR IGNORE INTO records(bucket,id,value,at) SELECT 'items',?,?,? WHERE changes()>0",
+        "INSERT OR IGNORE INTO records(bucket,id,value,at) SELECT 'items',?,?,? WHERE EXISTS (SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
       ).bind(
         proposal.id,
         await seal(env, "items", proposal.id, proposal),
         Date.now(),
+        item.id,
+        completed,
       ),
+      env.DB.prepare(
+        "DELETE FROM records WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+      ).bind(item.id, item.id, completed),
     ]);
     if (results[0].meta.changes)
       await (
@@ -264,17 +291,13 @@ export async function tick(env: Env) {
     owner = env.OWNER_EMAIL || "local";
   if ((await get(env, "settings", "main"))?.paused) return;
   await flushOutbox(env);
-  const items = await list<Item>(env, "items", 200);
-  for (const item of items
-    .filter(
-      (i) =>
-        i.due &&
-        i.due <= now &&
-        (i.state === "snoozed" ||
-          (i.kind === "workflow" && i.state === "active")),
-    )
-    .slice(0, 3))
-    await wake(env, item);
+  const items = await list<Item>(env, "rules", 200);
+  const dueItems = await env.DB.prepare(
+    "SELECT id FROM records WHERE bucket='timers' AND at<=? ORDER BY at LIMIT 3",
+  )
+    .bind(now)
+    .all<{ id: string }>();
+  for (const item of dueItems.results) await wake(env, item);
   // Create claims from the cache without decrypting or duplicating the message body.
   await env.DB.prepare(
     `INSERT OR IGNORE INTO engine_jobs(id,owner,kind,priority,state,due,created,updated)
