@@ -71,7 +71,7 @@ async function clean(env: Env) {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM ai_job WHERE at<?").bind(now - 86400000),
     env.DB.prepare(
-      "UPDATE ai_job SET state='failed' WHERE state='running' AND until_ms<? AND attempts>=3",
+      "UPDATE ai_job SET state='failed' WHERE state LIKE 'running%' AND until_ms<? AND attempts>=3",
     ).bind(now),
   ]);
   return preferences;
@@ -116,7 +116,7 @@ app.get("/ai", async (c) => {
         row.id,
         row.payload,
       );
-      return { ...job, state: row.state };
+      return { ...job, state: row.state.split(":")[0] };
     }),
   );
   const used = await env.DB.prepare("SELECT used FROM ai_budget WHERE day=?")
@@ -175,7 +175,7 @@ app.post("/ai/document", async (c) => {
   });
   if (
     !(await env.DB.prepare(
-      "INSERT INTO ai_job(id,payload,state,at) SELECT ?,?,'queued',? WHERE (SELECT COUNT(*) FROM ai_job WHERE state IN ('queued','running','failed'))<4 RETURNING id",
+      "INSERT INTO ai_job(id,payload,state,at) SELECT ?,?,'queued:document',? WHERE (SELECT COUNT(*) FROM ai_job WHERE state LIKE 'queued%' OR state LIKE 'running%' OR state='failed')<4 RETURNING id",
     )
       .bind(job.id, payload, job.at)
       .first())
@@ -225,7 +225,7 @@ app.post("/ai/ask", async (c) => {
     const job = { id: uuid(), at: Date.now(), question, sources: [] };
     const payload = await seal(env, "ai", job.id, { ...job, semantic });
     await env.DB.prepare(
-      "INSERT INTO ai_job(id,payload,state,at) VALUES (?,?,'queued',?)",
+      "INSERT INTO ai_job(id,payload,state,at) VALUES (?,?,'queued:semantic',?)",
     )
       .bind(job.id, payload, job.at)
       .run();
@@ -361,7 +361,9 @@ app.post("/ai/revoke", async (c) => {
   const db = c.env.DB;
   await db.batch([
     db.prepare("DELETE FROM ai_device"),
-    db.prepare("DELETE FROM ai_job WHERE state IN ('queued','running')"),
+    db.prepare(
+      "DELETE FROM ai_job WHERE state LIKE 'queued%' OR state LIKE 'running%'",
+    ),
   ]);
   await audit(c.env, "Companion", "Revoked");
   return c.json({ ok: true });
@@ -396,13 +398,30 @@ app.post("/companion/claim", async (c) => {
     .bind(now, hash)
     .run();
   if (await paused(env)) return c.json({});
+  const capabilities = parse(
+    z.object({
+      documents: z.boolean().optional(),
+      semantic: z.boolean().optional(),
+    }),
+    await c.req.json(),
+  );
   const lease = uuid();
   const row = await env.DB.prepare(
-    `UPDATE ai_job SET lease=?,until_ms=?,attempts=attempts+1,state='running'
- WHERE id=(SELECT id FROM ai_job WHERE state IN ('queued','running') AND until_ms<? AND at>? AND attempts<3 ORDER BY at LIMIT 1)
+    `UPDATE ai_job SET lease=?,until_ms=?,attempts=attempts+1,state=replace(state,'queued','running')
+ WHERE id=(SELECT id FROM ai_job WHERE (state IN ('queued','running')
+ OR (?=1 AND state IN ('queued:document','running:document'))
+ OR (?=1 AND state IN ('queued:semantic','running:semantic'))) AND until_ms<? AND at>? AND attempts<3 ORDER BY at LIMIT 1)
  AND EXISTS (SELECT id FROM ai_device WHERE token_hash=?) RETURNING *`,
   )
-    .bind(lease, now + 180000, now, now - 86400000, hash)
+    .bind(
+      lease,
+      now + 180000,
+      Number(!!capabilities.documents),
+      Number(!!capabilities.semantic),
+      now,
+      now - 86400000,
+      hash,
+    )
     .first<Row>();
   if (!row) return c.json({});
   const job = await open<Job>(env, "ai", row.id, row.payload);
