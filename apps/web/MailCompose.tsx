@@ -11,6 +11,8 @@ export type Draft = {
   body: string;
   threadId?: string;
   rich?: boolean;
+  files?: File[];
+  originalDraft?: string;
 };
 export const empty: Draft = { to: "", cc: "", bcc: "", subject: "", body: "" };
 export type Contact = { name: string; email: string };
@@ -48,15 +50,16 @@ export function Compose({
   close: () => void;
   notify: (text: string) => void;
 }) {
-  const [draft, set] = useState(initial);
+  const { files: initialFiles, originalDraft, ...message } = initial;
+  const [draft, set] = useState(message);
   const signature = useData<{ text: string }>("/signature");
   const [editingSignature, editSignature] = useState<string>();
   const [updating, update] = useState(false);
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>(initialFiles || []);
   const [busy, lock] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const draftId = useRef<string | undefined>(undefined);
+  const draftId = useRef<string | undefined>(originalDraft);
   const key = useRef(crypto.randomUUID());
   const [delay, setDelay] = useState("0");
   const [when, schedule] = useState("");
@@ -83,6 +86,7 @@ export function Compose({
   }
   useEffect(() => {
     if (
+      originalDraft ||
       !revision.current ||
       busy ||
       !draft.to ||
@@ -171,6 +175,12 @@ export function Compose({
           }
         }}
       >
+        {originalDraft && (
+          <small>
+            Editing a plain-text version. Saving manually replaces the Gmail
+            draft. Sending leaves the draft in Gmail.
+          </small>
+        )}
         {contacts && <Suggestions />}
         {(["to", "cc", "bcc", "subject"] as const).map((k) => (
           <label key={k}>
@@ -268,6 +278,22 @@ export function Compose({
             }}
           />
         </label>
+        {files.map((file, i) => (
+          <div className="mx-row" key={i}>
+            <strong>{file.name}</strong>
+            <small>{Math.ceil(file.size / 1024)} KB</small>
+            <button
+              type="button"
+              onClick={() => {
+                setFiles(files.filter((_, j) => i !== j));
+                revision.current++;
+                setStatus("");
+              }}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
         <div className="mx-row">
           <label>
             Delay in minutes · 0 sends now
@@ -292,7 +318,10 @@ export function Compose({
           </label>
         </div>
         <small>
-          {status || "Autosaves to Gmail with a recipient and text."}
+          {status ||
+            (originalDraft
+              ? "Use Save draft to replace the original."
+              : "Autosaves to Gmail with a recipient and text.")}
         </small>
         {(when || !!Number(delay)) && (
           <small>
@@ -306,7 +335,19 @@ export function Compose({
             <Send />
             {when || Number(delay) ? "Queue delivery" : "Send"}
           </button>
-          <button type="button" disabled={busy || !draft.to} onClick={save}>
+          <button
+            type="button"
+            disabled={busy || !draft.to}
+            onClick={() => {
+              if (
+                !originalDraft ||
+                confirm(
+                  "Replace this Gmail draft with the current text and listed files? Formatting and external changes may be lost.",
+                )
+              )
+                void save();
+            }}
+          >
             Save draft
           </button>
         </div>
