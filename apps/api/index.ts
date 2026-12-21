@@ -1,3 +1,4 @@
+import briefing, { publishBrief } from "./briefing";
 import accounts from "./accounts";
 import connectors from "./connectors";
 import journeys, { advance } from "./journeys";
@@ -15,6 +16,7 @@ app.route("/api", google);
 app.route("/api", ai);
 app.route("/api", engine);
 app.route("/api", modes);
+app.route("/api", briefing);
 app.route("/api", people);
 app.route("/api", accounts);
 app.route("/api", connectors);
@@ -48,6 +50,7 @@ export default {
           ["engine", tick],
           ["journeys", advance],
           ["subscriptions", archiveSubscriptions],
+          ["brief", publishBrief],
         ] as const) {
           try {
             await run(env);

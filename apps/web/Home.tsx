@@ -1,3 +1,4 @@
+import BriefPanel from "./Brief";
 import { Accounts } from "./Unified";
 import Connectors from "./Connectors";
 import Modes from "./Modes";
@@ -367,6 +368,7 @@ export default function Home({ page }: { page: string }) {
             </button>
           </form>
           <Modes page={page} />
+          <BriefPanel />
           <div className="pair">
             {health}
             <section className="card">
@@ -389,6 +391,7 @@ export default function Home({ page }: { page: string }) {
       ) : page === "Settings" ? (
         <>
           <Modes page={page} />
+          <BriefPanel configure />
           <section className="card">
             <h2>Processing preferences</h2>
             <p>
