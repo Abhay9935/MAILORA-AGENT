@@ -1,3 +1,4 @@
+import Connectors from "./Connectors";
 import Modes from "./Modes";
 import { useQuery } from "@tanstack/react-query";
 import { localTime, utcTime, day } from "./MailUtils";
@@ -173,6 +174,7 @@ function Integrations({ google: g }: { google: any }) {
         {request.error && <p role="alert">{request.error.message}</p>}
       </section>
       {g.scopes.includes("drive") && <Drive />}
+      <Connectors />
       <section className="card">
         <h2>Local companion</h2>
         <a href="#AI%20Assistant">Pair an Ollama device →</a>
