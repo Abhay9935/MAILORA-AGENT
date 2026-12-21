@@ -68,8 +68,27 @@ python3 -m venv /tmp/ai-venv
 /tmp/ai-venv/bin/python -m pytest -q local-companion
 ```
 
-Tests use SQLite and mocked provider responses. Live inference, macOS login, and provider compliance need separate verification. The companion currently supports chat generation only. Embeddings, Whisper, attachment parsing, OCR, streaming and general-purpose workflow execution are outside this implementation.
+Tests use SQLite and mocked provider responses. Live inference, macOS login, and provider compliance need separate verification. The paired service supports chat generation only. Document analysis is a separate offline command. Embeddings, Whisper, streaming and general-purpose workflow execution are outside this implementation.
 
 ## Preferences and voice
 
 AI Memory lets you search, edit, delete and export the latest 100 saved preferences. Editing or deleting clears prior assistant history and pending jobs. Exports contain plain text. Protect downloaded files. Dictation appears only when the browser exposes on-device recognition. No remote speech fallback is enabled. Read-aloud uses a locally marked system voice matching the browser language. Both features require browser and operating-system support and have not been tested with physical audio hardware.
+
+## Offline document analysis
+
+Manually download a trusted attachment. Use the CLI from the repository or run the installed copy at ~/.mailos/document.py. It does not require pairing or an AI model. No document data is submitted to the Worker or an AI provider. Output goes to your terminal as JSON, so avoid shared terminals, session recordings and CI logs.
+
+On macOS, install Poppler and Tesseract with `brew install poppler tesseract`. Debian or Ubuntu users can install `sudo apt install poppler-utils tesseract-ocr tesseract-ocr-eng`. UTF-8 TXT, Markdown, CSV and standard DOCX paragraphs use Python 3.10+ alone. The CLI supports macOS and Linux.
+
+```sh
+python3 local-companion/document.py ~/Downloads/assignment.pdf --search rubric
+python3 local-companion/document.py ~/Downloads/scanned.pdf --ocr
+python3 local-companion/document.py ~/Downloads/receipt.png --search Total
+python3 local-companion/document.py ~/Downloads/instructions.docx
+```
+
+The report ranks up to three sentences by term frequency. It lists potential deadlines, assignment requirements, billing lines and optional literal search matches. Check dates and amounts against the original before manually creating a task. The tool does not interpret or execute document instructions, follow relationships, extract ZIP files to disk or run macros. It uses local Poppler for PDF text and Tesseract for English PNG/JPEG OCR. An image-only PDF automatically takes the OCR path. Use --ocr for mixed PDFs with incomplete text layers.
+
+Input is limited to 8 MiB, DOCX document XML to 2 MB, text analysis to 200,000 characters, PDF extraction to 20 pages and PDF OCR to the first three pages. Results may be incomplete, particularly for complex layouts or damaged scans. Native tools receive bytes on stdin with a private temporary directory, reduced environment, time and output limits and a Linux address-space limit. This is not a full OS sandbox. Keep parsers updated and do not process suspicious files on a trusted computer. No Windows support for this CLI.
+
+The document tests exercise actual PDF text extraction and rasterized OCR of a generated PDF, DOCX reading, literal search, deadline and billing extraction, plus rejection of a mislabeled image and unsafe XML. Native tests skip when prerequisite commands are missing.
