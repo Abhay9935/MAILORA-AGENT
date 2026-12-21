@@ -1,3 +1,4 @@
+import { answerQuestion } from "./questions";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -203,6 +204,19 @@ app.post("/ai/ask", async (c) => {
     await c.req.json(),
   );
   const allPreferences = await clean(env);
+  if (!replyTo && mode === "rules") {
+    const answer = await answerQuestion(env, question);
+    if (answer) {
+      const job: Job = { id: uuid(), at: Date.now(), question, ...answer };
+      await env.DB.prepare(
+        "INSERT INTO ai_job(id,payload,state,at) VALUES (?,?,'rules',?)",
+      )
+        .bind(job.id, await seal(env, "ai", job.id, job), job.at)
+        .run();
+      await audit(env, "Assistant", "Workspace query");
+      return c.json({ ...job, state: "rules" });
+    }
+  }
   const records = await list<Message>(env, "messages", 100);
   if (mode === "semantic") {
     if ((await paused(env)) || !(await device(env)).paired)

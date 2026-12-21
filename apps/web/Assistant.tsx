@@ -336,6 +336,29 @@ function Chat() {
           Search the latest 100 cached messages. Review the sources before using
           a draft or recommendation. The assistant cannot send mail.
         </p>
+        {!target && (
+          <div className="row">
+            {[
+              "Daily briefing",
+              "Show pending commitments",
+              "What deadlines do I have tomorrow?",
+              "Which clients have not responded?",
+            ].map((q) => (
+              <button
+                key={q}
+                type="button"
+                className="btn"
+                onClick={() => {
+                  write(q);
+                  choose("rules");
+                  agree(false);
+                }}
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
         {target && (
           <div className="flex justify-between gap-2 items-center">
             <strong>Draft reply · {target.subject}</strong>

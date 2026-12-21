@@ -247,3 +247,19 @@ it("requires a cached attachment, hides bytes from history and drops them after 
   expect(status.jobs[0].document).toBeUndefined();
   expect(status.jobs[0].documentName).toBe("file.txt");
 });
+it("answers private workspace questions with citations and without AI dispatch", async () => {
+  const { env, post, ai } = await fixture();
+  await put(env, "items", "a", {
+    kind: "commitment",
+    title: "Update slides",
+    source: "abc",
+    state: "review",
+  });
+  const answer = await post("/ai/ask", {
+    question: "Show pending commitments",
+    mode: "rules",
+  });
+  expect(answer.answer).toContain("Update slides · unconfirmed [1]");
+  expect(answer.sources[0].id).toBe("abc");
+  expect(ai).not.toHaveBeenCalled();
+});
