@@ -1,5 +1,7 @@
+import { responseTimes, type Timing } from "./WorkStats";
+import type { Journey } from "../api/journeysPolicy";
 import { useMutation } from "@tanstack/react-query";
-import { api, refresh } from "./shared";
+import { api, refresh, useData } from "./shared";
 import { useState } from "react";
 import { Activity, ArrowUpRight, History } from "lucide-react";
 import type { EngineSnapshot } from "../api/enginePolicy";
@@ -43,6 +45,87 @@ function Distribution({ title, values }: { title: string; values: string[] }) {
         </div>
       ))}
     </section>
+  );
+}
+
+function Resources() {
+  const mail = useData<Timing[]>("/google/messages");
+  const journeys = useData<Journey[]>("/journeys");
+  const system = useData<{
+    budget: {
+      limits: Record<string, number>;
+      counters: Record<string, number>;
+    };
+  }>("/status");
+  const ai = useData<{ used: number; limit: number }>("/ai");
+  const budget = system.data?.budget;
+  const sample = mail.data ? responseTimes(mail.data) : null;
+  const entries = Object.entries(budget?.limits ?? {}).map(([name, max]) => ({
+    name,
+    max,
+    value: budget!.counters[name],
+  }));
+  if (ai.data)
+    entries.push({
+      name: "Workers AI requests",
+      max: ai.data.limit,
+      value: ai.data.used,
+    });
+  return (
+    <>
+      {[mail, journeys, system, ai].some((q) => q.error) && (
+        <p role="alert">Some activity measurements could not be loaded.</p>
+      )}
+      <div className="wk-charts">
+        {sample && (
+          <section className="card wk-entry">
+            <h2>Response time</h2>
+            <strong>
+              {sample.meanMinutes === null
+                ? "No paired replies"
+                : sample.meanMinutes.toLocaleString() + " min average"}
+            </strong>
+            <p>
+              {sample.received} received messages · {sample.replies} replies
+            </p>
+            <p>
+              From the first pending message to the next sent reply in its
+              thread. Uses up to 150 cached messages and excludes spam, trash
+              and drafts.
+            </p>
+          </section>
+        )}
+        {journeys.data && (
+          <Distribution
+            title="Follow-up outcomes"
+            values={journeys.data.map((j) => j.state)}
+          />
+        )}
+      </div>
+      {entries.length > 0 && (
+        <section className="card wk-distribution">
+          <h2>Resource use today · UTC</h2>
+          <p>
+            Observed usage against local thresholds. Storage reflects the
+            highest measured database size today. Check Cloudflare for account
+            totals.
+          </p>
+          {entries.map(({ name, value, max }) => (
+            <div key={name}>
+              <span>{name}</span>
+              <strong>
+                {value.toLocaleString()} / {max.toLocaleString()}
+              </strong>
+              <progress
+                aria-label={name}
+                value={Math.min(value, max)}
+                max={max}
+              />
+            </div>
+          ))}
+        </section>
+      )}
+    </>
   );
 }
 
@@ -115,6 +198,7 @@ export function Analytics({ data }: { data: EngineSnapshot }) {
           values={workflows.map((i) => i.state)}
         />
       </div>
+      <Resources />
     </div>
   );
 }
