@@ -107,6 +107,7 @@ export default function AttachmentView({
     mutationFn: (form: FormData) =>
       api("/engine", {
         kind: "task",
+        source: message,
         title: form.get("title"),
         detail: form.get("detail"),
         due: form.get("due") ? Date.parse(String(form.get("due"))) : null,
