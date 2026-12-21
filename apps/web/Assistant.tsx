@@ -1,0 +1,427 @@
+import { useState, useEffect, useRef } from "react";
+import {
+  ArrowUp,
+  Mic,
+  Monitor,
+  Pencil,
+  Sparkles,
+  Trash2,
+  Volume2,
+} from "lucide-react";
+import { api, client, useData } from "./shared";
+
+type Memory = { id: string; text: string; at?: number };
+type Job = {
+  id: string;
+  state: string;
+  question: string;
+  answer?: string;
+  sources: { id: string; subject: string }[];
+};
+type State = {
+  paired: boolean;
+  online: boolean;
+  cloud: boolean;
+  used: number;
+  limit: number;
+  jobs: Job[];
+};
+
+function MemoryView() {
+  const query = useData<Memory[]>("/memory");
+  const [search, filter] = useState("");
+  const [text, edit] = useState("");
+  const [id, select] = useState<string>();
+  const [error, fail] = useState("");
+  const [busy, lock] = useState(false);
+  function reset() {
+    edit("");
+    select(undefined);
+  }
+  async function save(value: { id?: string; text?: string }) {
+    lock(true);
+    fail("");
+    try {
+      await api("/memory", value);
+      if (value.id) client.removeQueries({ queryKey: ["/ai"] });
+      reset();
+      await query.refetch();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  const entries = query.data || [];
+  return (
+    <div className="grid gap-5 max-w-4xl">
+      <form
+        className="card grid gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (
+            !id ||
+            confirm(
+              "Save changes and clear assistant history and pending requests?",
+            )
+          )
+            save({ id, text });
+        }}
+      >
+        <h2>{id ? "Edit preference" : "Communication preferences"}</h2>
+        <p>
+          Write your own guidance. The assistant can use the first 180
+          characters of each of your eight newest entries. Keep credentials and
+          confidential information out of memory. Editing or deleting clears
+          assistant history and cancels pending requests.
+        </p>
+        <textarea
+          aria-label="Preference"
+          placeholder="For professors, use a formal greeting and a short closing."
+          required
+          maxLength={500}
+          value={text}
+          onChange={(e) => edit(e.target.value)}
+        />
+        <div className="flex gap-2">
+          <button className="btn primary" disabled={busy || !text.trim()}>
+            Save preference
+          </button>
+          {id && (
+            <button className="btn" type="button" onClick={reset}>
+              Cancel
+            </button>
+          )}
+        </div>
+      </form>
+      {(query.error || error) && (
+        <p role="alert">{error || query.error?.message}</p>
+      )}
+      {entries.length > 0 && (
+        <div className="flex flex-wrap items-center gap-4">
+          <input
+            type="search"
+            aria-label="Search preferences"
+            placeholder="Search preferences"
+            value={search}
+            onChange={(e) => filter(e.target.value)}
+          />
+          <a
+            download="mailos-preferences.json"
+            href={
+              "data:application/json;charset=utf-8," +
+              encodeURIComponent(JSON.stringify(entries, null, 2))
+            }
+          >
+            Export JSON
+          </a>
+        </div>
+      )}
+      {entries
+        .filter((m) => m.text.toLowerCase().includes(search.toLowerCase()))
+        .map((m) => (
+          <article className="card flex items-center gap-3" key={m.id}>
+            <div className="flex-1 min-w-0 break-words">
+              <small>
+                Added by you {m.at && " · " + new Date(m.at).toLocaleString()}
+              </small>
+              <div>{m.text}</div>
+            </div>
+            <button
+              className="btn"
+              aria-label="Edit preference"
+              onClick={() => {
+                edit(m.text);
+                select(m.id);
+              }}
+            >
+              <Pencil size={16} />
+            </button>
+            <button
+              className="btn"
+              disabled={busy}
+              aria-label="Delete preference"
+              onClick={() =>
+                confirm(
+                  "Delete this preference and clear assistant history and pending requests?",
+                ) && save({ id: m.id })
+              }
+            >
+              <Trash2 size={16} />
+            </button>
+          </article>
+        ))}
+    </div>
+  );
+}
+
+const Recognition =
+  (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
+function Chat() {
+  const query = useData<State>("/ai");
+  const settings = useData<{ cloudAI: boolean }>("/settings");
+  const data = query.data;
+  const [question, write] = useState(
+    () => sessionStorage.getItem("mailosQuestion") || "",
+  );
+  const [mode, choose] = useState("rules");
+  const [consent, agree] = useState(false);
+  const [code, display] = useState("");
+  const [busy, lock] = useState(false);
+  const [error, fail] = useState("");
+  const [listening, listen] = useState(false);
+  const recognizer = useRef<any>(null);
+  const cloud = mode === "cloud" || mode === "hybrid";
+  useEffect(() => {
+    sessionStorage.removeItem("mailosQuestion");
+    return () => {
+      recognizer.current?.abort();
+      window.speechSynthesis?.cancel();
+    };
+  }, []);
+  useEffect(() => {
+    if (!code) return;
+    const timer = setTimeout(() => display(""), 300000);
+    return () => clearTimeout(timer);
+  }, [code]);
+  useEffect(() => {
+    if (!data?.jobs.some((j) => ["queued", "running"].includes(j.state)))
+      return;
+    const timer = setInterval(() => query.refetch(), 10000);
+    return () => clearInterval(timer);
+  }, [data]);
+  async function submit(action: string) {
+    lock(true);
+    fail("");
+    try {
+      const result = await api(
+        "/ai/" + action,
+        action === "ask" ? { question, mode, consent: cloud && consent } : {},
+      );
+      if (action === "ask") {
+        write("");
+        agree(false);
+      }
+      if (action === "pair" || action === "revoke") display(result.code || "");
+      await query.refetch();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  function dictate() {
+    if (listening) {
+      recognizer.current.stop();
+      return;
+    }
+    try {
+      const r = (recognizer.current = new Recognition());
+      r.processLocally = true;
+      r.onresult = (e: any) =>
+        write((old: string) =>
+          (old + " " + e.results[0][0].transcript).trim().slice(0, 1200),
+        );
+      r.onerror = () =>
+        fail(
+          "Local dictation unavailable. Check microphone access and installed language packs.",
+        );
+      r.onend = () => listen(false);
+      r.start();
+      listen(true);
+    } catch {
+      fail("Local dictation unavailable.");
+    }
+  }
+  function read(text: string) {
+    const voice = speechSynthesis
+      .getVoices()
+      .find(
+        (v) =>
+          v.localService && v.lang.startsWith(navigator.language.split("-")[0]),
+      );
+    if (!voice) {
+      fail("No local speech voice for your browser language.");
+      return;
+    }
+    speechSynthesis.cancel();
+    const output = new SpeechSynthesisUtterance(text);
+    output.voice = voice;
+    speechSynthesis.speak(output);
+  }
+  return (
+    <div className="grid gap-5 max-w-4xl">
+      <form
+        className="card grid gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit("ask");
+        }}
+      >
+        <h2 className="flex items-center gap-3">
+          <Sparkles color="var(--accent)" size={20} />
+          Ask your inbox
+        </h2>
+        <p>
+          Search the latest 100 cached messages. Review the sources before using
+          a draft or recommendation. The assistant cannot send mail.
+        </p>
+        <textarea
+          required
+          rows={3}
+          placeholder="Summarize unread messages…"
+          aria-label="Question"
+          maxLength={1200}
+          value={question}
+          onChange={(e) => write(e.target.value)}
+        />
+        <div className="flex flex-wrap gap-3">
+          <select
+            aria-label="Processing mode"
+            value={mode}
+            onChange={(e) => {
+              choose(e.target.value);
+              agree(false);
+            }}
+          >
+            <option value="rules">Excerpts only</option>
+            {data?.paired && <option value="local">Local Ollama</option>}
+            {data?.cloud && settings.data?.cloudAI && (
+              <>
+                <option value="cloud">Workers AI</option>
+                <option value="hybrid">Hybrid</option>
+              </>
+            )}
+          </select>
+          {Recognition && "processLocally" in Recognition.prototype && (
+            <button className="btn" type="button" onClick={dictate}>
+              <Mic size={16} />
+              {listening ? "Stop" : "Dictate locally"}
+            </button>
+          )}
+          <button
+            className="btn primary ml-auto"
+            disabled={!data || busy || !question.trim() || (cloud && !consent)}
+          >
+            <ArrowUp size={17} />
+            {busy ? "Working…" : "Ask"}
+          </button>
+        </div>
+        {cloud && (
+          <label>
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => agree(e.target.checked)}
+            />
+            Allow Workers AI to process this question, up to five email excerpts
+            with senders, dates and subjects, and eight preference snippets for
+            this request.
+          </label>
+        )}
+      </form>
+      {(error || query.error) && (
+        <p role="alert">{error || query.error?.message}</p>
+      )}
+      {data && (
+        <details className="card">
+          <summary>
+            <Monitor size={17} className="inline mx-2" />
+            Local companion ·{" "}
+            {data.online ? "Online" : data.paired ? "Offline" : "Not paired"} ·
+            Cloud{" "}
+            {data.cloud
+              ? data.used + " / " + data.limit + " attempts today"
+              : "unconfigured"}
+          </summary>
+          <p className="my-3">
+            Follow docs/ai.md on your trusted computer. Pairing a new device
+            replaces the previous one and grants access to pending requests.
+          </p>
+          <button
+            className="btn mr-3"
+            disabled={busy}
+            onClick={() => submit("pair")}
+          >
+            Generate pairing code
+          </button>
+          {(data.paired || code) && (
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                confirm("Revoke the companion and cancel pending requests?") &&
+                submit("revoke")
+              }
+            >
+              Revoke
+            </button>
+          )}
+          {code && (
+            <div className="mt-3 break-all">
+              <p>Use once within five minutes</p>
+              <code>{code}</code>
+            </div>
+          )}
+        </details>
+      )}
+      {!!data?.jobs.length && (
+        <div className="flex items-center justify-between">
+          <h3>Last 24 hours</h3>
+          <button
+            className="btn"
+            onClick={() =>
+              confirm("Clear assistant history and cancel pending jobs?") &&
+              submit("clear")
+            }
+          >
+            Clear history
+          </button>
+        </div>
+      )}
+      {data?.jobs.map((j) => (
+        <article className="card grid gap-3 min-w-0 break-words" key={j.id}>
+          <small>
+            {
+              (
+                {
+                  rules: "Source excerpts",
+                  cloud: "Workers AI",
+                  local: "Local Ollama",
+                  queued: "Waiting for local companion",
+                  running: "Processing locally",
+                  failed: "Local attempts exhausted. Try again.",
+                } as Record<string, string>
+              )[j.state]
+            }
+          </small>
+          <h3>{j.question}</h3>
+          <div className="whitespace-pre-wrap">{j.answer}</div>
+          {j.sources.map((s, i) => (
+            <a
+              key={s.id}
+              href={"#Smart%20Inbox?message=" + encodeURIComponent(s.id)}
+            >
+              [{i + 1}] {s.subject || "No subject"}
+            </a>
+          ))}
+          {window.speechSynthesis && j.answer && (
+            <div className="flex gap-3">
+              <button className="btn" onClick={() => read(j.answer!)}>
+                <Volume2 size={16} />
+                Read locally
+              </button>
+              <button className="btn" onClick={() => speechSynthesis.cancel()}>
+                Stop speech
+              </button>
+            </div>
+          )}
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export default function Assistant({ page }: { page: string }) {
+  return page === "AI Memory" ? <MemoryView /> : <Chat />;
+}

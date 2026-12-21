@@ -1,0 +1,296 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import {
+  type Env,
+  type ContextEnv,
+  audit,
+  open,
+  seal,
+  get,
+  list,
+} from "./shared";
+import {
+  type Prompt,
+  type Message,
+  instructions,
+  route,
+  retrieve,
+  sensitive,
+  daily,
+} from "./aiPolicy";
+
+const app = new Hono<ContextEnv>();
+const day = () => new Date().toISOString().slice(0, 10);
+const uuid = () => crypto.randomUUID();
+const digest = async (token: string) =>
+  Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
+    ),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
+type Job = {
+  id: string;
+  at: number;
+  question: string;
+  answer?: string;
+  sources: { id: string; subject: string }[];
+  messages?: Prompt;
+};
+type Row = { id: string; state: string; payload: string };
+function demand(condition: unknown): asserts condition {
+  if (!condition)
+    throw new HTTPException(403, {
+      message: "Unauthorized or expired request",
+    });
+}
+function parse<T>(schema: z.ZodType<T>, body: unknown) {
+  const result = schema.safeParse(body);
+  if (!result.success)
+    throw new HTTPException(400, { message: "Invalid request" });
+  return result.data;
+}
+async function paused(env: Env) {
+  return (await get(env, "settings", "main"))?.paused;
+}
+async function device(env: Env) {
+  const row = await env.DB.prepare(
+    "SELECT heartbeat FROM ai_device WHERE token_hash IS NOT NULL",
+  ).first<{ heartbeat: number }>();
+  return { online: !!row && row.heartbeat > Date.now() - 90000, paired: !!row };
+}
+async function clean(env: Env) {
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM ai_job WHERE at<?").bind(now - 86400000),
+    env.DB.prepare(
+      "UPDATE ai_job SET state='failed' WHERE state='running' AND until_ms<? AND attempts>=3",
+    ).bind(now),
+  ]);
+}
+const verified = (env: Env) => !!env.AI && env.AI_TERMS_VERIFIED === "yes";
+async function cloudAnswer(env: Env, messages: Prompt) {
+  if (
+    !verified(env) ||
+    !(await get(env, "settings", "main"))?.cloudAI ||
+    (await paused(env))
+  )
+    return;
+  const reservation = await env.DB.prepare(
+    "INSERT INTO ai_budget(day,used) VALUES (?,1) ON CONFLICT(day) DO UPDATE SET used=used+1 WHERE used<? RETURNING used",
+  )
+    .bind(day(), daily)
+    .first();
+  if (!reservation) return;
+  try {
+    const response: any = await env.AI!.run(
+      "@cf/meta/llama-3.1-8b-instruct-fast",
+      { messages, max_tokens: 512 },
+    );
+    return parse(z.string().trim().min(1).max(6000), response.response);
+  } catch {
+    return;
+  }
+}
+
+app.get("/ai", async (c) => {
+  const env = c.env;
+  const rows = await env.DB.prepare(
+    "SELECT * FROM ai_job WHERE at>? ORDER BY at DESC LIMIT 20",
+  )
+    .bind(Date.now() - 86400000)
+    .all<Row>();
+  const jobs = await Promise.all(
+    rows.results.map(async (row) => {
+      const { messages, ...job } = await open<Job>(
+        env,
+        "ai",
+        row.id,
+        row.payload,
+      );
+      return { ...job, state: row.state };
+    }),
+  );
+  const used = await env.DB.prepare("SELECT used FROM ai_budget WHERE day=?")
+    .bind(day())
+    .first<number>("used");
+  return c.json({
+    ...(await device(env)),
+    cloud: verified(env),
+    used: used ?? 0,
+    limit: daily,
+    jobs,
+  });
+});
+app.post("/ai/ask", async (c) => {
+  const env = c.env;
+  const { question, consent, mode } = parse(
+    z.object({
+      question: z.string().trim().min(1).max(1200),
+      consent: z.boolean().optional(),
+      mode: z.enum(["rules", "cloud", "local", "hybrid"]),
+    }),
+    await c.req.json(),
+  );
+  await clean(env);
+  const records = await list<Message>(env, "messages", 100);
+  const evidence = retrieve(question, records);
+  const selected = new Set(evidence.map((e) => e.id));
+  const job: Job = {
+    id: uuid(),
+    at: Date.now(),
+    question,
+    sources: evidence.map(({ id, subject }) => ({ id, subject })),
+  };
+  const preferences = (await list<{ text: string }>(env, "memory", 8)).map(
+    (m) => m.text.slice(0, 180),
+  );
+  const restricted =
+    sensitive([question, ...preferences].join(" ")) ||
+    records.some(
+      (m) =>
+        selected.has(m.id) && sensitive([m.subject, m.from, m.body].join(" ")),
+    );
+  const data = JSON.stringify({
+    question,
+    evidence: evidence.map(({ id, ...e }) => e),
+    preferences,
+  });
+  const messages: Prompt = [
+    { role: "system", content: instructions },
+    { role: "user", content: data },
+  ];
+  const status = await device(env);
+  const settings = await get(env, "settings", "main");
+  let path = route(
+    mode,
+    restricted,
+    !!consent && verified(env) && !!settings?.cloudAI,
+    status.online,
+  );
+  if (!evidence.length || settings?.paused) path = "rules";
+  if (path === "cloud") {
+    job.answer = await cloudAnswer(env, messages);
+    if (!job.answer) path = mode === "hybrid" ? "local" : "rules";
+  }
+  if (path === "local" && !status.paired) path = "rules";
+  if (path === "rules")
+    job.answer =
+      evidence
+        .map(
+          (e) => "[" + e.n + "] " + e.subject + " — " + e.excerpt.slice(0, 200),
+        )
+        .join("\n\n") || "No matching messages in the recent local index.";
+  const state = path === "local" ? "queued" : path;
+  const payload = await seal(
+    env,
+    "ai",
+    job.id,
+    path === "local" ? { ...job, messages } : job,
+  );
+  await env.DB.prepare(
+    "INSERT INTO ai_job(id,payload,state,at) VALUES (?,?,?,?)",
+  )
+    .bind(job.id, payload, state, job.at)
+    .run();
+  await audit(env, "Assistant", state);
+  return c.json({ ...job, state });
+});
+app.post("/ai/clear", async (c) => {
+  await c.env.DB.prepare("DELETE FROM ai_job").run();
+  await audit(c.env, "Assistant", "History cleared");
+  return c.json({ ok: true });
+});
+app.post("/ai/pair", async (c) => {
+  const code = uuid();
+  await c.env.DB.prepare(
+    "INSERT INTO ai_device(id,code_hash,expires) VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET code_hash=excluded.code_hash,expires=excluded.expires",
+  )
+    .bind(await digest(code), Date.now() + 300000)
+    .run();
+  await audit(c.env, "Companion", "Pairing requested");
+  return c.json({ code });
+});
+app.post("/ai/revoke", async (c) => {
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare("DELETE FROM ai_device"),
+    db.prepare("DELETE FROM ai_job WHERE state IN ('queued','running')"),
+  ]);
+  await audit(c.env, "Companion", "Revoked");
+  return c.json({ ok: true });
+});
+app.post("/companion/pair", async (c) => {
+  const { code } = parse(z.object({ code: z.uuid() }), await c.req.json());
+  const token = uuid() + uuid();
+  const result = await c.env.DB.prepare(
+    "UPDATE ai_device SET code_hash=NULL, token_hash=?,heartbeat=0 WHERE code_hash=? AND expires>? RETURNING id",
+  )
+    .bind(await digest(token), await digest(code), Date.now())
+    .first();
+  demand(result);
+  await audit(c.env, "Companion", "Device paired");
+  return c.json({ token });
+});
+async function auth(env: Env, header?: string) {
+  demand(header?.startsWith("Bearer ") && header.length === 79);
+  const hash = await digest(header!.slice(7));
+  demand(
+    await env.DB.prepare("SELECT id FROM ai_device WHERE token_hash=?")
+      .bind(hash)
+      .first(),
+  );
+  return hash;
+}
+app.post("/companion/claim", async (c) => {
+  const env = c.env;
+  const hash = await auth(env, c.req.header("Authorization"));
+  const now = Date.now();
+  await env.DB.prepare("UPDATE ai_device SET heartbeat=? WHERE token_hash=?")
+    .bind(now, hash)
+    .run();
+  if (await paused(env)) return c.json({});
+  const lease = uuid();
+  const row = await env.DB.prepare(
+    `UPDATE ai_job SET lease=?,until_ms=?,attempts=attempts+1,state='running'
+ WHERE id=(SELECT id FROM ai_job WHERE state IN ('queued','running') AND until_ms<? AND at>? AND attempts<3 ORDER BY at LIMIT 1)
+ AND EXISTS (SELECT id FROM ai_device WHERE token_hash=?) RETURNING *`,
+  )
+    .bind(lease, now + 180000, now, now - 86400000, hash)
+    .first<Row>();
+  if (!row) return c.json({});
+  const job = await open<Job>(env, "ai", row.id, row.payload);
+  return c.json({ id: row.id, lease, messages: job.messages });
+});
+app.post("/companion/result", async (c) => {
+  const env = c.env;
+  const hash = await auth(env, c.req.header("Authorization"));
+  const { id, lease, answer } = parse(
+    z.object({
+      id: z.uuid(),
+      lease: z.uuid(),
+      answer: z.string().trim().min(1).max(6000),
+    }),
+    await c.req.json(),
+  );
+  const row = await env.DB.prepare(
+    "SELECT payload FROM ai_job WHERE id=? AND lease=?",
+  )
+    .bind(id, lease)
+    .first<Row>();
+  demand(row);
+  const { messages, ...job } = await open<Job>(env, "ai", id, row.payload);
+  const payload = await seal(env, "ai", id, { ...job, answer });
+  demand(
+    await env.DB.prepare(
+      "UPDATE ai_job SET state='local',payload=?,lease=NULL WHERE id=? AND lease=? AND until_ms>? AND EXISTS (SELECT id FROM ai_device WHERE token_hash=?) RETURNING id",
+    )
+      .bind(payload, id, lease, Date.now(), hash)
+      .first(),
+  );
+  await audit(env, "Assistant", "Local inference completed");
+  return c.json({ ok: true });
+});
+export { clean as cleanupAI };
+export default app;
