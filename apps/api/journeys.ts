@@ -1,3 +1,4 @@
+import quotes from "./journeysQuotes";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -25,6 +26,7 @@ import {
 } from "./journeysPolicy";
 
 const app = new Hono<ContextEnv>();
+app.route("/journeys", quotes);
 export default app;
 const bucket = "journeys";
 const stop = 8640000000000000;
