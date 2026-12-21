@@ -26,3 +26,34 @@ test("reply recipients ignore addresses inside display names", () => {
     "actual@example.com",
   ]);
 });
+import { planChange } from "../apps/web/MailActions";
+test("undo targets only messages changed by a mixed bulk operation", () => {
+  const rows = [
+    { id: "1", labels: ["INBOX"] },
+    { id: "2", labels: [] },
+  ];
+  expect(planChange(rows, { remove: ["INBOX"] })).toEqual({
+    forward: { ids: ["1"], remove: ["INBOX"] },
+    inverse: { ids: ["1"], add: ["INBOX"] },
+  });
+  expect(planChange(rows, { trash: true }).inverse).toEqual({
+    ids: ["1", "2"],
+    trash: false,
+  });
+  expect(() => planChange(rows, { remove: ["STARRED"] })).toThrow();
+  expect(() => planChange(rows, { add: ["INBOX", "SPAM"] })).toThrow();
+});
+import { highlights } from "../apps/web/MailBrief";
+test("conversation highlights prefer action sentences and skip quoted lines", () => {
+  expect(
+    highlights([
+      {
+        id: "1",
+        labels: ["INBOX"],
+        date: 1,
+        from: "Alice",
+        body: "> Previous deadline?\nHello there. Please review by Friday.",
+      },
+    ])[0].lead,
+  ).toBe("Please review by Friday.");
+});

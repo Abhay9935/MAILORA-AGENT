@@ -10,7 +10,15 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
-  "triggers": { "crons": ["*/15 * * * *"] },
+  "triggers": {
+    "crons": [
+      "*/15 * * * *",
+      "3,18,33,48 * * * *",
+      "6,21,36,51 * * * *",
+      "9,24,39,54 * * * *",
+      "12,27,42,57 * * * *"
+    ]
+  },
   "d1_databases": [
     {
       "binding": "DB",

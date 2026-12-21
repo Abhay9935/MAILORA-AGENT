@@ -1,7 +1,10 @@
 """Single-user, outbound-only MailOS companion. Python 3.10+."""
 import argparse
+import base64
+import tempfile
 import getpass
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -53,15 +56,75 @@ def infer(model, messages):
     return answer
 
 
-def poll(url, token, model):
+def semantic_search(inputs):
+    """Return indices only. Embeddings never leave local process memory."""
+    if not isinstance(inputs, list) or not 2 <= len(inputs) <= 25:
+        raise ValueError("Invalid candidate count")
+    if any(not isinstance(text, str) or len(text) > 1200 for text in inputs):
+        raise ValueError("Invalid candidate")
+    texts = ["search_query: " + inputs[0]]
+    texts.extend("search_document: " + text for text in inputs[1:])
+    vectors = request(OLLAMA + "embed", {
+        "model": "nomic-embed-text:latest", "input": texts,
+    }, timeout=120)["embeddings"]
+    if len(vectors) != len(texts):
+        raise ValueError("Incomplete embeddings")
+
+    def unit(vector):
+        norm = math.hypot(*vector)
+        if not math.isfinite(norm) or norm == 0 or len(vector) != len(vectors[0]):
+            raise ValueError("Invalid embedding")
+        return [value / norm for value in vector]
+
+    query = unit(vectors[0])
+    scores = [sum(a * b for a, b in zip(query, unit(v))) for v in vectors[1:]]
+    return sorted(range(len(scores)), key=scores.__getitem__, reverse=True)[:5]
+
+
+def document_report(job):
+    from document import extract, analyze
+    suffix = job["suffix"]
+    if suffix not in {".pdf", ".docx", ".png", ".jpg", ".jpeg", ".md", ".txt", ".csv"}:
+        raise ValueError("Unsupported format")
+    data = base64.b64decode(job["content"], validate=True)
+    if len(data) > 262144:
+        raise ValueError("Oversized attachment")
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / ("attachment" + suffix)
+        path.write_bytes(data)
+        text, method = extract(path)
+    report = analyze(text, job["search"][:80])
+    sections = [method]
+    for key in ("summary", "deadlines", "requirements", "billing", "matches"):
+        values = report.get(key, [])
+        if values:
+            excerpts = [v["excerpt"] if isinstance(v, dict) else v for v in values]
+            sections.append(key.capitalize() + "\n" + "\n".join(excerpts)[:1000])
+    return "\n\n".join(sections)[:2950]
+
+
+def poll(url, token, model, documents=False):
     models = request(OLLAMA + "tags")["models"]
-    if model not in {item["name"] for item in models}:
+    available = {item["name"] for item in models}
+    if model not in available:
         raise ValueError("Missing local model")
-    job = request(url + "/api/companion/claim", {}, token)
+    capabilities = {"documents": documents, "semantic": "nomic-embed-text:latest" in available}
+    job = request(url + "/api/companion/claim", capabilities, token)
     if job.get("id"):
-        answer = infer(model, job["messages"])
+        if "document" in job:
+            if not documents:
+                raise ValueError("Document processing disabled")
+            try:
+                output = {"answer": document_report(job["document"])}
+            except Exception:
+                # Do not print parser errors or attachment data in daemon logs.
+                raise ValueError("Local document parser failed") from None
+        elif "semantic" in job:
+            output = {"rank": semantic_search(job["semantic"])}
+        else:
+            output = {"answer": infer(model, job["messages"])}
         request(url + "/api/companion/result", {
-            "id": job["id"], "lease": job["lease"], "answer": answer,
+            "id": job["id"], "lease": job["lease"], **output,
         }, token)
         return 2
     return 30
@@ -71,6 +134,7 @@ def main():
     os.umask(0o077)
     HOME.mkdir(mode=0o700, exist_ok=True)
     parser = argparse.ArgumentParser()
+    parser.add_argument("--documents", action="store_true", help="Allow local parsing of approved attachments")
     parser.add_argument("--pair", metavar="ORIGIN")
     parser.add_argument("--model", default="llama3.2:3b")
     args = parser.parse_args()
@@ -93,7 +157,7 @@ def main():
     delay = 5
     while True:
         try:
-            wait = poll(*device)
+            wait = poll(*device, documents=args.documents)
             delay = 5
         except (OSError, ValueError, KeyError, TypeError):
             print("Companion unavailable. Check pairing, network and local model.", flush=True)

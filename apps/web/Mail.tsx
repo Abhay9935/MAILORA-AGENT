@@ -1,3 +1,7 @@
+import MailBrief from "./MailBrief";
+import { planChange, type MailAction, type LabelChange } from "./MailActions";
+import AttachmentView, { type Attachment } from "./MailAttachment";
+import { z } from "zod";
 import { useState, useEffect } from "react";
 import {
   Archive,
@@ -6,7 +10,6 @@ import {
   MailOpen,
   Plus,
   RefreshCw,
-  Paperclip,
   Reply,
   ReplyAll,
   Forward,
@@ -15,7 +18,7 @@ import {
   Tag,
   Send,
 } from "lucide-react";
-import { useMutation } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { api, useData, refresh } from "./shared";
 import { Calendar } from "./MailCalendar";
 import { Compose, empty, type Contact, type Draft } from "./MailCompose";
@@ -31,8 +34,10 @@ type Message = {
   from: string;
   to: string;
   cc: string;
+  bcc?: string;
+  replyTo?: string;
   body: string;
-  attachments: { id: string; name: string }[];
+  attachments: Attachment[];
 };
 const folders = {
   INBOX: "Inbox",
@@ -97,6 +102,31 @@ function Mailbox({
   } = useData<Message[]>("/google/messages");
   const [draft, compose] = useState<Draft>();
   const [notice, notify] = useState("");
+  useEffect(() => {
+    function handoff() {
+      const recipient = new URLSearchParams(location.hash.split("?")[1]).get(
+        "unsubscribe",
+      );
+      if (page !== "Smart Inbox" || !recipient) return;
+      history.replaceState(null, "", "#Smart%20Inbox");
+      if (!z.email().safeParse(recipient).success) {
+        notify("Invalid unsubscribe address.");
+        return;
+      }
+      compose(
+        (current) =>
+          current ?? {
+            ...empty,
+            to: recipient,
+            subject: "Unsubscribe",
+            body: "Please unsubscribe this email address from your mailing list.",
+          },
+      );
+    }
+    handoff();
+    addEventListener("hashchange", handoff);
+    return () => removeEventListener("hashchange", handoff);
+  }, [page]);
   return (
     <section className="mx">
       {notice && (
@@ -302,27 +332,90 @@ function Inbox({
   const [search, results] = useState<Message[]>();
   const [next, page] = useState<string>();
   const [submitted, submit] = useState("");
-  const messages = search || data;
+  const [older, expand] = useState(false);
+  const cache = useInfiniteQuery({
+    queryKey: ["/google/cache"],
+    initialPageParam: 3,
+    enabled: older,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    queryFn: ({ pageParam }) =>
+      api<{ messages: Message[]; more: boolean }>(
+        "/google/cache?page=" + pageParam,
+      ),
+    getNextPageParam: (last, _, num) => (last.more ? num + 1 : undefined),
+  });
+  const [filter, applyFilter] = useState("");
+  const linked = useQuery({
+    queryKey: ["/google/cached", id],
+    enabled:
+      !!id &&
+      id === source() &&
+      folder === "ALL" &&
+      !data.some((m) => m.id === id),
+    refetchInterval: false,
+    queryFn: () => api<Message>("/google/cached/" + encodeURIComponent(id)),
+  });
+  const messages =
+    search ||
+    Array.from(
+      new Map(
+        [
+          ...(linked.data ? [linked.data] : []),
+          ...(cache.data?.pages.flatMap((p) => p.messages) || []),
+          ...data,
+        ].map((m) => [m.id, m]),
+      ).values(),
+    ).sort((a, b) => b.date - a.date);
+  const filteredBy = (m: Message) =>
+    !filter ||
+    (filter === "attachments"
+      ? m.attachments.length > 0
+      : filter === "unread"
+        ? m.labels.includes("UNREAD")
+        : classify(m.subject, m.body) === filter);
+
   const filtered = messages.filter(
     (m) =>
-      !!search ||
-      folder === "ALL" ||
-      (folder === "SNOOZED"
-        ? !!snoozes.data?.[m.id]
-        : folder === "INBOX"
-          ? m.labels.includes(folder) && !snoozes.data?.[m.id]
-          : folder === "ARCHIVE"
-            ? !m.labels.some((v) =>
-                ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
-              )
-            : m.labels.includes(folder)),
+      filteredBy(m) &&
+      (!!search ||
+        folder === "ALL" ||
+        (folder === "SNOOZED"
+          ? !!snoozes.data?.[m.id]
+          : folder === "INBOX"
+            ? m.labels.includes(folder) && !snoozes.data?.[m.id]
+            : folder === "ARCHIVE"
+              ? !m.labels.some((v) =>
+                  ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
+                )
+              : m.labels.includes(folder))),
   );
   const selected = filtered.find((m) => m.id === id);
+  const conversation = useQuery({
+    queryKey: ["/google/thread", selected?.threadId],
+    enabled: !!selected?.threadId,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    staleTime: 60000,
+    queryFn: () =>
+      api<Message[]>(
+        "/google/thread/" + encodeURIComponent(selected!.threadId),
+      ),
+  });
   const thread = selected
-    ? messages
-        .filter((m) => m.threadId === selected.threadId)
-        .sort((a, b) => a.date - b.date)
+    ? conversation.data?.length
+      ? conversation.data
+      : messages
+          .filter((m) => m.threadId === selected.threadId)
+          .sort((a, b) => a.date - b.date)
     : [];
+  const [threadLimit, showThread] = useState(10);
+  useEffect(() => {
+    showThread(10);
+  }, [id]);
+  const visible = thread.filter(
+    (m, i) => m.id === id || i >= thread.length - threadLimit,
+  );
   const find = useMutation({
     mutationFn: (token: string) =>
       api<{ messages: Message[]; nextPageToken?: string }>(
@@ -330,16 +423,22 @@ function Inbox({
           new URLSearchParams({ q: token ? submitted : query, page: token }),
       ),
     onSuccess: (r, token) => {
-      results([...(token ? search || [] : []), ...r.messages]);
+      results([
+        ...new Map(
+          [...(token ? search || [] : []), ...r.messages].map((m) => [m.id, m]),
+        ).values(),
+      ]);
       page(r.nextPageToken);
       select("");
       check([]);
       open("ALL");
+      applyFilter("");
       if (!token) submit(query);
     },
   });
   function navigate(f: string) {
     open(f);
+    applyFilter("");
     select("");
     check([]);
     results(undefined);
@@ -355,16 +454,128 @@ function Inbox({
       await refresh();
     },
   });
-  function modify(change: object) {
-    action.mutate([
-      "modify",
-      { ids: checked.length ? checked : [id], ...change },
-    ]);
+  const [undo, remember] = useState<MailAction>();
+  const [outcome, report] = useState("");
+  const update = useMutation({
+    mutationFn: async ({
+      forward,
+    }: {
+      forward: MailAction;
+      inverse?: MailAction;
+    }) => api("/google/modify", forward),
+    onMutate: () => {
+      report("");
+      remember(undefined);
+    },
+    onSuccess: async (_result, { forward, inverse }) => {
+      remember(inverse);
+      report(
+        (inverse ? "Updated " : "Reversed changes to ") +
+          forward.ids.length +
+          " message(s).",
+      );
+      check([]);
+      select("");
+      if (search) navigate("ALL");
+      await refresh();
+    },
+    onError: () => {
+      report(
+        "Some messages may have changed. Sync and verify in Gmail before retrying.",
+      );
+      void refresh();
+    },
+  });
+  function modify(change: LabelChange) {
+    try {
+      const ids = checked.length ? checked : [id];
+      const rows = filtered.filter((m) => ids.includes(m.id));
+      if (ids.length !== rows.length)
+        throw Error("Selection changed. Clear it and try again.");
+      update.mutate(planChange(rows, change));
+    } catch (e) {
+      report((e as Error).message);
+    }
   }
-  function reply(m: Message, all = false) {
+  const prepare = useMutation({
+    mutationFn: async ({
+      m,
+      edit,
+    }: {
+      m: Message;
+      edit: boolean;
+    }): Promise<Draft> => {
+      if (
+        m.attachments.length > 3 ||
+        m.attachments.reduce((n, a) => n + a.size, 0) > 720000 ||
+        m.attachments.some((a) => !/^[a-zA-Z0-9 _.-]{1,100}$/.test(a.name))
+      )
+        throw Error(
+          "These files exceed composer limits. Download the attachments and prepare a new message.",
+        );
+      let originalDraft: string | undefined;
+      if (edit) {
+        if (m.body.length >= 50000 || m.subject.length > 180)
+          throw Error("Long drafts cannot safely be replaced here.");
+        let token = "";
+        for (let page = 0; page < 10; page++) {
+          const result = await api<{
+            drafts: { id: string; message: { id: string } }[];
+            nextPageToken?: string;
+          }>("/google/drafts?page=" + encodeURIComponent(token));
+          originalDraft = result.drafts.find((d) => d.message.id === m.id)?.id;
+          if (originalDraft || !result.nextPageToken) break;
+          token = result.nextPageToken;
+        }
+        if (!originalDraft)
+          throw Error(
+            "Draft changed or unavailable in the first 500 results. Sync and try again.",
+          );
+      }
+      const files = await Promise.all(
+        m.attachments.map(async (a) => {
+          const response = await fetch(
+            "/api/google/attachment/" +
+              encodeURIComponent(m.id) +
+              "/" +
+              encodeURIComponent(a.id),
+            { redirect: "error" },
+          );
+          if (
+            !response.ok ||
+            response.headers.get("Content-Type") !== "application/octet-stream"
+          )
+            throw Error("Unable to load attachments.");
+          const blob = await response.blob();
+          if (blob.size !== a.size) throw Error("Attachment length changed.");
+          return new File([blob], a.name);
+        }),
+      );
+      return edit
+        ? {
+            to: addresses(m.to).join(", "),
+            cc: addresses(m.cc).join(", "),
+            bcc: addresses(m.bcc || "").join(", "),
+            body: m.body,
+            subject: m.subject,
+            files,
+            originalDraft,
+            threadId: m.threadId,
+          }
+        : {
+            ...empty,
+            subject: "Fwd: " + m.subject,
+            body: "\n\nFrom: " + m.from + "\n" + m.body,
+            files,
+          };
+    },
+    onSuccess: (d) => compose(d),
+  });
+  function reply(m: Message, all = false, body = "") {
     const recipients = addresses(m.labels.includes("SENT") ? m.to : m.from);
     compose({
       ...empty,
+      body,
       to: recipients.join(", "),
       cc: all
         ? addresses(m.to + ", " + m.cc)
@@ -414,7 +625,15 @@ function Inbox({
     };
   });
   const issue =
-    snooze.error || snoozes.error || action.error || find.error || labels.error;
+    prepare.error ||
+    linked.error ||
+    cache.error ||
+    snooze.error ||
+    snoozes.error ||
+    update.error ||
+    action.error ||
+    find.error ||
+    labels.error;
   return (
     <>
       <div className="mx-row">
@@ -431,6 +650,8 @@ function Inbox({
         >
           <input
             type="search"
+            maxLength={500}
+            disabled={find.isPending}
             value={query}
             placeholder="Search Gmail · from:, has:attachment…"
             aria-label="Search Gmail"
@@ -440,6 +661,30 @@ function Inbox({
             <Search />
           </button>
         </form>
+        <select
+          value={filter}
+          aria-label="Filter loaded messages"
+          onChange={(e) => {
+            applyFilter(e.target.value);
+            select("");
+            check([]);
+          }}
+        >
+          <option value="">All loaded</option>
+          {[
+            "unread",
+            "attachments",
+            "task",
+            "opportunity",
+            "subscription",
+            "commitment",
+            "sensitive",
+          ].map((f) => (
+            <option value={f} key={f}>
+              {f}
+            </option>
+          ))}
+        </select>
         <button
           disabled={action.isPending}
           onClick={() => action.mutate(["sync", {}])}
@@ -449,7 +694,21 @@ function Inbox({
         </button>
       </div>
       {issue && <p role="alert">{issue.message}</p>}
-      {(action.isPending || find.isPending) && (
+      {outcome && (
+        <div className="mx-row">
+          <p role="status">{outcome}</p>
+          {undo && (
+            <button
+              className="btn"
+              disabled={update.isPending}
+              onClick={() => update.mutate({ forward: undo })}
+            >
+              Undo last change
+            </button>
+          )}
+        </div>
+      )}
+      {(action.isPending || update.isPending || find.isPending) && (
         <p role="status">Updating Gmail…</p>
       )}
       <div className={"mx-shell " + (selected ? "mx-reading" : "")}>
@@ -484,18 +743,50 @@ function Inbox({
           <Outbox />
         ) : (
           <>
-            <div className="mx-list">
+            <div
+              className="mx-list"
+              onScroll={(e) => {
+                const target = e.currentTarget;
+                if (
+                  target.scrollHeight - target.clientHeight - target.scrollTop <
+                    80 &&
+                  !search &&
+                  cache.hasNextPage &&
+                  !cache.isFetching
+                )
+                  void cache.fetchNextPage();
+              }}
+            >
               <small>
-                {search ? "Search results" : "Recent mail"} · {filtered.length}
+                {search ? "Search results" : "Cached mail"} · {filtered.length}
               </small>
               {!filtered.length && (
                 <p>No messages here. Search Gmail for older mail.</p>
+              )}
+              {filtered.length > 0 && (
+                <button
+                  onClick={() =>
+                    check(
+                      checked.length
+                        ? []
+                        : filtered.slice(0, 10).map((m) => m.id),
+                    )
+                  }
+                >
+                  {checked.length
+                    ? "Clear selection"
+                    : "Select first " + Math.min(10, filtered.length)}
+                </button>
               )}
               {filtered.map((m) => (
                 <div key={m.id} className="mx-item">
                   <input
                     type="checkbox"
                     aria-label={"Select " + m.subject}
+                    disabled={
+                      update.isPending ||
+                      (!checked.includes(m.id) && checked.length >= 10)
+                    }
                     checked={checked.includes(m.id)}
                     onChange={(e) =>
                       check(
@@ -523,6 +814,18 @@ function Inbox({
                   </button>
                 </div>
               ))}
+              {!search &&
+                data.length >= 150 &&
+                (!older || cache.hasNextPage || cache.isFetching) && (
+                  <button
+                    disabled={cache.isFetching}
+                    onClick={() =>
+                      older ? void cache.fetchNextPage() : expand(true)
+                    }
+                  >
+                    {cache.isFetching ? "Loading…" : "Load older cached mail"}
+                  </button>
+                )}
               {next && (
                 <button
                   disabled={find.isPending}
@@ -552,7 +855,10 @@ function Inbox({
                 </button>
               )}
               {(checked.length > 0 || selected) && (
-                <fieldset disabled={action.isPending} className="mx-row">
+                <fieldset
+                  disabled={action.isPending || update.isPending}
+                  className="mx-row"
+                >
                   {!checked.length &&
                     selected &&
                     (snoozes.data?.[id] ? (
@@ -640,35 +946,81 @@ function Inbox({
                       ))}
                     </select>
                   )}
+                  {custom.length > 0 && (
+                    <select
+                      value=""
+                      aria-label="Remove label"
+                      onChange={(e) => modify({ remove: [e.target.value] })}
+                    >
+                      <option value="" disabled>
+                        Remove label
+                      </option>
+                      {custom.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </fieldset>
               )}
-              {thread.map((m) => (
+              {selected && (
+                <MailBrief
+                  key={selected.id}
+                  thread={thread}
+                  message={selected}
+                  engine={engine.data}
+                  insert={(body) => reply(selected, false, body)}
+                />
+              )}
+              {conversation.isFetching && <p>Retrieving conversation…</p>}
+              {conversation.error && (
+                <p role="alert">
+                  Showing cached messages. {conversation.error.message}
+                </p>
+              )}
+              {visible.length < thread.length && (
+                <button onClick={() => showThread(threadLimit + 10)}>
+                  Show earlier replies ({thread.length - visible.length})
+                </button>
+              )}
+              {visible.map((m) => (
                 <details key={m.id} className="mx-entry" open={m.id === id}>
                   <summary>{m.subject || "Untitled"}</summary>
                   <p>
                     {m.from} → {m.to}
                   </p>
+                  {m.cc && <p>CC · {m.cc}</p>}
+                  {m.replyTo && m.replyTo !== m.from && (
+                    <p role="alert">
+                      Reply-To · {m.replyTo}. Replies default to the sender.
+                      Verify the address before sending.
+                    </p>
+                  )}
                   <small>
                     {date(m.date)} · {classify(m.subject, m.body)}
                   </small>
                   <div className="mx-body">{m.body || "No readable text."}</div>
                   {m.attachments.map((a) => (
-                    <p key={a.id}>
-                      <a
-                        download={a.name}
-                        href={
-                          "/api/google/attachment/" +
-                          encodeURIComponent(m.id) +
-                          "/" +
-                          encodeURIComponent(a.id)
-                        }
-                      >
-                        <Paperclip />
-                        {a.name}
-                      </a>
-                    </p>
+                    <AttachmentView key={a.id} file={a} message={m.id} />
                   ))}
                   <div className="mx-row">
+                    {m.labels.includes("DRAFT") && (
+                      <button
+                        disabled={prepare.isPending}
+                        onClick={() => prepare.mutate({ m, edit: true })}
+                      >
+                        Edit draft
+                      </button>
+                    )}
+                    {!!m.attachments.length && (
+                      <button
+                        disabled={prepare.isPending}
+                        onClick={() => prepare.mutate({ m, edit: false })}
+                      >
+                        Forward with files
+                      </button>
+                    )}
                     <button onClick={() => reply(m)}>
                       <Reply />
                       Reply

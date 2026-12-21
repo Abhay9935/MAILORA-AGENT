@@ -1,3 +1,7 @@
+import Setup from "./Setup";
+import BriefPanel from "./Brief";
+import { Accounts } from "./Unified";
+import Connectors from "./Connectors";
 import Modes from "./Modes";
 import { useQuery } from "@tanstack/react-query";
 import { localTime, utcTime, day } from "./MailUtils";
@@ -64,7 +68,11 @@ function Integrations({ google: g }: { google: any }) {
     mutationFn: async (action: string) => {
       const result = await api(
         "/google/" + action,
-        action === "connect" ? { scopes } : {},
+        action === "connect"
+          ? { scopes }
+          : action === "history"
+            ? { full: !g.full }
+            : {},
       );
       if (result.url) location.assign(result.url);
       else await refresh();
@@ -138,9 +146,39 @@ function Integrations({ google: g }: { google: any }) {
             </>
           )}
         </div>
+        {g.email && (
+          <article>
+            <h3>Mailbox history</h3>
+            <p>
+              {g.full ? "Full history requested" : "Recent messages only"} ·{" "}
+              {g.historyPages || 0} pages imported{" "}
+              {g.backfilling ? "· Import in progress" : ""}
+            </p>
+            <p>
+              Full sync stores older messages in D1 and may exhaust free
+              storage. Recent mode limits the cache to 250 messages after
+              pruning. Imports run in batches.
+            </p>
+            <button
+              className="btn"
+              disabled={request.isPending}
+              onClick={() =>
+                confirm(
+                  g.full
+                    ? "Switch to recent sync and prune older cached messages?"
+                    : "Store the entire mailbox in encrypted D1 within resource limits?",
+                ) && request.mutate("history")
+              }
+            >
+              {g.full ? "Switch to recent mail" : "Import full history"}
+            </button>
+          </article>
+        )}
         {request.error && <p role="alert">{request.error.message}</p>}
       </section>
       {g.scopes.includes("drive") && <Drive />}
+      <Accounts />
+      <Connectors />
       <section className="card">
         <h2>Local companion</h2>
         <a href="#AI%20Assistant">Pair an Ollama device →</a>
@@ -202,6 +240,16 @@ export default function Home({ page }: { page: string }) {
       <p>
         Scheduler · {date(sys.scheduler?.at)}{" "}
         {sys.scheduler?.failed?.join(", ")}
+      </p>
+      <p>
+        {sys.services?.map(
+          (job: { name: string; state: string; at: number }) => (
+            <span className="block" key={job.name}>
+              {job.name} · {job.state} · {date(job.at)}
+              {Date.now() - job.at > 2100000 ? " · stale" : ""}
+            </span>
+          ),
+        )}
       </p>
       <p>
         Pending jobs · {sys.pending} · {s.mode} mode
@@ -331,6 +379,8 @@ export default function Home({ page }: { page: string }) {
             </button>
           </form>
           <Modes page={page} />
+          <BriefPanel />
+          <Setup />
           <div className="pair">
             {health}
             <section className="card">
@@ -353,6 +403,7 @@ export default function Home({ page }: { page: string }) {
       ) : page === "Settings" ? (
         <>
           <Modes page={page} />
+          <BriefPanel configure />
           <section className="card">
             <h2>Processing preferences</h2>
             <p>

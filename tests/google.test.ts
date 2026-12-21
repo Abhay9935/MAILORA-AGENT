@@ -10,8 +10,22 @@ vi.mock("../apps/api/shared", () => ({
     records.set(b + "/" + k, v),
   del: async (_: unknown, b: string, k: string) => records.delete(b + "/" + k),
   audit: vi.fn(),
+  seal: async (_: unknown, _b: string, _k: string, value: unknown) =>
+    JSON.stringify(value),
 }));
 const env = {
+  DB: {
+    batch: ([insert]: any[]) =>
+      records.set("messages/" + insert.args[0], JSON.parse(insert.args[1])),
+    prepare: () => ({
+      args: [] as unknown[],
+      bind(...args: unknown[]) {
+        this.args = args;
+        return this;
+      },
+      run: () => ({ meta: { changes: 1 } }),
+    }),
+  },
   ORIGIN: "https://mail.example",
   GOOGLE_CLIENT_ID: "client",
   GOOGLE_POLICY_REVIEWED: "true",
@@ -190,4 +204,118 @@ it("limits Drive searches to app-shared files and quotes names", async () => {
   expect(new URL(fetcher.mock.calls[0][0]).searchParams.get("q")).toBe(
     "trashed = false and name contains 'O\\'Brien'",
   );
+});
+it("retrieves the complete thread in chronological order without scheduling old mail", async () => {
+  grant();
+  const row = {
+    id: "one",
+    threadId: "abc",
+    internalDate: "1",
+    payload: { mimeType: "text/plain", body: { data: encode("old") } },
+  };
+  fetcher.mockResolvedValueOnce(
+    Response.json({
+      messages: [{ ...row, id: "two", internalDate: "2" }, row],
+    }),
+  );
+  const r = await google.request("/google/thread/abc", {}, env);
+  expect(await r.json()).toMatchObject([
+    { id: "one", historical: true },
+    { id: "two", historical: true },
+  ]);
+  expect(fetcher.mock.calls[0][0]).toContain("threads/abc?format=full");
+  expect(records.has("messages/one")).toBe(false);
+});
+it("supports a resumable full scan while advancing the incremental checkpoint", async () => {
+  grant();
+  expect((await post("history", { full: true })).status).toBe(200);
+  fetcher.mockResolvedValueOnce(Response.json({ historyId: "1" }));
+  for (let i = 1; i <= 7; i++) {
+    if (i > 1)
+      fetcher.mockResolvedValueOnce(Response.json({ historyId: String(i) }));
+    fetcher.mockResolvedValueOnce(
+      Response.json({ nextPageToken: i === 7 ? undefined : "page" + i }),
+    );
+    await sync(env);
+    expect(records.get("google/cursor")).toEqual({ history: String(i) });
+    expect(records.get("google/backfill")).toMatchObject({
+      pages: i,
+      active: i < 7,
+    });
+  }
+  expect(fetcher.mock.calls.at(-1)?.[0]).toContain("pageToken=page6");
+  expect((await post("history", { full: false })).status).toBe(200);
+  expect(records.get("google/full")).toBe(false);
+});
+it("refuses automated dispatch when new replies appear", async () => {
+  grant();
+  const { send } = await import("../apps/api/google");
+  fetcher.mockResolvedValueOnce(Response.json({ messages: [{ id: "new" }] }));
+  await expect(
+    send(
+      env,
+      {
+        to: "a@example.org",
+        subject: "subject",
+        body: "body",
+        threadId: "thread",
+      },
+      "old",
+      "chase-1",
+    ),
+  ).rejects.toThrow("Conversation changed");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it("settles uncertain delivery only against an exact Message-ID in Gmail Sent", async () => {
+  grant();
+  const { send, reconcileSent } = await import("../apps/api/google");
+  fetcher.mockResolvedValueOnce(Response.json({ id: "sent" }));
+  await send(
+    env,
+    { to: "a@example.org", subject: "subject", body: "body" },
+    undefined,
+    "send-one",
+  );
+  const content = new TextDecoder().decode(
+    decode64(JSON.parse(fetcher.mock.calls[0][1].body).raw),
+  );
+  const value = content.match(/Message-ID: (<mailos\.[^>]+>)/)![1];
+  for (const [label, matched, expectation] of [
+    ["SENT", false, false],
+    ["INBOX", true, false],
+    ["SENT", true, true],
+  ]) {
+    fetcher.mockResolvedValueOnce(
+      Response.json({ messages: [{ id: "sent" }] }),
+    );
+    fetcher.mockResolvedValueOnce(
+      Response.json({
+        labelIds: [label],
+        payload: {
+          headers: [{ name: "Message-ID", value: matched ? value : "<other>" }],
+        },
+      }),
+    );
+    expect(await reconcileSent(env, "send-one")).toBe(expectation);
+  }
+  expect(
+    fetcher.mock.calls
+      .slice(1)
+      .every(([, options]) => options.method === "GET"),
+  ).toBe(true);
+});
+it("resolves individual cached messages and pages draft identifiers", async () => {
+  grant();
+  records.set("messages/found", { id: "found" });
+  expect((await google.request("/google/cached/missing", {}, env)).status).toBe(
+    404,
+  );
+  expect(
+    await (await google.request("/google/cached/found", {}, env)).json(),
+  ).toEqual({ id: "found" });
+  fetcher.mockResolvedValueOnce(Response.json({ nextPageToken: "two" }));
+  expect(
+    await (await google.request("/google/drafts?page=one", {}, env)).json(),
+  ).toEqual({ drafts: [], nextPageToken: "two" });
+  expect(fetcher.mock.calls[0][0]).toContain("pageToken=one");
 });
