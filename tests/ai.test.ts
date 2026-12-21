@@ -212,3 +212,28 @@ it("drafts from exactly one source, refuses mismatched Reply-To and never sends"
   expect(await ask()).toBe(409);
   expect(ai).not.toHaveBeenCalled();
 });
+it("requires a cached attachment, hides bytes from history and drops them after analysis", async () => {
+  const { post, env } = await fixture();
+  const { token } = await post("/companion/pair", await post("/ai/pair"));
+  const input = {
+    id: message.id,
+    attachment: "abc",
+    confirmed: true,
+    content: btoa("abc"),
+  };
+  expect(await post("/ai/document", input)).toBe(403);
+  await put(env, "messages", message.id, {
+    ...message,
+    attachments: [{ id: "abc", name: "file.txt", size: 3 }],
+  });
+  const result = await post("/ai/document", input);
+  expect(result.document).toBeUndefined();
+  const { id, lease, document } = await post("/companion/claim", {}, token);
+  expect(document.content).toEqual(input.content);
+  expect(
+    await post("/companion/result", { id, lease, answer: "abc" }, token),
+  ).toEqual({ ok: true });
+  const status = (await (await app.request("/ai", {}, env)).json()) as any;
+  expect(status.jobs[0].document).toBeUndefined();
+  expect(status.jobs[0].documentName).toBe("file.txt");
+});

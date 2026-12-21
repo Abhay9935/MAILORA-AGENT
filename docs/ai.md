@@ -68,7 +68,7 @@ python3 -m venv /tmp/ai-venv
 /tmp/ai-venv/bin/python -m pytest -q local-companion
 ```
 
-Tests use SQLite and mocked provider responses. Live inference, macOS login, and provider compliance need separate verification. The paired service supports chat generation only. Document analysis is a separate offline command. Whisper, streaming and general-purpose workflow execution are outside this implementation.
+Tests use SQLite and mocked provider responses. Live inference, macOS login, and provider compliance need separate verification. The paired service supports chat generation, semantic search and opt-in document processing. Document analysis also runs as a separate offline command. Whisper, streaming and general-purpose workflow execution are outside this implementation.
 
 ## Preferences and voice
 
@@ -87,7 +87,7 @@ python3 local-companion/document.py ~/Downloads/receipt.png --search Total
 python3 local-companion/document.py ~/Downloads/instructions.docx
 ```
 
-The report ranks up to three sentences by term frequency. It lists potential deadlines, assignment requirements, billing lines and optional literal search matches. Check dates and amounts against the original before manually creating a task. The tool does not interpret or execute document instructions, follow relationships, extract ZIP files to disk or run macros. It uses local Poppler for PDF text and Tesseract for English PNG/JPEG OCR. An image-only PDF automatically takes the OCR path. Use --ocr for mixed PDFs with incomplete text layers.
+The report ranks up to three sentences by term frequency. It lists potential deadlines, assignment requirements, billing lines and optional literal search matches. Check dates and amounts against the original before creating a task. The offline CLI does not interpret or execute document instructions, follow relationships, extract ZIP files to disk or run macros. It uses local Poppler for PDF text and Tesseract for English PNG/JPEG OCR. An image-only PDF automatically takes the OCR path. Use --ocr for mixed PDFs with incomplete text layers.
 
 Input is limited to 8 MiB, DOCX document XML to 2 MB, text analysis to 200,000 characters, PDF extraction to 20 pages and PDF OCR to the first three pages. Results may be incomplete, particularly for complex layouts or damaged scans. Native tools receive bytes on stdin with a private temporary directory, reduced environment, time and output limits and a Linux address-space limit. This is not a full OS sandbox. Keep parsers updated and do not process suspicious files on a trusted computer. No Windows support for this CLI.
 
@@ -104,3 +104,9 @@ Update the companion, run `ollama pull nomic-embed-text:latest` alongside the co
 ### Reviewing a suggested reply
 
 Choose Draft reply beside an assistant source. This restricts context to that message and relevant preferences. Choose the acknowledgment template for deterministic processing or an eligible inference provider. The assistant refuses mismatched Reply-To addresses and sent, draft, spam and trashed messages. Sender identity remains unverified. Compare the reply against the original, edit the body and explicitly confirm saving it to Gmail drafts. This flow cannot send email. Unsaved edits are not persisted. Reopening the page and saving again may create another Gmail draft.
+
+### Sending a trusted attachment to your computer
+
+Install the updated companion and document tools above. Stop other copies, then run `python3 ~/.mailos/mailos.py --documents` while Ollama and the configured chat model are available. The usual LaunchAgent leaves document processing off. Only enable it if you trust your MailOS deployment and the files you select. An agent started without this flag will refuse document jobs, consuming a retry on each claim. Use the offline CLI instead for untrusted deployment environments.
+
+In AI Assistant choose Analyze a trusted attachment locally. Pick a supported cached Gmail attachment up to 256 KiB. Confirm transfer only for files whose provenance you trust. The browser downloads the file through the Worker and posts it to /api/ai/document with its source IDs and optional search term. The Worker verifies metadata, supported suffix and byte count, not file identity or authenticity. The encrypted queue stores bytes until completion, clearance or expiration. No file or extracted text is sent to a model. A paired companion processes a temporary file and returns up to 2,950 characters of findings. Review the report against the linked source. Create task from this report lets you explicitly transfer an edited title, details and an optional local-time deadline to the task list. Saved tasks persist independently of assistant history.

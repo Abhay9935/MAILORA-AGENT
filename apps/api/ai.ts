@@ -38,6 +38,7 @@ type Job = {
   question: string;
   answer?: string;
   sources: { id: string; subject: string }[];
+  document?: { suffix: string; content: string; search: string };
   messages?: Prompt;
   reply?: { to: string; subject: string; threadId?: string; excerpt: string };
   semantic?: { id: string; subject: string; excerpt: string }[];
@@ -109,7 +110,7 @@ app.get("/ai", async (c) => {
     .all<Row>();
   const jobs = await Promise.all(
     rows.results.map(async (row) => {
-      const { messages, semantic, ...job } = await open<Job>(
+      const { messages, document, semantic, ...job } = await open<Job>(
         env,
         "ai",
         row.id,
@@ -128,6 +129,62 @@ app.get("/ai", async (c) => {
     limit: daily,
     jobs,
   });
+});
+app.post("/ai/document", async (c) => {
+  const env = c.env;
+  const { id, attachment, content, search } = parse(
+    z.object({
+      id: z.string().regex(/^[a-zA-Z0-9_-]{1,255}$/),
+      attachment: z.string().min(1).max(2048),
+      content: z.string().min(4).max(349528).base64(),
+      search: z.string().max(80).default(""),
+      confirmed: z.literal(true),
+    }),
+    await c.req.json(),
+  );
+  if ((await paused(env)) || !(await device(env)).paired)
+    throw new HTTPException(409, {
+      message: "Unpause and pair a companion first.",
+    });
+  const m = await get<
+    Message & { attachments: { id: string; name: string; size: number }[] }
+  >(env, "messages", id);
+  const file = m?.attachments?.find((f) => f.id === attachment);
+  const suffix = file?.name
+    .toLowerCase()
+    .match(/\.(pdf|docx|png|jpe?g|md|txt|csv)$/)?.[0];
+  demand(
+    m &&
+      file &&
+      suffix &&
+      file.size > 0 &&
+      file.size <= 262144 &&
+      atob(content).length === file.size &&
+      !m.labels.some((l) => ["SPAM", "TRASH", "DRAFT"].includes(l)),
+  );
+  const job = {
+    id: uuid(),
+    at: Date.now(),
+    documentName: file.name.slice(0, 180),
+    question: "Analyze " + file.name.slice(0, 180),
+    sources: [{ id, subject: m.subject.slice(0, 180) }],
+  };
+  const payload = await seal(env, "ai", job.id, {
+    ...job,
+    document: { suffix, content, search },
+  });
+  if (
+    !(await env.DB.prepare(
+      "INSERT INTO ai_job(id,payload,state,at) SELECT ?,?,'queued',? WHERE (SELECT COUNT(*) FROM ai_job WHERE state IN ('queued','running','failed'))<4 RETURNING id",
+    )
+      .bind(job.id, payload, job.at)
+      .first())
+  )
+    throw new HTTPException(409, {
+      message: "Finish or clear pending jobs first.",
+    });
+  await audit(env, "Assistant", "Local document analysis queued");
+  return c.json({ ...job, state: "queued" });
 });
 app.post("/ai/ask", async (c) => {
   const env = c.env;
@@ -349,6 +406,8 @@ app.post("/companion/claim", async (c) => {
     .first<Row>();
   if (!row) return c.json({});
   const job = await open<Job>(env, "ai", row.id, row.payload);
+  if (job.document)
+    return c.json({ id: row.id, lease, document: job.document });
   if (job.semantic)
     return c.json({
       id: row.id,
@@ -378,7 +437,7 @@ app.post("/companion/result", async (c) => {
     .bind(id, lease)
     .first<Row>();
   demand(row);
-  const { messages, semantic, ...job } = await open<Job>(
+  const { messages, document, semantic, ...job } = await open<Job>(
     env,
     "ai",
     id,
