@@ -1,3 +1,4 @@
+import { addressKey } from "../apps/api/people";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it, beforeEach, afterEach, vi, expect } from "vitest";
@@ -251,6 +252,15 @@ describe("approval boundaries", () => {
     vi.advanceTimersByTime(DAY);
     await advance(env);
     expect((await first(env)).state).toBe("review");
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("rechecks current contact restrictions before delivery", async () => {
+    const env = await start();
+    await approve(env);
+    await put(env, "people", await addressKey(to), { review: true });
+    vi.advanceTimersByTime(DAY);
+    await advance(env);
+    expect((await first(env)).state).toBe("escalated");
     expect(send).not.toHaveBeenCalled();
   });
   it("escalates when Google grant changes", async () => {
