@@ -1,3 +1,4 @@
+import { planChange, type MailAction, type LabelChange } from "./MailActions";
 import AttachmentView, { type Attachment } from "./MailAttachment";
 import { z } from "zod";
 import { useState, useEffect } from "react";
@@ -450,11 +451,48 @@ function Inbox({
       await refresh();
     },
   });
-  function modify(change: object) {
-    action.mutate([
-      "modify",
-      { ids: checked.length ? checked : [id], ...change },
-    ]);
+  const [undo, remember] = useState<MailAction>();
+  const [outcome, report] = useState("");
+  const update = useMutation({
+    mutationFn: async ({
+      forward,
+    }: {
+      forward: MailAction;
+      inverse?: MailAction;
+    }) => api("/google/modify", forward),
+    onMutate: () => {
+      report("");
+      remember(undefined);
+    },
+    onSuccess: async (_result, { forward, inverse }) => {
+      remember(inverse);
+      report(
+        (inverse ? "Updated " : "Reversed changes to ") +
+          forward.ids.length +
+          " message(s).",
+      );
+      check([]);
+      select("");
+      if (search) navigate("ALL");
+      await refresh();
+    },
+    onError: () => {
+      report(
+        "Some messages may have changed. Sync and verify in Gmail before retrying.",
+      );
+      void refresh();
+    },
+  });
+  function modify(change: LabelChange) {
+    try {
+      const ids = checked.length ? checked : [id];
+      const rows = filtered.filter((m) => ids.includes(m.id));
+      if (ids.length !== rows.length)
+        throw Error("Selection changed. Clear it and try again.");
+      update.mutate(planChange(rows, change));
+    } catch (e) {
+      report((e as Error).message);
+    }
   }
   function reply(m: Message, all = false) {
     const recipients = addresses(m.labels.includes("SENT") ? m.to : m.from);
@@ -513,6 +551,7 @@ function Inbox({
     cache.error ||
     snooze.error ||
     snoozes.error ||
+    update.error ||
     action.error ||
     find.error ||
     labels.error;
@@ -576,7 +615,21 @@ function Inbox({
         </button>
       </div>
       {issue && <p role="alert">{issue.message}</p>}
-      {(action.isPending || find.isPending) && (
+      {outcome && (
+        <div className="mx-row">
+          <p role="status">{outcome}</p>
+          {undo && (
+            <button
+              className="btn"
+              disabled={update.isPending}
+              onClick={() => update.mutate({ forward: undo })}
+            >
+              Undo last change
+            </button>
+          )}
+        </div>
+      )}
+      {(action.isPending || update.isPending || find.isPending) && (
         <p role="status">Updating Gmail…</p>
       )}
       <div className={"mx-shell " + (selected ? "mx-reading" : "")}>
@@ -631,11 +684,30 @@ function Inbox({
               {!filtered.length && (
                 <p>No messages here. Search Gmail for older mail.</p>
               )}
+              {filtered.length > 0 && (
+                <button
+                  onClick={() =>
+                    check(
+                      checked.length
+                        ? []
+                        : filtered.slice(0, 10).map((m) => m.id),
+                    )
+                  }
+                >
+                  {checked.length
+                    ? "Clear selection"
+                    : "Select first " + Math.min(10, filtered.length)}
+                </button>
+              )}
               {filtered.map((m) => (
                 <div key={m.id} className="mx-item">
                   <input
                     type="checkbox"
                     aria-label={"Select " + m.subject}
+                    disabled={
+                      update.isPending ||
+                      (!checked.includes(m.id) && checked.length >= 10)
+                    }
                     checked={checked.includes(m.id)}
                     onChange={(e) =>
                       check(
@@ -704,7 +776,10 @@ function Inbox({
                 </button>
               )}
               {(checked.length > 0 || selected) && (
-                <fieldset disabled={action.isPending} className="mx-row">
+                <fieldset
+                  disabled={action.isPending || update.isPending}
+                  className="mx-row"
+                >
                   {!checked.length &&
                     selected &&
                     (snoozes.data?.[id] ? (
@@ -784,6 +859,22 @@ function Inbox({
                     >
                       <option value="" disabled>
                         Apply label
+                      </option>
+                      {custom.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {custom.length > 0 && (
+                    <select
+                      value=""
+                      aria-label="Remove label"
+                      onChange={(e) => modify({ remove: [e.target.value] })}
+                    >
+                      <option value="" disabled>
+                        Remove label
                       </option>
                       {custom.map((l) => (
                         <option key={l.id} value={l.id}>
