@@ -41,6 +41,7 @@ export const ruleSchema = z
   );
 export type Rule = z.infer<typeof ruleSchema>;
 export type Item = {
+  revision?: string;
   rule?: Rule;
   tag?: string;
   risk?: string;
@@ -71,6 +72,9 @@ export type Item = {
   created: number;
 };
 export type Event = {
+  revision?: string;
+  itemId?: string;
+  previous?: string;
   at: number;
   agent: string;
   action: string;

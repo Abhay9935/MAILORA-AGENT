@@ -154,3 +154,30 @@ it("holds paused delivery, cancels queued mail, never retries uncertain delivery
   expect(duplicate.state).toBe("uncertain");
   expect(send).toHaveBeenCalledTimes(1);
 });
+it("only undoes the newest local change and rebuilds the active-rule index", async () => {
+  const { env } = setup();
+  const request = (body: object, path = "/engine") =>
+    app.request(path, { method: "POST", body: JSON.stringify(body) }, env);
+  const created = (await (
+    await request({ kind: "rule", title: "invoice", detail: "Review" })
+  ).json()) as Item;
+  const edited = (await (
+    await request({ id: created.id, action: "edit", detail: "Verify" })
+  ).json()) as Item;
+  const paused = (await (
+    await request({ id: created.id, action: "pause" })
+  ).json()) as Item;
+  expect(await list(env, "rules")).toHaveLength(0);
+  const undo = (revision?: string) => request({ revision }, "/engine/undo");
+  expect((await undo(edited.revision)).status).toBe(409);
+  expect((await undo(paused.revision)).status).toBe(200);
+  expect((await list<Item>(env, "rules"))[0]).toMatchObject({
+    detail: "Verify",
+    state: "active",
+  });
+  expect((await undo(paused.revision)).status).toBe(409);
+  const data = (await (await app.request("/engine", {}, env)).json()) as {
+    activity: object[];
+  };
+  expect(data.activity.some((e) => "before" in e)).toBe(false);
+});

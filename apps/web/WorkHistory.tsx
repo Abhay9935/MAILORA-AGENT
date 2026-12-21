@@ -1,3 +1,5 @@
+import { useMutation } from "@tanstack/react-query";
+import { api, refresh } from "./shared";
 import { useState } from "react";
 import { Activity, ArrowUpRight, History } from "lucide-react";
 import type { EngineSnapshot } from "../api/enginePolicy";
@@ -118,6 +120,13 @@ export function Analytics({ data }: { data: EngineSnapshot }) {
 }
 
 export function Timeline({ data }: { data: EngineSnapshot }) {
+  const undo = useMutation({
+    mutationFn: (revision: string) => api("/engine/undo", { revision }),
+    onSuccess: async () => {
+      await refresh();
+    },
+  });
+  const revisions = new Map(data.items.map((i) => [i.id, i.revision]));
   const [agent, setAgent] = useState("");
   const [action, setAction] = useState("");
   const [result, setResult] = useState("");
@@ -208,6 +217,10 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
               : "Agent decisions will appear here after processing begins."}
           </p>
         )}
+        {undo.error && <p role="alert">{undo.error.message}</p>}
+        {undo.isSuccess && (
+          <p role="status">Restored the previous local state.</p>
+        )}
         <ol className="wk-timeline">
           {events.map((e, i) => (
             <li key={i}>
@@ -221,7 +234,32 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
                   <span className="wk-status">{label(e.result)}</span>
                 </div>
                 <p>{e.reason}</p>
-                <Source id={e.source} />
+                <div className="wk-tools">
+                  <Source id={e.source} />
+                  {e.previous && (
+                    <span>
+                      {e.previous} → {e.result}
+                    </span>
+                  )}
+                  {e.revision &&
+                    e.itemId &&
+                    revisions.get(e.itemId) === e.revision && (
+                      <button
+                        className="btn"
+                        disabled={undo.isPending}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              "Restore this local item to its previous state? A restored automation can run again.",
+                            )
+                          )
+                            undo.mutate(e.revision!);
+                        }}
+                      >
+                        Undo {e.action}
+                      </button>
+                    )}
+                </div>
               </div>
               <time dateTime={new Date(e.at).toISOString()}>{when(e.at)}</time>
             </li>
