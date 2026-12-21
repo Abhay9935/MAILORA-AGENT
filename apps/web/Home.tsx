@@ -64,7 +64,11 @@ function Integrations({ google: g }: { google: any }) {
     mutationFn: async (action: string) => {
       const result = await api(
         "/google/" + action,
-        action === "connect" ? { scopes } : {},
+        action === "connect"
+          ? { scopes }
+          : action === "history"
+            ? { full: !g.full }
+            : {},
       );
       if (result.url) location.assign(result.url);
       else await refresh();
@@ -138,6 +142,34 @@ function Integrations({ google: g }: { google: any }) {
             </>
           )}
         </div>
+        {g.email && (
+          <article>
+            <h3>Mailbox history</h3>
+            <p>
+              {g.full ? "Full history requested" : "Recent messages only"} ·{" "}
+              {g.historyPages || 0} pages imported{" "}
+              {g.backfilling ? "· Import in progress" : ""}
+            </p>
+            <p>
+              Full sync stores older messages in D1 and may exhaust free
+              storage. Recent mode limits the cache to 250 messages after
+              pruning. Imports run in batches.
+            </p>
+            <button
+              className="btn"
+              disabled={request.isPending}
+              onClick={() =>
+                confirm(
+                  g.full
+                    ? "Switch to recent sync and prune older cached messages?"
+                    : "Store the entire mailbox in encrypted D1 within resource limits?",
+                ) && request.mutate("history")
+              }
+            >
+              {g.full ? "Switch to recent mail" : "Import full history"}
+            </button>
+          </article>
+        )}
         {request.error && <p role="alert">{request.error.message}</p>}
       </section>
       {g.scopes.includes("drive") && <Drive />}
