@@ -1,3 +1,43 @@
+import Modes from "./Modes";
+import { useQuery } from "@tanstack/react-query";
+import { localTime, utcTime, day } from "./MailUtils";
+function Meetings() {
+  const zone = localStorage.getItem("mailos.zone") || "Asia/Kolkata";
+  const start = localTime(Date.now(), zone).slice(0, 10);
+  const next = new Date(Date.parse(start) + day).toISOString().slice(0, 10);
+  const path =
+    "/google/calendar?" +
+    new URLSearchParams({
+      start: utcTime(start + "T00:00", zone),
+      end: utcTime(next + "T00:00", zone),
+    });
+  const { data, error } = useQuery({
+    queryKey: [path],
+    queryFn: () => api<{ title: string; start: string; end: string }[]>(path),
+    refetchInterval: 300000,
+  });
+  return (
+    <article>
+      <h3>Today’s calendar · {zone}</h3>
+      {error ? (
+        <p role="alert">{error.message}</p>
+      ) : !data ? (
+        <p>Loading meetings…</p>
+      ) : !data.length ? (
+        <p>No meetings today.</p>
+      ) : (
+        data.slice(0, 6).map((meeting, i) => (
+          <p key={i}>
+            {meeting.start.length === 10
+              ? "All day"
+              : localTime(Date.parse(meeting.start), zone).slice(11)}{" "}
+            · {meeting.title}
+          </p>
+        ))
+      )}
+    </article>
+  );
+}
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
@@ -215,6 +255,37 @@ export default function Home({ page }: { page: string }) {
                     {date(i.due!)} · {i.title}
                   </a>
                 ))}
+              <p>
+                Inbox decisions today ·{" "}
+                {
+                  e.activity.filter(
+                    (x) =>
+                      x.agent === "Inbox" &&
+                      new Date(x.at).toDateString() ===
+                        new Date().toDateString(),
+                  ).length
+                }{" "}
+                in recent activity
+              </p>
+              <p>
+                Open opportunities ·{" "}
+                {
+                  e.items.filter(
+                    (i) => i.kind === "opportunity" && i.state === "review",
+                  ).length
+                }{" "}
+                · Overdue commitments ·{" "}
+                {
+                  e.items.filter(
+                    (i) =>
+                      i.kind === "commitment" &&
+                      i.state === "review" &&
+                      i.due &&
+                      i.due < Date.now(),
+                  ).length
+                }
+              </p>
+              {g.scopes.includes("calendar") && <Meetings />}
               <a href="#Calendar">Check upcoming meetings →</a>
             </section>
           )}
@@ -259,6 +330,7 @@ export default function Home({ page }: { page: string }) {
               Review <ArrowUp />
             </button>
           </form>
+          <Modes page={page} />
           <div className="pair">
             {health}
             <section className="card">
@@ -280,6 +352,7 @@ export default function Home({ page }: { page: string }) {
         <Integrations google={g} />
       ) : page === "Settings" ? (
         <>
+          <Modes page={page} />
           <section className="card">
             <h2>Processing preferences</h2>
             <p>

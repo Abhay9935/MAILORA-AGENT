@@ -1,3 +1,5 @@
+import modes from "./modes";
+import snooze from "./snooze";
 import { meter, usage } from "./budget";
 import app from "./core";
 import google, { sync } from "./google";
@@ -7,6 +9,8 @@ import { put, get, type Env } from "./shared";
 app.route("/api", google);
 app.route("/api", ai);
 app.route("/api", engine);
+app.route("/api", modes);
+app.route("/api", snooze);
 app.notFound((c) => c.json({ error: "Unknown endpoint" }, 404));
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
