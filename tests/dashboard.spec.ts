@@ -29,6 +29,15 @@ test("private workspace, keyboard navigation, emergency pause and erasure", asyn
   expect(usage.budget.counters.requests).toBeGreaterThan(0);
   expect(usage.budget.counters.reads).toBeGreaterThan(0);
   await capture("dashboard");
+  expect((await request.get("/cdn-cgi/handler/scheduled")).ok()).toBe(true);
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get("/api/status")).json()).scheduler
+          ?.failed,
+    )
+    .toEqual([]);
+
   const r = page.request;
   const post = (path: string, data: any) =>
     r.post("/api/" + path, { data, headers });
@@ -42,6 +51,12 @@ test("private workspace, keyboard navigation, emergency pause and erasure", asyn
   ).toBe(403);
   expect((await post("settings", { owner: "other" })).status()).toBe(400);
   expect((await post("erase", { confirm: "ERASE" })).status()).toBe(409);
+  const responses = await Promise.all([
+    post("settings", { mode: "Shadow" }),
+    post("settings", { cloudAI: false }),
+  ]);
+  expect(responses.every((r) => r.ok())).toBe(true);
+  expect((await (await r.get("/api/settings")).json()).mode).toBe("Shadow");
   await page.keyboard.press("Control+k");
   await page.getByLabel("Page name").fill("Agent Control");
   await page.keyboard.press("Enter");
