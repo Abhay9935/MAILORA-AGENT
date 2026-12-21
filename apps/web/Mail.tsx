@@ -1,3 +1,4 @@
+import AttachmentView, { type Attachment } from "./MailAttachment";
 import { z } from "zod";
 import { useState, useEffect } from "react";
 import {
@@ -7,7 +8,6 @@ import {
   MailOpen,
   Plus,
   RefreshCw,
-  Paperclip,
   Reply,
   ReplyAll,
   Forward,
@@ -33,7 +33,7 @@ type Message = {
   to: string;
   cc: string;
   body: string;
-  attachments: { id: string; name: string }[];
+  attachments: Attachment[];
 };
 const folders = {
   INBOX: "Inbox",
@@ -679,20 +679,7 @@ function Inbox({
                   </small>
                   <div className="mx-body">{m.body || "No readable text."}</div>
                   {m.attachments.map((a) => (
-                    <p key={a.id}>
-                      <a
-                        download={a.name}
-                        href={
-                          "/api/google/attachment/" +
-                          encodeURIComponent(m.id) +
-                          "/" +
-                          encodeURIComponent(a.id)
-                        }
-                      >
-                        <Paperclip />
-                        {a.name}
-                      </a>
-                    </p>
+                    <AttachmentView key={a.id} file={a} message={m.id} />
                   ))}
                   <div className="mx-row">
                     <button onClick={() => reply(m)}>
