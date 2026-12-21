@@ -1,0 +1,103 @@
+.device-tabs {
+  display: none;
+}
+.device-grid:not([hidden]) {
+  display: grid;
+  gap: 16px;
+  max-width: 880px;
+  min-width: 0;
+}
+.device-install,
+.device-notice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.device-install div {
+  flex: 1 1 190px;
+}
+.device-notice {
+  justify-content: center;
+  padding: 12px 18px;
+  background: var(--raised);
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+.workspace-results {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.device-notice:first-child,
+.shell:first-child .bar,
+.sidebar {
+  padding-top: env(safe-area-inset-top);
+}
+.shell:first-child .bar {
+  height: calc(68px + env(safe-area-inset-top));
+}
+.sidebar {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (max-width: 900px) {
+  .device-tabs {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 6px env(safe-area-inset-right)
+      calc(6px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+  .device-tabs a {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 3px;
+    color: var(--muted);
+    border-radius: 10px;
+    font-size: 12px;
+    min-height: 48px;
+  }
+  .shell .content {
+    padding: 22px max(18px, env(safe-area-inset-right))
+      calc(90px + env(safe-area-inset-bottom))
+      max(18px, env(safe-area-inset-left));
+  }
+  .shell .bar button,
+  .shell .sidebar a,
+  .shell .btn,
+  .palette a {
+    min-height: 44px;
+  }
+  .shell .bar button {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .shell .bar {
+    gap: 6px;
+    padding-inline: max(12px, env(safe-area-inset-left))
+      max(12px, env(safe-area-inset-right));
+  }
+  .device-grid input,
+  .device-grid textarea {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .content > h1,
+  .device-grid:not([hidden]) {
+    animation: device-enter 0.18s ease-out;
+  }
+  @keyframes device-enter {
+    from {
+      opacity: 0.4;
+      transform: translateY(4px);
+    }
+  }
+}

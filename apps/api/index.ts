@@ -1,3 +1,5 @@
+import offline from "./offline";
+import push, { dispatchPush } from "./push";
 import { services, type Service } from "./schedule";
 import { flushOutbox } from "./engineSend";
 import briefing, { publishBrief } from "./briefing";
@@ -25,6 +27,8 @@ app.route("/api", connectors);
 app.route("/api", journeys);
 app.route("/api", subscriptions);
 app.route("/api", snooze);
+app.route("/api", offline);
+app.route("/api", push);
 app.notFound((c) => c.json({ error: "Unknown endpoint" }, 404));
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
@@ -67,7 +71,7 @@ export default {
           ]);
         },
       };
-      const failed: Service[] = [];
+      const failed: (Service | "push")[] = [];
       for (const name of services(_event.cron)) {
         let state = "ok";
         if (name !== "maintenance" && (defer || paused))
@@ -80,6 +84,13 @@ export default {
             failed.push(name);
           }
         await put(env, "service", name, { name, at, state });
+      }
+      if (!paused && !defer && services(_event.cron).includes("journeys")) {
+        try {
+          await dispatchPush(env, at);
+        } catch {
+          failed.push("push");
+        }
       }
       await put(env, "system", "cron", { at, failed, defer });
     } finally {

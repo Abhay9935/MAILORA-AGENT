@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { randomBytes } from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 export function initial(origin) {
   return schema.parse({
     ORIGIN: origin,
@@ -13,6 +13,23 @@ export function initial(origin) {
 export const schema = z
   .strictObject({
     ORIGIN: z.string().regex(/^https:\/\/mailos\.[a-z0-9-]+\.workers\.dev$/),
+    VAPID_PUBLIC_KEY: z
+      .string()
+      .regex(/^B[\w-]{86}$/)
+      .optional(),
+    VAPID_PRIVATE_KEY: z
+      .string()
+      .regex(/^[\w-]{43}$/)
+      .optional(),
+    VAPID_SUBJECT: z
+      .union([
+        z
+          .string()
+          .startsWith("mailto:")
+          .refine((v) => z.email().safeParse(v.slice(7)).success),
+        z.url({ protocol: /^https$/ }),
+      ])
+      .optional(),
     OWNER_EMAIL: z.email().optional(),
     GOOGLE_CLIENT_ID: z
       .string()
@@ -26,6 +43,17 @@ export const schema = z
     MS_POLICY_REVIEWED: z.enum(["true", "false"]).optional(),
     GOOGLE_POLICY_REVIEWED: z.enum(["true", "false"]),
     AI_TERMS_VERIFIED: z.enum(["yes", "no"]),
+  })
+  .refine(({ VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT }) => {
+    if (!VAPID_PUBLIC_KEY && !VAPID_PRIVATE_KEY && !VAPID_SUBJECT) return true;
+    if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || !VAPID_SUBJECT) return false;
+    try {
+      const key = createECDH("prime256v1");
+      key.setPrivateKey(Buffer.from(VAPID_PRIVATE_KEY, "base64url"));
+      return key.getPublicKey().toString("base64url") === VAPID_PUBLIC_KEY;
+    } catch {
+      return false;
+    }
   })
   .refine((s) =>
     s.GOOGLE_POLICY_REVIEWED === "true"

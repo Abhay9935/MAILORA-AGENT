@@ -1,3 +1,4 @@
+import { clientProtocol } from "../protocol";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 export const client = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchInterval: 30000 } },
@@ -6,10 +7,13 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(
     "/api" + path,
     body === undefined
-      ? {}
+      ? { headers: { "X-MailOS-Protocol": clientProtocol } }
       : {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "X-MailOS-Protocol": clientProtocol,
+            "Content-Type": "application/json",
+          },
           body: JSON.stringify(body),
         },
   );
@@ -19,8 +23,8 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   if (!response.ok) throw new Error(result.error || "Request failed");
   return result;
 }
-export function useData<T = any>(path: string) {
-  return useQuery({ queryKey: [path], queryFn: () => api<T>(path) });
+export function useData<T = any>(path: string, enabled = true) {
+  return useQuery({ enabled, queryKey: [path], queryFn: () => api<T>(path) });
 }
 export function refresh() {
   return client.invalidateQueries();

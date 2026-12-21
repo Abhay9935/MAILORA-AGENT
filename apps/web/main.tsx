@@ -1,3 +1,8 @@
+import { Installation, UpdateNotice, Connection } from "./Pwa";
+import { PushPreferences } from "./PushPreferences";
+import { OfflineDrafts, clearLocalDrafts } from "./OfflineDrafts";
+import { WorkspaceResults } from "./WorkspaceResults";
+import "./device.css";
 import Unified from "./Unified";
 import Subscriptions from "./Subscriptions";
 import PeopleInsights from "./PeopleInsights";
@@ -7,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { QueryClientProvider, useMutation } from "@tanstack/react-query";
 import {
+  Smartphone,
   LayoutDashboard,
   Mails,
   Inbox,
@@ -72,7 +78,7 @@ const groups = [
     "AI Memory",
     "Analytics",
   ],
-  ["System", "Integrations", "Security", "Settings"],
+  ["System", "Integrations", "Security", "Settings", "Device"],
 ];
 const pages = groups.flatMap((g) => g.slice(1));
 const icons = [
@@ -97,8 +103,10 @@ const icons = [
   Blocks,
   ShieldCheck,
   Settings,
+  Smartphone,
 ];
 function current() {
+  if (location.hash.startsWith("#share=")) return "Device";
   try {
     return (
       pages.find(
@@ -109,13 +117,32 @@ function current() {
     return pages[0];
   }
 }
-function Shell() {
-  const [page, set] = useState(current),
+function App() {
+  const session = useData("/session");
+  const [online, connected] = useState(navigator.onLine);
+  const authenticated = !!session.data?.authenticated;
+  const offline = !online || !!session.error;
+  useEffect(() => {
+    function change() {
+      connected(navigator.onLine);
+      if (navigator.onLine)
+        void client.invalidateQueries({ queryKey: ["/session"] });
+    }
+    window.addEventListener("online", change);
+    window.addEventListener("offline", change);
+    return () => {
+      window.removeEventListener("online", change);
+      window.removeEventListener("offline", change);
+    };
+  }, []);
+  const [page, set] = useState(() =>
+      !navigator.onLine ? "Device" : current(),
+    ),
     [fold, toggle] = useState(false),
     [mobile, show] = useState(false),
     [query, search] = useState("");
   const palette = useRef<HTMLDialogElement>(null);
-  const settings = useData("/settings");
+  const settings = useData("/settings", authenticated);
   const paused = settings.data?.paused;
   const pause = useMutation({
     mutationFn: () => api("/settings", { paused: !paused }),
@@ -133,7 +160,11 @@ function Shell() {
       window.scrollTo(0, 0);
     }
     function shortcut(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (
+        authenticated &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k"
+      ) {
         e.preventDefault();
         command();
       }
@@ -145,10 +176,13 @@ function Shell() {
       window.removeEventListener("hashchange", navigate);
       window.removeEventListener("keydown", shortcut);
     };
-  }, []);
+  }, [authenticated]);
   const [light, theme] = useState(localStorage.theme === "light");
   useEffect(() => {
     document.documentElement.classList.toggle("light", light);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", light ? "#f6f7fb" : "#0b0d12");
     localStorage.theme = light ? "light" : "dark";
   }, [light]);
   function link(p: string) {
@@ -168,152 +202,218 @@ function Shell() {
       </a>
     );
   }
+  const device = page === "Device" || (!authenticated && offline);
   return (
-    <div
-      className={"shell " + (fold ? "fold " : "") + (mobile ? "mobile" : "")}
-    >
-      {mobile && (
-        <button
-          className="shade"
-          aria-label="Close navigation"
-          onClick={() => show(false)}
-        />
-      )}
-      <aside className="sidebar">
-        <Brand />
-        <nav>
-          {groups.map(([g, ...links]) => (
-            <details key={g} open>
-              <summary>
-                {g}
-                <ChevronDown size={14} />
-              </summary>
-              {links.map(link)}
-            </details>
-          ))}
-        </nav>
-        <button
-          onClick={async () => {
-            await api("/logout", {});
-            sessionStorage.clear();
-            location.replace("/");
-            location.reload();
-          }}
-        >
-          <LogOut size={17} />
-          Sign out
-        </button>
-      </aside>
-      <div className="workspace">
-        <header className="bar">
-          <button
-            className="desktop"
-            aria-label="Collapse sidebar"
-            onClick={() => toggle(!fold)}
-          >
-            <PanelLeft />
-          </button>
-          <button
-            className="small"
-            aria-label="Navigation"
-            onClick={() => show(true)}
-          >
-            <Menu />
-          </button>
-          <button className="find" aria-label="Search pages" onClick={command}>
-            <Search />
-            <span>Go to…</span>
-            <kbd>⌘ K</kbd>
-          </button>
-          <button aria-label="Change theme" onClick={() => theme(!light)}>
-            {light ? <Moon /> : <Sun />}
-          </button>
-          <button
-            className="btn"
-            disabled={!settings.data || pause.isPending}
-            onClick={() => {
-              if (
-                !paused ||
-                confirm("Resume automation and pending deliveries?")
-              )
-                pause.mutate();
+    <>
+      <UpdateNotice />
+      <Connection offline={offline} />
+      {!authenticated &&
+        !offline &&
+        (session.data ? (
+          <Cover />
+        ) : (
+          <div className="cover">
+            <Brand />
+          </div>
+        ))}
+      <div
+        hidden={!authenticated && !offline}
+        className={
+          "shell " +
+          (fold || !authenticated ? "fold " : "") +
+          (mobile ? "mobile" : "")
+        }
+      >
+        {authenticated && (
+          <>
+            {mobile && (
+              <button
+                className="shade"
+                aria-label="Close navigation"
+                onClick={() => show(false)}
+              />
+            )}
+            <aside className="sidebar">
+              <Brand />
+              <nav>
+                {groups.map(([g, ...links]) => (
+                  <details key={g} open>
+                    <summary>
+                      {g}
+                      <ChevronDown size={14} />
+                    </summary>
+                    {links.map(link)}
+                  </details>
+                ))}
+              </nav>
+              <button
+                onClick={async () => {
+                  if (
+                    document.querySelector('[data-unsaved-draft="true"]') &&
+                    !confirm("Discard unsaved edits and sign out?")
+                  )
+                    return;
+                  await api("/logout", {});
+                  clearLocalDrafts();
+                  sessionStorage.clear();
+                  location.replace("/");
+                  location.reload();
+                }}
+              >
+                <LogOut size={17} />
+                Sign out
+              </button>
+            </aside>
+            <nav aria-label="Quick navigation" className="device-tabs">
+              {[
+                ["Command Center", "Home"],
+                ["Smart Inbox", "Inbox"],
+                ["Tasks", "Tasks"],
+                ["Device", "Device"],
+              ].map(([p, label]) => {
+                const Icon = icons[pages.indexOf(p)];
+                return (
+                  <a
+                    key={p}
+                    href={"#" + encodeURIComponent(p)}
+                    aria-current={page === p ? "page" : undefined}
+                  >
+                    <Icon size={19} />
+                    {label}
+                  </a>
+                );
+              })}
+            </nav>
+          </>
+        )}
+        <div className="workspace">
+          {authenticated && (
+            <header className="bar">
+              <button
+                className="desktop"
+                aria-label="Collapse sidebar"
+                onClick={() => toggle(!fold)}
+              >
+                <PanelLeft />
+              </button>
+              <button
+                className="small"
+                aria-label="Navigation"
+                onClick={() => show(true)}
+              >
+                <Menu />
+              </button>
+              <button
+                className="find"
+                aria-label="Search pages"
+                onClick={command}
+              >
+                <Search />
+                <span>Go to…</span>
+                <kbd>⌘ K</kbd>
+              </button>
+              <button aria-label="Change theme" onClick={() => theme(!light)}>
+                {light ? <Moon /> : <Sun />}
+              </button>
+              <button
+                className="btn"
+                disabled={!settings.data || pause.isPending}
+                onClick={() => {
+                  if (
+                    !paused ||
+                    confirm("Resume automation and pending deliveries?")
+                  )
+                    pause.mutate();
+                }}
+              >
+                {paused ? <Play /> : <Pause />}
+                {paused ? "Resume" : "Pause"} <span>agents</span>
+              </button>
+            </header>
+          )}
+          <main className="content">
+            <h1 key={page}>{device ? "Device" : page}</h1>
+            {session.error && (
+              <button className="btn" onClick={() => void session.refetch()}>
+                Retry connection
+              </button>
+            )}
+            {authenticated && (
+              <>
+                {paused && (
+                  <p role="status">
+                    Agents paused · In-flight requests may finish.
+                  </p>
+                )}
+                {(pause.error || settings.error) && (
+                  <p role="alert">{(pause.error || settings.error)?.message}</p>
+                )}
+              </>
+            )}
+            <div className="device-grid" hidden={!device}>
+              <Installation />
+              <OfflineDrafts authenticated={authenticated && !offline} />
+              {authenticated && device && !offline && <PushPreferences />}
+            </div>
+            {!device && authenticated && (
+              <Suspense fallback={<p>Loading workspace…</p>}>
+                {page === "Subscription Manager" && <Subscriptions />}
+                {["Contacts", "Relationship Graph"].includes(page) && (
+                  <PeopleInsights key={page} page={page} />
+                )}
+                {page === "Unified Inbox" ? (
+                  <Unified />
+                ) : [
+                    "Smart Inbox",
+                    "Calendar",
+                    "Contacts",
+                    "Relationship Graph",
+                    "Subscription Manager",
+                  ].includes(page) ? (
+                  <Mail page={page} />
+                ) : ["AI Assistant", "AI Memory"].includes(page) ? (
+                  <Assistant page={page} />
+                ) : [
+                    "Command Center",
+                    "Settings",
+                    "Security",
+                    "Integrations",
+                  ].includes(page) ? (
+                  <Home page={page} />
+                ) : (
+                  <Work page={page} />
+                )}
+              </Suspense>
+            )}
+          </main>
+        </div>
+        <dialog className="palette" ref={palette} aria-label="Command palette">
+          <input
+            placeholder="Find a page, task or recent email…"
+            aria-label="Page name"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter")
+                palette.current?.querySelector("a")?.click();
             }}
-          >
-            {paused ? <Play /> : <Pause />}
-            {paused ? "Resume" : "Pause"} <span>agents</span>
+          />
+          {pages
+            .filter((p) => p.toLowerCase().includes(query.toLowerCase()))
+            .map(link)}
+          {authenticated && query.trim().length >= 2 && (
+            <WorkspaceResults
+              query={query}
+              close={() => palette.current?.close()}
+            />
+          )}
+          <button className="btn" onClick={() => palette.current?.close()}>
+            Close
           </button>
-        </header>
-        <main className="content">
-          <h1>{page}</h1>
-          {paused && (
-            <p role="status">Agents paused · In-flight requests may finish.</p>
-          )}
-          {(pause.error || settings.error) && (
-            <p role="alert">{(pause.error || settings.error)?.message}</p>
-          )}
-          <Suspense fallback={<p>Loading workspace…</p>}>
-            {page === "Subscription Manager" && <Subscriptions />}
-            {["Contacts", "Relationship Graph"].includes(page) && (
-              <PeopleInsights key={page} page={page} />
-            )}
-            {page === "Unified Inbox" ? (
-              <Unified />
-            ) : [
-                "Smart Inbox",
-                "Calendar",
-                "Contacts",
-                "Relationship Graph",
-                "Subscription Manager",
-              ].includes(page) ? (
-              <Mail page={page} />
-            ) : ["AI Assistant", "AI Memory"].includes(page) ? (
-              <Assistant page={page} />
-            ) : [
-                "Command Center",
-                "Settings",
-                "Security",
-                "Integrations",
-              ].includes(page) ? (
-              <Home page={page} />
-            ) : (
-              <Work page={page} />
-            )}
-          </Suspense>
-        </main>
+        </dialog>
       </div>
-      <dialog className="palette" ref={palette} aria-label="Command palette">
-        <input
-          placeholder="Go to a page…"
-          aria-label="Page name"
-          value={query}
-          onChange={(e) => search(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") palette.current?.querySelector("a")?.click();
-          }}
-        />
-        {pages
-          .filter((p) => p.toLowerCase().includes(query.toLowerCase()))
-          .map(link)}
-        <button className="btn" onClick={() => palette.current?.close()}>
-          Close
-        </button>
-      </dialog>
-    </div>
+    </>
   );
-}
-function App() {
-  const session = useData("/session");
-  if (session.error)
-    return (
-      <p role="alert">Cannot reach MailOS. Check the Worker and reload.</p>
-    );
-  if (!session.data)
-    return (
-      <div className="cover">
-        <Brand />
-      </div>
-    );
-  return session.data.authenticated ? <Shell /> : <Cover />;
 }
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>

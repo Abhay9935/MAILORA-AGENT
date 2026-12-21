@@ -1,0 +1,30 @@
+.offline-drafts,
+.offline-drafts fieldset,
+.offline-drafts label {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.offline-drafts .draft-choices,
+.offline-drafts form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.offline-drafts fieldset,
+.offline-drafts label {
+  width: 100%;
+}
+.offline-drafts .btn {
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  justify-self: start;
+}
+.offline-drafts [aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.offline-drafts :is(input, textarea) {
+  font-size: 16px;
+}

@@ -19,6 +19,11 @@ export function DraftReview({
   const [id, setId] = useState<string>();
   return (
     <form
+      data-unsaved-draft={
+        busy ||
+        status === "Unsaved changes" ||
+        (body !== answer && !status.startsWith("Saved"))
+      }
       className="grid gap-3"
       onSubmit={async (e) => {
         e.preventDefault();
