@@ -44,6 +44,7 @@ export type Item = {
   rule?: Rule;
   tag?: string;
   risk?: string;
+  vip?: boolean;
   matched?: string;
   id: string;
   kind:
@@ -140,7 +141,7 @@ type Message = {
   attachments?: { filename?: string; name?: string }[];
   replyTo?: string;
 };
-function addresses(header = "") {
+function addresses(header = ""): string[] {
   return header.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+/g) ?? [];
 }
 export function categoryOf(message: Message) {
@@ -194,6 +195,7 @@ export function plan(
   mode: string,
   now = Date.now(),
   profile = "Personal",
+  contact = { vip: false, review: false },
 ) {
   const category = categoryOf(message);
   const rule = rules.find((r) => matches(message, r, profile, category));
@@ -237,10 +239,16 @@ export function plan(
         ? "Matched a personal rule. Verify the original message and any due date."
         : "Possible action requested. Verify any inferred deadline.",
     };
-    if (mode === "Autonomous" && !rule?.rule?.approval)
+    if (mode === "Autonomous" && !rule?.rule?.approval && !contact.review)
       item = { ...item, kind: "task", state: "active" };
     else if (mode === "Manual") item.detail = "Recommendation • " + item.detail;
-  }
+  } else if (contact.vip)
+    item = {
+      ...base,
+      detail:
+        "A priority contact sent this message. Check the source before acting.",
+    };
+  if (item && contact.vip) item.vip = true;
   return {
     category,
     rule: rule?.id,

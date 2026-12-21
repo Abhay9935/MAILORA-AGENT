@@ -67,3 +67,15 @@ it("risky evidence overrides an otherwise autonomous rule", () => {
   expect(plan(m, [routine], "Shadow").item).toBeUndefined();
   expect(plan(m, [routine], "Autonomous").item?.state).toBe("active");
 });
+it("escalates unclassified VIP mail and enforces contact review over automatic actions", () => {
+  const vip = { vip: true, review: true };
+  expect(plan(m, [], "Autonomous", 2000, "Personal", vip).item).toMatchObject({
+    state: "review",
+    vip: true,
+  });
+  expect(
+    plan(m, [{ ...rule, rule: {} }], "Autonomous", 2000, "Personal", vip).item
+      ?.state,
+  ).toBe("review");
+  expect(plan(m, [], "Shadow", 2000, "Personal", vip).item).toBeUndefined();
+});
