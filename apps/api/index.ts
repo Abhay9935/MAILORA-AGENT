@@ -1,6 +1,6 @@
 import app from "./core";
 import google, { sync } from "./google";
-import ai from "./ai";
+import ai, { cleanupAI } from "./ai";
 import engine, { tick } from "./engine";
 import { put, get, type Env } from "./shared";
 app.route("/api", google);
@@ -24,6 +24,7 @@ export default {
         }
       }
     }
+    await cleanupAI(env);
     await put(env, "system", "cron", { at, failed });
     await env.DB.batch([
       env.DB.prepare("DELETE FROM attempts WHERE expires<?").bind(at),

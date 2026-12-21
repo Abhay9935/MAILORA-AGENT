@@ -15,7 +15,7 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   );
   if (response.status === 401 && path != "/login")
     client.setQueryData(["/session"], { authenticated: false });
-  const result = await response.json();
+  const result: any = await response.json();
   if (!response.ok) throw new Error(result.error || "Request failed");
   return result;
 }
