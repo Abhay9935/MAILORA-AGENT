@@ -62,6 +62,7 @@ Include exactly these string fields. Generate KEY from 32 cryptographically rand
   "GOOGLE_CLIENT_SECRET": "",
   "ADMIN_PASSWORD": "",
   "KEY": "",
+  "GOOGLE_POLICY_REVIEWED": "true",
   "AI_TERMS_VERIFIED": "no"
 }
 ```
