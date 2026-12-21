@@ -1,3 +1,4 @@
+import connectors from "./connectors";
 import journeys, { advance } from "./journeys";
 import subscriptions, { archiveSubscriptions } from "./subscriptions";
 import people from "./people";
@@ -14,6 +15,7 @@ app.route("/api", ai);
 app.route("/api", engine);
 app.route("/api", modes);
 app.route("/api", people);
+app.route("/api", connectors);
 app.route("/api", journeys);
 app.route("/api", subscriptions);
 app.route("/api", snooze);
