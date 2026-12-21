@@ -50,3 +50,18 @@ Only the health and session probes, login and independently authenticated device
 GET and POST /api/people manage contact preferences. The graph derives edges from cached messages. GET and POST /api/subscriptions use exact mailbox rules for promotions. GET and POST /api/brief manage the daily local-time snapshot. GET /api/brief/now computes a current report. GET /api/status includes the last result per scheduled service. Separate cron triggers isolate sync, task processing, outbox, follow-ups and housekeeping.
 
 [Secondary accounts](docs/accounts.md) · [Research connectors](docs/connectors.md) · [Follow-up policies and quotes](docs/journeys.md)
+
+## Device and offline clients
+
+The [versioned app shell](docs/pwa-shell.md) caches only public build assets. Device storage is independently encrypted and unlocked. Use Device to opt in online with a separate passphrase of at least 12 characters. Reopen the app, unlock and sign in for sync. Each save queues a revision. A workspace conflict stops the queue. Keep a private copy before removing device data. Restore imports missing IDs from the last 20 server drafts. Existing local drafts are never automatically replaced. Drafts are plain text, stay unsent and do not enter Gmail. Removal from one device leaves synced copies on the server until workspace erasure. Erase or clear storage on other devices separately.
+
+Authenticated JSON writes require the configured origin. Web requests include X-MailOS-Protocol from apps/protocol.ts. The API returns 426 for an incompatible declared version. Legacy clients without the header continue to work. Coordinate incompatible changes before rollout and keep the previous API available while older tabs finish.
+
+| Owner endpoint | Request and response |
+|---|---|
+| POST /api/offline/enable | Empty object yields the current workspace UUID. Erasure invalidates it. |
+| GET /api/offline/drafts | Latest 20 unsent drafts decrypted for the authenticated owner |
+| POST /api/offline/drafts | Supply workspace, base (previous revision or null) and draft (UUID id, UUID revision, to, subject and body). Repeating an identical revision is safe. Stale writes return 409. |
+| /api/push | [Enrollment, recovery, privacy, scheduling and limits](docs/push.md) |
+
+The scheduled Worker checks authorized notification categories after the journeys lane. Browser availability affects local draft synchronization only. The optional companion remains separate.

@@ -34,3 +34,7 @@ Open the local address in [Deployment](DEPLOYMENT.md). Sign in using ADMIN_PASSW
 [Mail controls](docs/mail.md) · [Agent permissions](docs/engine.md) · [Priority modes](docs/modes.md) · [Assistant and companion](docs/ai.md)
 
 [Additional mailboxes](docs/accounts.md) · [Research connectors](docs/connectors.md) · [Reply monitoring and negotiation](docs/journeys.md)
+
+## Parallel verification and PWA
+
+Open **Device** for installation guidance, opt-in encrypted offline text drafts and optional push preferences. See the [parallel engineering report](docs/parallel-report.md), [acceptance matrix](docs/qa-matrix.md) and [platform checks](docs/pwa-platforms.md). Run `scripts/qa-local.sh` for the isolated regression suite after installing dependencies and stopping the local development server.
