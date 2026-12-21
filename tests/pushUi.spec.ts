@@ -66,5 +66,15 @@ test("push requires configuration and explicit opt-in, respects denial and valid
       (await navigator.serviceWorker.ready).pushManager.getSubscription(),
     ),
   ).toBeNull();
+  await panel.getByText(/Lost a device/).click();
+  const reset = panel.getByRole("button", {
+    name: "Stop alerts on all devices",
+  });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await reset.click();
   expect(writes).toEqual([]);
+  page.once("dialog", (dialog) => dialog.accept());
+  await reset.click();
+  await expect(panel).toContainText("All server registrations removed");
+  expect(writes).toEqual(["/api/push/reset"]);
 });
