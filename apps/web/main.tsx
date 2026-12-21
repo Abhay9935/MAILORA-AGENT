@@ -1,3 +1,4 @@
+import PeopleInsights from "./PeopleInsights";
 import "./base.css";
 import "./shell.css";
 import { createRoot } from "react-dom/client";
@@ -246,6 +247,9 @@ function Shell() {
             <p role="alert">{(pause.error || settings.error)?.message}</p>
           )}
           <Suspense fallback={<p>Loading workspace…</p>}>
+            {["Contacts", "Relationship Graph"].includes(page) && (
+              <PeopleInsights key={page} page={page} />
+            )}
             {[
               "Smart Inbox",
               "Calendar",
