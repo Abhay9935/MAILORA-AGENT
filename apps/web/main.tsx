@@ -148,7 +148,11 @@ function App() {
   useEffect(() => {
     function signOut(event: StorageEvent) {
       if (event.key !== "mailos.signed-out") return;
-      client.clear();
+      // Keep the mounted session observer attached while invalidating private data.
+      void client.cancelQueries();
+      client.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "/session",
+      });
       client.setQueryData(["/session"], { authenticated: false });
       palette.current?.close();
       search("");
@@ -173,6 +177,13 @@ function App() {
       button?.focus({ preventScroll: true });
     };
   }, [mobile]);
+  useEffect(() => {
+    if (!authenticated) {
+      palette.current?.close();
+      search("");
+      show(false);
+    }
+  }, [authenticated]);
   const settings = useData("/settings", authenticated);
   const paused = settings.data?.paused;
   const pause = useMutation({
@@ -243,6 +254,7 @@ function App() {
       </a>
     );
   }
+  const [logoutError, report] = useState("");
   const device = page === "Device" || (!authenticated && offline);
   return (
     <>
@@ -294,6 +306,7 @@ function App() {
                   </details>
                 ))}
               </nav>
+              {logoutError && <p role="alert">{logoutError}</p>}
               <button
                 onClick={async () => {
                   if (
@@ -301,7 +314,14 @@ function App() {
                     !confirm("Discard unsaved edits and sign out?")
                   )
                     return;
-                  await api("/logout", {});
+                  try {
+                    await api("/logout", {});
+                  } catch {
+                    report(
+                      "Sign-out could not be confirmed. Reconnect and try again.",
+                    );
+                    return;
+                  }
                   clearLocalDrafts();
                   sessionEnded();
                 }}

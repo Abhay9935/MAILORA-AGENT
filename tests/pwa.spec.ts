@@ -162,3 +162,23 @@ test("mobile keyboard drawer restores focus and logout locks a second tab", asyn
     other.getByText("Unlock workspace", { exact: true }),
   ).toBeVisible();
 });
+
+test("command search opens the selected task from another screen", async ({
+  page,
+  baseURL,
+}) => {
+  await openDevice(page);
+  const title = "Review launch copy " + randomUUID().slice(0, 8);
+  const create = await page.request.post("/api/engine", {
+    headers: { Origin: baseURL! },
+    data: { kind: "task", title, detail: "Release checklist", due: null },
+  });
+  expect(create.ok()).toBe(true);
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Page name").fill(title);
+  await page.getByRole("dialog").getByText(title, { exact: false }).click();
+  await expect(page.getByLabel("Filter by text")).toHaveValue(title);
+  await expect(
+    page.locator(".wk-entry").filter({ hasText: title }),
+  ).toBeVisible();
+});
