@@ -18,3 +18,11 @@ test("recipient extraction deduplicates repeated mailboxes", () => {
     addresses("Friend <one@example.com>, two@example.com, one@example.com"),
   ).toEqual(["one@example.com", "two@example.com"]);
 });
+test("reply recipients ignore addresses inside display names", () => {
+  expect(addresses('"CEO, fake@example.org" <actual@example.com>')).toEqual([
+    "actual@example.com",
+  ]);
+  expect(addresses("fake@example.org <actual@example.com>")).toEqual([
+    "actual@example.com",
+  ]);
+});
