@@ -16,7 +16,7 @@ import {
   Tag,
   Send,
 } from "lucide-react";
-import { useMutation } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { api, useData, refresh } from "./shared";
 import { Calendar } from "./MailCalendar";
 import { Compose, empty, type Contact, type Draft } from "./MailCompose";
@@ -328,27 +328,90 @@ function Inbox({
   const [search, results] = useState<Message[]>();
   const [next, page] = useState<string>();
   const [submitted, submit] = useState("");
-  const messages = search || data;
+  const [older, expand] = useState(false);
+  const cache = useInfiniteQuery({
+    queryKey: ["/google/cache"],
+    initialPageParam: 3,
+    enabled: older,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    queryFn: ({ pageParam }) =>
+      api<{ messages: Message[]; more: boolean }>(
+        "/google/cache?page=" + pageParam,
+      ),
+    getNextPageParam: (last, _, num) => (last.more ? num + 1 : undefined),
+  });
+  const [filter, applyFilter] = useState("");
+  const linked = useQuery({
+    queryKey: ["/google/cached", id],
+    enabled:
+      !!id &&
+      id === source() &&
+      folder === "ALL" &&
+      !data.some((m) => m.id === id),
+    refetchInterval: false,
+    queryFn: () => api<Message>("/google/cached/" + encodeURIComponent(id)),
+  });
+  const messages =
+    search ||
+    Array.from(
+      new Map(
+        [
+          ...(linked.data ? [linked.data] : []),
+          ...(cache.data?.pages.flatMap((p) => p.messages) || []),
+          ...data,
+        ].map((m) => [m.id, m]),
+      ).values(),
+    ).sort((a, b) => b.date - a.date);
+  const filteredBy = (m: Message) =>
+    !filter ||
+    (filter === "attachments"
+      ? m.attachments.length > 0
+      : filter === "unread"
+        ? m.labels.includes("UNREAD")
+        : classify(m.subject, m.body) === filter);
+
   const filtered = messages.filter(
     (m) =>
-      !!search ||
-      folder === "ALL" ||
-      (folder === "SNOOZED"
-        ? !!snoozes.data?.[m.id]
-        : folder === "INBOX"
-          ? m.labels.includes(folder) && !snoozes.data?.[m.id]
-          : folder === "ARCHIVE"
-            ? !m.labels.some((v) =>
-                ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
-              )
-            : m.labels.includes(folder)),
+      filteredBy(m) &&
+      (!!search ||
+        folder === "ALL" ||
+        (folder === "SNOOZED"
+          ? !!snoozes.data?.[m.id]
+          : folder === "INBOX"
+            ? m.labels.includes(folder) && !snoozes.data?.[m.id]
+            : folder === "ARCHIVE"
+              ? !m.labels.some((v) =>
+                  ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
+                )
+              : m.labels.includes(folder))),
   );
   const selected = filtered.find((m) => m.id === id);
+  const conversation = useQuery({
+    queryKey: ["/google/thread", selected?.threadId],
+    enabled: !!selected?.threadId,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    staleTime: 60000,
+    queryFn: () =>
+      api<Message[]>(
+        "/google/thread/" + encodeURIComponent(selected!.threadId),
+      ),
+  });
   const thread = selected
-    ? messages
-        .filter((m) => m.threadId === selected.threadId)
-        .sort((a, b) => a.date - b.date)
+    ? conversation.data?.length
+      ? conversation.data
+      : messages
+          .filter((m) => m.threadId === selected.threadId)
+          .sort((a, b) => a.date - b.date)
     : [];
+  const [threadLimit, showThread] = useState(10);
+  useEffect(() => {
+    showThread(10);
+  }, [id]);
+  const visible = thread.filter(
+    (m, i) => m.id === id || i >= thread.length - threadLimit,
+  );
   const find = useMutation({
     mutationFn: (token: string) =>
       api<{ messages: Message[]; nextPageToken?: string }>(
@@ -356,16 +419,22 @@ function Inbox({
           new URLSearchParams({ q: token ? submitted : query, page: token }),
       ),
     onSuccess: (r, token) => {
-      results([...(token ? search || [] : []), ...r.messages]);
+      results([
+        ...new Map(
+          [...(token ? search || [] : []), ...r.messages].map((m) => [m.id, m]),
+        ).values(),
+      ]);
       page(r.nextPageToken);
       select("");
       check([]);
       open("ALL");
+      applyFilter("");
       if (!token) submit(query);
     },
   });
   function navigate(f: string) {
     open(f);
+    applyFilter("");
     select("");
     check([]);
     results(undefined);
@@ -440,7 +509,13 @@ function Inbox({
     };
   });
   const issue =
-    snooze.error || snoozes.error || action.error || find.error || labels.error;
+    linked.error ||
+    cache.error ||
+    snooze.error ||
+    snoozes.error ||
+    action.error ||
+    find.error ||
+    labels.error;
   return (
     <>
       <div className="mx-row">
@@ -457,6 +532,8 @@ function Inbox({
         >
           <input
             type="search"
+            maxLength={500}
+            disabled={find.isPending}
             value={query}
             placeholder="Search Gmail · from:, has:attachment…"
             aria-label="Search Gmail"
@@ -466,6 +543,30 @@ function Inbox({
             <Search />
           </button>
         </form>
+        <select
+          value={filter}
+          aria-label="Filter loaded messages"
+          onChange={(e) => {
+            applyFilter(e.target.value);
+            select("");
+            check([]);
+          }}
+        >
+          <option value="">All loaded</option>
+          {[
+            "unread",
+            "attachments",
+            "task",
+            "opportunity",
+            "subscription",
+            "commitment",
+            "sensitive",
+          ].map((f) => (
+            <option value={f} key={f}>
+              {f}
+            </option>
+          ))}
+        </select>
         <button
           disabled={action.isPending}
           onClick={() => action.mutate(["sync", {}])}
@@ -510,9 +611,22 @@ function Inbox({
           <Outbox />
         ) : (
           <>
-            <div className="mx-list">
+            <div
+              className="mx-list"
+              onScroll={(e) => {
+                const target = e.currentTarget;
+                if (
+                  target.scrollHeight - target.clientHeight - target.scrollTop <
+                    80 &&
+                  !search &&
+                  cache.hasNextPage &&
+                  !cache.isFetching
+                )
+                  void cache.fetchNextPage();
+              }}
+            >
               <small>
-                {search ? "Search results" : "Recent mail"} · {filtered.length}
+                {search ? "Search results" : "Cached mail"} · {filtered.length}
               </small>
               {!filtered.length && (
                 <p>No messages here. Search Gmail for older mail.</p>
@@ -549,6 +663,18 @@ function Inbox({
                   </button>
                 </div>
               ))}
+              {!search &&
+                data.length >= 150 &&
+                (!older || cache.hasNextPage || cache.isFetching) && (
+                  <button
+                    disabled={cache.isFetching}
+                    onClick={() =>
+                      older ? void cache.fetchNextPage() : expand(true)
+                    }
+                  >
+                    {cache.isFetching ? "Loading…" : "Load older cached mail"}
+                  </button>
+                )}
               {next && (
                 <button
                   disabled={find.isPending}
@@ -668,7 +794,18 @@ function Inbox({
                   )}
                 </fieldset>
               )}
-              {thread.map((m) => (
+              {conversation.isFetching && <p>Retrieving conversation…</p>}
+              {conversation.error && (
+                <p role="alert">
+                  Showing cached messages. {conversation.error.message}
+                </p>
+              )}
+              {visible.length < thread.length && (
+                <button onClick={() => showThread(threadLimit + 10)}>
+                  Show earlier replies ({thread.length - visible.length})
+                </button>
+              )}
+              {visible.map((m) => (
                 <details key={m.id} className="mx-entry" open={m.id === id}>
                   <summary>{m.subject || "Untitled"}</summary>
                   <p>
