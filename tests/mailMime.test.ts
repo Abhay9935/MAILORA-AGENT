@@ -25,3 +25,22 @@ it("renders rich text with fixed tags and escaped literals", () => {
   expect(rich).toContain(encode(parts.plain));
   expect(rich).toContain("example.txt");
 });
+it("preserves delivery references and rejects arbitrary header text", () => {
+  const render = (id: string) =>
+    new TextDecoder().decode(
+      decode64(
+        mime(
+          { to: "recipient@example.org", subject: "Hello", body: "OK" },
+          "me@example.org",
+          undefined,
+          id,
+        ).raw,
+      ),
+    );
+  expect(render("<mailos.abc-123@mailos.invalid>")).toContain(
+    "Message-ID: <mailos.abc-123@mailos.invalid>\r\n",
+  );
+  expect(() =>
+    render("<mailos.abc-123@mailos.invalid>\r\nCc: fake@example.org"),
+  ).toThrow();
+});
