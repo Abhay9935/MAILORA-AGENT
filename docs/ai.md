@@ -69,3 +69,7 @@ python3 -m venv /tmp/ai-venv
 ```
 
 Tests use SQLite and mocked provider responses. Live inference, macOS login, and provider compliance need separate verification. The companion currently supports chat generation only. Embeddings, Whisper, attachment parsing, OCR, streaming and general-purpose workflow execution are outside this implementation.
+
+## Preferences and voice
+
+AI Memory lets you search, edit, delete and export the latest 100 saved preferences. Editing or deleting clears prior assistant history and pending jobs. Exports contain plain text. Protect downloaded files. Dictation appears only when the browser exposes on-device recognition. No remote speech fallback is enabled. Read-aloud uses a locally marked system voice matching the browser language. Both features require browser and operating-system support and have not been tested with physical audio hardware.
