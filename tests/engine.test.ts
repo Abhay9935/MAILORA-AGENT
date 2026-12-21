@@ -212,3 +212,15 @@ it("surfaces expired triage leases and restricts manual retry to failed triage",
   );
   expect((await retry()).status).toBe(409);
 });
+it("enforces the owner cap across send claims and category review rules", async () => {
+  const { env } = setup();
+  await put(env, "settings", "main", { hourlySends: 1 });
+  vi.mocked(send).mockResolvedValue({ id: "known" });
+  const one = await enqueueSend(env, mail, "one", Date.now());
+  const two = await enqueueSend(env, mail, "two", Date.now());
+  expect([one.state, two.state]).toEqual(["sent", "queued"]);
+  expect(
+    plan(msg, [], "Autonomous", Date.now(), "Personal", undefined, ["task"])
+      .item?.state,
+  ).toBe("review");
+});

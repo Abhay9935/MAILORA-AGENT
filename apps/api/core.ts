@@ -22,12 +22,22 @@ const digest = async (s: string) =>
     ),
     (x) => x.toString(16).padStart(2, "0"),
   ).join("");
-const defaults = { paused: false, mode: "Manual", cloudAI: false };
+const defaults = {
+  paused: false,
+  mode: "Assisted",
+  cloudAI: false,
+  hourlySends: 20,
+  dailyAI: 20,
+  reviewCategories: [],
+};
 const preferences = z
   .object({
     paused: z.boolean(),
     mode: z.enum(["Manual", "Shadow", "Assisted", "Autonomous"]),
     cloudAI: z.boolean(),
+    hourlySends: z.number().int().min(1).max(20),
+    dailyAI: z.number().int().min(0).max(20),
+    reviewCategories: z.array(z.enum(["task", "subscription", "other"])).max(3),
   })
   .partial()
   .strict();

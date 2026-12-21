@@ -84,10 +84,12 @@ async function cloudAnswer(env: Env, messages: Prompt) {
     (await paused(env))
   )
     return;
+  const limit = (await get(env, "settings", "main"))?.dailyAI ?? daily;
+  if (limit === 0) return;
   const reservation = await env.DB.prepare(
     "INSERT INTO ai_budget(day,used) VALUES (?,1) ON CONFLICT(day) DO UPDATE SET used=used+1 WHERE used<? RETURNING used",
   )
-    .bind(day(), daily)
+    .bind(day(), limit)
     .first();
   if (!reservation) return;
   try {
@@ -126,7 +128,7 @@ app.get("/ai", async (c) => {
     ...(await device(env)),
     cloud: verified(env),
     used: used ?? 0,
-    limit: daily,
+    limit: (await get(env, "settings", "main"))?.dailyAI ?? daily,
     jobs,
   });
 });

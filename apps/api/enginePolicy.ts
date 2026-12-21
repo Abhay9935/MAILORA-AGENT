@@ -207,6 +207,7 @@ export function plan(
   now = Date.now(),
   profile = "Personal",
   contact = { vip: false, review: false },
+  reviewCategories: string[] = [],
 ) {
   const category = categoryOf(message);
   const rule = rules.find((r) => matches(message, r, profile, category));
@@ -250,7 +251,12 @@ export function plan(
         ? "Matched a personal rule. Verify the original message and any due date."
         : "Possible action requested. Verify any inferred deadline.",
     };
-    if (mode === "Autonomous" && !rule?.rule?.approval && !contact.review)
+    if (
+      mode === "Autonomous" &&
+      !rule?.rule?.approval &&
+      !contact.review &&
+      !reviewCategories.includes(category)
+    )
       item = { ...item, kind: "task", state: "active" };
     else if (mode === "Manual") item.detail = "Recommendation • " + item.detail;
   } else if (contact.vip)

@@ -455,9 +455,17 @@ export async function tick(env: Env) {
           ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label),
         )
       ) {
-        const mode = settings?.mode || "Manual";
+        const mode = settings?.mode || "Assisted";
         const contact = await personPolicy(env, message);
-        const decision = plan(message, items, mode, now, profile, contact);
+        const decision = plan(
+          message,
+          items,
+          mode,
+          now,
+          profile,
+          contact,
+          settings?.reviewCategories,
+        );
         const { item } = decision;
         if (item)
           statements.push(
