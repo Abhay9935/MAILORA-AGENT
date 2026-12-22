@@ -1,4 +1,5 @@
 import { configuredWatch, disableFast, renew } from "./watch";
+import { placeholder } from "../draftChecks";
 import { directSender, away } from "./away";
 import { notifyInbox } from "./push";
 import { usage } from "./budget";
@@ -249,7 +250,7 @@ app.post("/disconnect", async (c) => {
   await del(c.env, "google", "grant");
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM ai_job"),
-    c.env.DB.prepare("DELETE FROM records WHERE bucket='google'"),
+    c.env.DB.prepare("DELETE FROM records WHERE bucket IN ('google','tones')"),
     c.env.DB.prepare(
       "DELETE FROM records WHERE bucket='outbox' AND id IN (SELECT id FROM engine_jobs WHERE kind='send' AND state IN ('queued','held'))",
     ),
@@ -430,6 +431,7 @@ app.post("/series", async (c) => {
 app.post("/send", async (c) => {
   const body = mailSchema
     .extend({
+      confirmPlaceholder: z.boolean().optional(),
       key: z.uuid(),
       repeat: z.object({ days: z.number(), count: z.number() }).optional(),
       due: z
@@ -440,6 +442,17 @@ app.post("/send", async (c) => {
         .optional(),
     })
     .parse(await c.req.json());
+  if (
+    placeholder.test(body.subject + " " + body.body) &&
+    !body.confirmPlaceholder
+  )
+    return c.json(
+      {
+        error:
+          "Replace placeholders or explicitly confirm them before sending.",
+      },
+      409,
+    );
   await auth(c.env);
   if (body.repeat)
     return c.json(

@@ -1,3 +1,6 @@
+import { PersonTone } from "./PersonTone";
+import { placeholder, reviewWarnings } from "../draftChecks";
+import { addresses } from "./MailUtils";
 import type { ContactRecord } from "../api/relationships";
 import { useQuery } from "@tanstack/react-query";
 import { FormattedEditor } from "./FormattedEditor";
@@ -15,6 +18,7 @@ export type Draft = {
   body: string;
   html?: string;
   threadId?: string;
+  context?: { body: string; from: string; to: string; cc: string }[];
 };
 export const empty: Draft = { to: "", cc: "", bcc: "", subject: "", body: "" };
 export type Contact = { name: string; email: string };
@@ -70,7 +74,20 @@ export function Compose({
   notify: (text: string) => void;
 }) {
   const account = useData("/session").data;
-  const [draft, set] = useState(initial);
+  const { context, ...mail } = initial;
+  const [draft, set] = useState(mail);
+  const known = new Set(
+    context?.flatMap((m) =>
+      addresses([m.from, m.to, m.cc].join(", ")).map((x) => x.toLowerCase()),
+    ),
+  );
+  const extra = context
+    ? addresses([draft.to, draft.cc, draft.bcc].join(", ")).filter(
+        (x) => !known.has(x.toLowerCase()),
+      )
+    : [];
+  const content = draft.subject + " " + draft.body;
+
   const style = useData<ReplyStyle>("/reply-style");
   const [days, chooseDays] = useState<number>();
   const remindDays = days ?? style.data?.days ?? 0;
@@ -78,6 +95,12 @@ export function Compose({
   const [editingSignature, editSignature] = useState<string>();
   const [updating, update] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const warnings = reviewWarnings(
+    content,
+    context?.at(-1)?.body || "",
+    files.length,
+    extra,
+  );
   const [busy, lock] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -149,9 +172,18 @@ export function Compose({
             setError("Select a future time.");
             return;
           }
+          const confirmPlaceholder = placeholder.test(content);
+          if (
+            confirmPlaceholder &&
+            !confirm(
+              "Unfinished placeholder. Send the bracketed or unfinished text exactly as written?",
+            )
+          )
+            return;
           if (
             !confirm(
               [
+                ...warnings,
                 due
                   ? "Queue for delivery from " + new Date(due).toLocaleString()
                   : "Send now?",
@@ -180,6 +212,7 @@ export function Compose({
           try {
             const { state } = await api("/google/send", {
               ...draft,
+              confirmPlaceholder,
               key: key.current,
               repeat: repeat ? { days: repeat, count: copies } : undefined,
               remindDays,
@@ -213,6 +246,20 @@ export function Compose({
           <small className="break-all">From {account.email}</small>
         )}
         <Suggestions google={contacts} />
+        {context && addresses(draft.to).length === 1 && (
+          <PersonTone
+            key={draft.to}
+            email={draft.to.toLowerCase().trim()}
+            body={draft.body}
+          />
+        )}
+        {warnings.length > 0 && (
+          <ul role="alert">
+            {warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        )}
         {(["to", "cc", "bcc", "subject"] as const).map((k) => (
           <label key={k}>
             {k === "subject" ? "Subject" : k.toUpperCase()}

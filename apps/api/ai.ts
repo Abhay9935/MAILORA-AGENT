@@ -389,3 +389,55 @@ export async function learnStyle(env: Env) {
     .bind(value, Date.now(), previous)
     .run();
 }
+
+import { digest as profileId } from "./workspaces";
+const personTone = z.object({
+  email: z.email().toLowerCase(),
+  greeting: phrase,
+  closing: phrase,
+  tone: z.enum(tones),
+});
+app.get("/contact-tones", async (c) => c.json(await list(c.env, "tones", 100)));
+app.post("/contact-tones", async (c) => {
+  const data = await c.req.json<{ email: unknown; remove?: boolean }>();
+  const email = z.email().toLowerCase().parse(data.email);
+  const key = await profileId(email);
+  if (data.remove === true) await del(c.env, "tones", key);
+  else {
+    if (!(await get(c.env, "google", "grant")))
+      return c.json(
+        { error: "Connect Gmail before saving a contact style." },
+        409,
+      );
+    if (
+      !(await get(c.env, "tones", key)) &&
+      (await list(c.env, "tones", 100)).length >= 100
+    )
+      return c.json(
+        { error: "Remove a saved style before adding another." },
+        409,
+      );
+    await put(c.env, "tones", key, personTone.parse(data));
+  }
+  return c.json({ ok: true });
+});
+app.post("/contact-tones/suggest", async (c) => {
+  const email = z
+    .email()
+    .toLowerCase()
+    .parse((await c.req.json<{ email: unknown; remove?: boolean }>()).email);
+  const sent = (await list<Message & { to?: string }>(c.env, "messages", 100))
+    .filter(
+      (m) =>
+        m.labels.includes("SENT") &&
+        !m.labels.some((l) => ["DRAFT", "TRASH", "SPAM"].includes(l)) &&
+        [email, "<" + email + ">"].includes(
+          (m.to || "")
+            .toLowerCase()
+            .trim()
+            .replace(/^[^<,]+</, "<"),
+        ),
+    )
+    .slice(0, 20);
+  return c.json(inferStyle(sent.map((m) => m.body.slice(0, 5000))));
+});
