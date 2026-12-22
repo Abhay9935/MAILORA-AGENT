@@ -1,6 +1,12 @@
 # Agent workflows and delivery
 
-MailOS supports one owner per database and encryption key. Do not change the owner in an existing deployment. Disconnect, erase local data and provision a separate database for another owner.
+See the [tester guide](testers.md) for the multi-user Pages deployment. Each workspace supports one verified Google mailbox. The standalone owner setup below uses the original admin workspace.
+
+## Remind me if no reply
+
+Choose a delay in Compose, or set the default under AI Memory. It starts off. After Gmail confirms sending, Mailora stores a task and a timer together with the delivery status. A new tracked send replaces the previous countdown in that thread. Cancelling the task stops the reminder.
+
+The scheduler checks thread metadata at the deadline. A later incoming message can complete the task during sync or at the check. Group replies and automated responses can count. Replies in a different thread do not count. If no reply is found, the reminder moves to Attention Center. There is no automatic email or push notification. A missing sent message prompts manual review. Temporary Google errors delay checks by 30 minutes. Background checks require an active Google connection and running agents.
 
 ## API
 
@@ -14,7 +20,7 @@ All paths below require an owner session. Use JSON with the configured origin on
 | POST | /api/engine/tick | Run one bounded scheduler pass, including pending sends. Does nothing while paused. |
 | GET | /api/outbox | Up to 20 queued, sending or uncertain deliveries ordered by due time |
 | POST | /api/outbox | Cancel a queued delivery by id. A claimed delivery cannot be cancelled. |
-| POST | /api/google/send | Explicit owner delivery with Gmail compose fields, a fresh UUID key for each new delivery and optional due up to one year ahead. Reuse the same key for network retries. |
+| POST | /api/google/send | Explicit owner delivery with Gmail compose fields, a fresh UUID key for each new delivery and optional due up to one year ahead and optional remindDays (0–30, zero disables tracking). Reuse the same key for network retries. |
 
 ## Scope of authority
 

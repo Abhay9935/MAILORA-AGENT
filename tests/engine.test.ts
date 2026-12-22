@@ -11,9 +11,9 @@ import {
   outbox,
 } from "../apps/api/engineSend";
 import { put, list, type Env } from "../apps/api/shared";
-import { send } from "../apps/api/google";
+import { send, checkReply } from "../apps/api/google";
 
-vi.mock("../apps/api/google", () => ({ send: vi.fn() }));
+vi.mock("../apps/api/google", () => ({ send: vi.fn(), checkReply: vi.fn() }));
 
 // Exercise real migration SQL and crypto with a SQLite adapter for the D1 subset used.
 function setup() {
@@ -153,4 +153,112 @@ it("holds paused delivery, cancels queued mail, never retries uncertain delivery
   const duplicate = await enqueueSend(env, mail, "second", Date.now());
   expect(duplicate.state).toBe("uncertain");
   expect(send).toHaveBeenCalledTimes(1);
+});
+import { closeAnswered } from "../apps/api/followUps";
+it("creates one reminder only after confirmed sending and checks for replies before alerting", async () => {
+  const { env, db } = setup();
+  vi.mocked(send).mockResolvedValueOnce({ id: "out1", threadId: "thread" });
+  const sent = { ...mail, remindDays: 2 };
+  await enqueueSend(env, sent, "track", Date.now() + 3000);
+  expect(await list(env, "items")).toHaveLength(0);
+  db.exec("UPDATE engine_jobs SET due=0");
+  await flushOutbox(env);
+  await enqueueSend(env, sent, "track", Date.now());
+  const [item] = await list<Item>(env, "items");
+  expect(item.due! - item.created).toBe(2 * 86400000);
+  expect(item.kind).toBe("task");
+  await put(env, "items", item.id, { ...item, due: 1 });
+  db.exec("UPDATE records SET at=1 WHERE bucket='timers'");
+  vi.mocked(checkReply).mockResolvedValueOnce("waiting");
+  await tick(env);
+  await tick(env);
+  expect(await list(env, "items")).toMatchObject([
+    { kind: "attention", state: "review" },
+  ]);
+  await closeAnswered(env, [
+    { id: "new", threadId: "thread", labels: ["INBOX"], date: Date.now() },
+  ]);
+  expect(await list(env, "items")).toMatchObject([
+    { state: "completed", source: "new" },
+  ]);
+});
+it("ignores unrelated, old, draft and sent messages and completes the matching timer", async () => {
+  const { env, db } = setup();
+  vi.mocked(send).mockResolvedValueOnce({ id: "original", threadId: "t" });
+  await enqueueSend(env, { ...mail, remindDays: 1 }, "s", 0);
+  const incoming = {
+    threadId: "t",
+    id: "answer",
+    labels: ["INBOX"],
+    date: Date.now() + 10,
+  };
+  await closeAnswered(env, [
+    { ...incoming, threadId: "other" },
+    { ...incoming, date: 1 },
+    { ...incoming, labels: ["DRAFT"] },
+    { ...incoming, labels: ["SENT"] },
+  ]);
+  expect(await list(env, "items")).toMatchObject([{ state: "active" }]);
+  await closeAnswered(env, [incoming]);
+  expect(await list(env, "items")).toMatchObject([{ state: "completed" }]);
+  expect(
+    db.prepare("SELECT id FROM records WHERE bucket='timers'").get(),
+  ).toBeUndefined();
+});
+it("retries an unavailable thread and suppresses the alert when a reply has not synced yet", async () => {
+  const { env, db } = setup();
+  vi.mocked(send).mockResolvedValueOnce({ id: "mail", threadId: "reply" });
+  await enqueueSend(env, { ...mail, remindDays: 1 }, "beforeSync", 0);
+  const [item] = await list<Item>(env, "items");
+  await put(env, "items", item.id, { ...item, due: 1 });
+  db.exec("UPDATE records SET at=1 WHERE bucket='timers'");
+  vi.mocked(checkReply)
+    .mockRejectedValueOnce(Error("Unavailable"))
+    .mockResolvedValueOnce("answered");
+  await tick(env);
+  expect(await list(env, "items")).toMatchObject([{ state: "active" }]);
+  expect(
+    Number(
+      db.prepare("SELECT at FROM records WHERE bucket='timers'").get()?.at,
+    ),
+  ).toBeGreaterThan(Date.now());
+  db.exec("UPDATE records SET at=1 WHERE bucket='timers'");
+  await tick(env);
+  expect(await list(env, "items")).toMatchObject([
+    { state: "completed", kind: "task" },
+  ]);
+  expect(await list(env, "timers")).toHaveLength(0);
+});
+it("proposes one workflow step per scheduled run", async () => {
+  const { env } = setup();
+  const response = await app.request(
+    "/engine",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "workflow",
+        title: "Review",
+        sequence: ["First", "Second"],
+        due: 1,
+      }),
+    },
+    env,
+  );
+  expect(response.status).toBe(200);
+  await tick(env);
+  await tick(env);
+  const steps = async () =>
+    (await list<Item>(env, "items"))
+      .filter((i) => i.kind === "attention")
+      .map((i) => i.title)
+      .sort();
+  expect(await steps()).toEqual(["First"]);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 90000000);
+  try {
+    await tick(env);
+    await tick(env);
+    expect(await steps()).toEqual(["First", "Second"]);
+  } finally {
+    clock.mockRestore();
+  }
 });

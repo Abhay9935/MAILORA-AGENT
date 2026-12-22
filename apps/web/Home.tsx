@@ -1,3 +1,11 @@
+import { lazy as loadComponent, Suspense } from "react";
+const Personal = loadComponent(() => import("./integrations/Personal"));
+import { Connectors } from "./Connectors";
+import Away from "./Away";
+import Briefing from "./Briefing";
+import Cleanup from "./Cleanup";
+import Push from "./Push";
+import Install from "./Install";
 import Modes from "./Modes";
 import { useQuery } from "@tanstack/react-query";
 import { localTime, utcTime, day } from "./MailUtils";
@@ -56,15 +64,146 @@ import Drive from "./Drive";
 import type { EngineSnapshot } from "../api/enginePolicy";
 const date = (n?: number) =>
   n ? new Date(n).toLocaleString() : "Not recorded";
+function Members({ open }: { open: boolean }) {
+  const [email, setEmail] = useState("");
+  const list =
+    useData<{ id: string; email: string; active: boolean; enabled: boolean }[]>(
+      "/members",
+    );
+  const save = useMutation({
+    mutationFn: async (
+      data: { email: string } | { id: string; enabled: boolean },
+    ) => {
+      await api("/members", data);
+      setEmail("");
+      await list.refetch();
+    },
+  });
+  return (
+    <section className="card">
+      <h2>Test users · {list.data?.length ?? 0}</h2>
+      <p>
+        {open
+          ? "Anyone with the link can join with Google. You can also add a tester here or pause an existing account."
+          : "Add each tester’s main Google address. If Google OAuth is in Testing, also add them under Audience → Test users."}{" "}
+        No email is sent.
+      </p>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate({ email: email.trim() });
+        }}
+      >
+        <input
+          required
+          type="email"
+          aria-label="Tester email"
+          placeholder="name@gmail.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <button className="btn primary" disabled={save.isPending}>
+          Add tester
+        </button>
+      </form>
+      {(save.error || list.error) && (
+        <p role="alert">{save.error?.message || list.error?.message}</p>
+      )}
+      {list.data?.map((m) => (
+        <div className="row" key={m.id}>
+          <span className="break-all">
+            {m.email} ·{" "}
+            {m.enabled ? (m.active ? "Joined" : "Invited") : "Paused"}
+          </span>
+          <button
+            className="btn"
+            disabled={save.isPending}
+            onClick={() => save.mutate({ id: m.id, enabled: !m.enabled })}
+          >
+            {m.enabled ? "Pause access" : "Restore access"}
+          </button>
+        </div>
+      ))}
+      <p>Sign out, then choose Continue with Google to open your own inbox.</p>
+    </section>
+  );
+}
+function Mailboxes({ email }: { email: string }) {
+  const accounts = useData<{ id: string; email: string }[]>("/mailboxes");
+  const action = useMutation({
+    mutationFn: async (id: string) => {
+      if (!id) {
+        const result = await api("/signin", { add: true });
+        location.assign(result.url);
+        return;
+      }
+      await api("/mailboxes/switch", { id });
+      sessionStorage.clear();
+      location.reload();
+    },
+  });
+  return (
+    <section className="card">
+      <h2>Gmail accounts</h2>
+      <p className="break-all">Using {email}</p>
+      <p>
+        Switching changes all Mailora tabs in this browser. Each account has its
+        own inbox, drafts and scheduled sends. Signing out clears the list.
+        Scheduled sends continue.
+      </p>
+      {accounts.data?.map((a) => (
+        <div key={a.id}>
+          <button
+            className="btn break-all"
+            disabled={action.isPending}
+            onClick={() => action.mutate(a.id)}
+          >
+            Switch to {a.email}
+          </button>
+        </div>
+      ))}
+      <button
+        className="btn"
+        disabled={action.isPending}
+        onClick={() => action.mutate("")}
+      >
+        Add Google account
+      </button>
+      <p>
+        Choose your other Google account. Then select Connect Gmail below if
+        needed.
+      </p>
+      {(accounts.error || action.error) && (
+        <p role="alert">{(accounts.error || action.error)?.message}</p>
+      )}
+      {location.search.includes("signin=") && (
+        <p role="alert">Account was not added. Please try again.</p>
+      )}
+    </section>
+  );
+}
 function Integrations({ google: g }: { google: any }) {
+  const session = useData("/session").data;
   const [scopes, set] = useState<string[]>(
     g.scopes.filter((x: string) => x !== "gmail"),
   );
+  const outcome = new URLSearchParams(location.search).get("gmail");
+  const changed =
+    scopes.length !== g.scopes.filter((s: string) => s !== "gmail").length ||
+    scopes.some((s) => !g.scopes.includes(s));
+  const reconnect =
+    outcome === "offline" ||
+    /permission|authorization|reconnect/i.test(g.error || "");
   const request = useMutation({
     mutationFn: async (action: string) => {
       const result = await api(
         "/google/" + action,
-        action === "connect" ? { scopes } : {},
+        action === "connect"
+          ? { scopes, reconnect }
+          : action === "backfill"
+            ? { enabled: !g.importing }
+            : {},
       );
       if (result.url) location.assign(result.url);
       else await refresh();
@@ -72,79 +211,154 @@ function Integrations({ google: g }: { google: any }) {
   });
   return (
     <>
-      <section className="card">
-        <h2>Google Workspace</h2>
-        <p>
-          {g.email || "Gmail is disconnected"} · Last sync {date(g.lastSync)}
-        </p>
-        <p>
-          Gmail access lets MailOS read, organize, draft and send email. Only
-          enable additional permissions you need.
-        </p>
-        <div className="row">
-          {["calendar", "contacts", "drive"].map((x) => (
-            <label key={x}>
-              <input
-                type="checkbox"
-                checked={scopes.includes(x)}
-                onChange={(e) =>
-                  set(
-                    e.target.checked
-                      ? [...scopes, x]
-                      : scopes.filter((s) => s !== x),
-                  )
-                }
-              />
-              {x}
-            </label>
-          ))}
-        </div>
-        {!g.configured && (
+      {session?.email && <Mailboxes email={session.email} />}
+      {g.email && <Push enabled={g.push} fast={g.fast} watch={g.watch} />}
+      {session?.admin && <Members open={!!session.selfSignup} />}
+      {session?.admin && <Connectors />}
+      {(!session?.admin || g.configured) && (
+        <section className="card">
+          <h2>Google Workspace</h2>
           <p>
-            Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and OWNER_EMAIL in
-            Worker secrets. Register {location.origin}/api/google/callback as
-            the redirect URI.
+            {g.email || "Gmail is disconnected"} · Last sync {date(g.lastSync)}
           </p>
-        )}
-        {!g.policyReviewed && (
           <p>
-            Review Google’s user data and OAuth policies in docs/google.md
-            before setting GOOGLE_POLICY_REVIEWED to true.
+            Gmail access lets Mailora read, organize, draft and send email. Only
+            enable additional permissions you need. Cached messages are
+            encrypted on Cloudflare.{" "}
+            <a href="/permissions">What each Google permission allows</a> ·{" "}
+            <a href="/privacy">Privacy and deletion</a>
           </p>
-        )}
-        <div className="row">
-          <button
-            disabled={!g.configured || !g.policyReviewed || request.isPending}
-            className="btn primary"
-            onClick={() => request.mutate("connect")}
-          >
-            {g.email ? "Authorize selected permissions" : "Connect Gmail"}
-          </button>
+          <div className="row">
+            {["calendar", "contacts", "drive"].map((x) => (
+              <label key={x}>
+                <input
+                  type="checkbox"
+                  checked={scopes.includes(x)}
+                  onChange={(e) =>
+                    set(
+                      e.target.checked
+                        ? [...scopes, x]
+                        : scopes.filter((s) => s !== x),
+                    )
+                  }
+                />
+                {x}
+              </label>
+            ))}
+          </div>
           {g.email && (
-            <>
-              <button className="btn" onClick={() => request.mutate("sync")}>
-                Sync now
-              </button>
-              <button
-                className="btn"
-                onClick={() =>
-                  confirm(
-                    "Disconnect Google and cancel queued sends? Cached mail remains until erased.",
-                  ) && request.mutate("disconnect")
-                }
-              >
-                Disconnect
-              </button>
-            </>
+            <div>
+              <h3>Older mail</h3>
+              <p>
+                {g.complete
+                  ? "Mailbox scan finished."
+                  : g.restarted
+                    ? "Google expired the previous page. Restarting the scan."
+                    : g.importing
+                      ? "Scanning during quiet syncs."
+                      : "Scan is off."}{" "}
+                {g.checked || 0} messages checked.
+              </p>
+              {!g.complete && (
+                <>
+                  <p>
+                    Store older messages, including spam and trash, encrypted on
+                    Cloudflare. The scan waits when the free budget runs low.
+                    Pausing keeps saved mail.
+                  </p>
+                  <button
+                    className="btn"
+                    disabled={request.isPending}
+                    onClick={() => request.mutate("backfill")}
+                  >
+                    {g.importing
+                      ? "Pause older mail"
+                      : g.checked
+                        ? "Resume older mail"
+                        : "Sync older mail"}
+                  </button>
+                </>
+              )}
+            </div>
           )}
-        </div>
-        {request.error && <p role="alert">{request.error.message}</p>}
-      </section>
+          {!g.configured && (
+            <p>
+              Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and OWNER_EMAIL
+              in Worker secrets. Register {location.origin}/api/google/callback
+              as the redirect URI.
+            </p>
+          )}
+          {!g.policyReviewed && (
+            <p>
+              Review Google’s user data and OAuth policies in docs/google.md
+              before setting GOOGLE_POLICY_REVIEWED to true.
+            </p>
+          )}
+          <div className="row">
+            {outcome === "offline" && (
+              <p>
+                Google needs your permission for background sync. Choose
+                Reconnect Gmail once to allow it.
+              </p>
+            )}
+            {outcome === "permissions" && (
+              <p>
+                Gmail access wasn't granted. Select only the services you want
+                and try again.
+              </p>
+            )}
+            {g.email && !changed && !reconnect ? (
+              <a className="btn primary" href="#Smart%20Inbox">
+                Open inbox
+              </a>
+            ) : (
+              <button
+                disabled={
+                  !g.configured || !g.policyReviewed || request.isPending
+                }
+                className="btn primary"
+                onClick={() => request.mutate("connect")}
+              >
+                {reconnect
+                  ? "Reconnect Gmail"
+                  : g.email
+                    ? "Update permissions"
+                    : "Connect Gmail"}
+              </button>
+            )}
+            {g.email && (
+              <>
+                <button className="btn" onClick={() => request.mutate("sync")}>
+                  Sync now
+                </button>
+                <button
+                  className="btn"
+                  onClick={() =>
+                    confirm(
+                      "Disconnect Google and cancel queued sends? Cached mail remains until erased.",
+                    ) && request.mutate("disconnect")
+                  }
+                >
+                  Disconnect
+                </button>
+              </>
+            )}
+          </div>
+          {request.error && <p role="alert">{request.error.message}</p>}
+        </section>
+      )}
+      <Suspense fallback={<p>Loading file previews…</p>}>
+        <Personal />
+      </Suspense>
+      {g.email && <Away />}
+      {g.email && <Cleanup />}
       {g.scopes.includes("drive") && <Drive />}
-      <section className="card">
-        <h2>Local companion</h2>
-        <a href="#AI%20Assistant">Pair an Ollama device →</a>
-      </section>
+      {session?.admin && (
+        <section className="card">
+          <h2>Local companion</h2>
+          <a href="#AI%20Assistant">Pair an Ollama device →</a>
+        </section>
+      )}
     </>
   );
 }
@@ -228,7 +442,7 @@ export default function Home({ page }: { page: string }) {
           {!g.email ? (
             <section className="intro card">
               <article>
-                <h2>Welcome to MailOS</h2>
+                <h2>Welcome to Mailora</h2>
                 <p>
                   Connect your inbox to start your first briefing. You control
                   what your agents can do.
@@ -289,6 +503,7 @@ export default function Home({ page }: { page: string }) {
               <a href="#Calendar">Check upcoming meetings →</a>
             </section>
           )}
+          {g.email && <Briefing />}
           <div className="metrics">
             {(
               [
@@ -354,6 +569,7 @@ export default function Home({ page }: { page: string }) {
         <>
           <Modes page={page} />
           <section className="card">
+            <Install />
             <h2>Processing preferences</h2>
             <p>
               Cloud processing requires a verified Workers AI binding and
@@ -384,7 +600,7 @@ export default function Home({ page }: { page: string }) {
               <ShieldCheck /> Privacy and data usage
             </h2>
             <p>
-              MailOS processes Gmail headers, message text and attachment
+              Mailora processes Gmail headers, message text and attachment
               metadata to organize your mailbox and identify tasks. Optional
               scopes enable calendar events, contacts and Drive metadata. Cached
               records, prompts and Google tokens are encrypted in Cloudflare D1.
@@ -394,7 +610,7 @@ export default function Home({ page }: { page: string }) {
               Assistant prompts may include up to five excerpts and eight
               preferences. Local inference forwards prompts to your paired
               computer. Cloud generation sends them to Workers AI only after
-              consent. MailOS does not train models on your data.
+              consent. Mailora does not train models on your data.
             </p>
             <p>
               Assistant jobs expire after 24 hours and audit events after 90

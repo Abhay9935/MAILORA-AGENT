@@ -1,3 +1,15 @@
+import Research from "./Research";
+import LocalSetup from "./LocalSetup";
+import { semantic, loaded } from "./localModels";
+import ReplySettings from "./ReplySettings";
+import { defaults, wrapReply, type ReplyStyle } from "../replyStyle";
+import {
+  replyTemplate,
+  extractAnswer,
+  intent,
+  type Evidence,
+} from "../inboxAnswers";
+import { availability, generate, installModel } from "./device";
 import { useState, useEffect, useRef } from "react";
 import {
   ArrowUp,
@@ -55,6 +67,7 @@ function MemoryView() {
   const entries = query.data || [];
   return (
     <div className="grid gap-5 max-w-4xl">
+      <ReplySettings />
       <form
         className="card grid gap-4"
         onSubmit={(e) => {
@@ -158,13 +171,25 @@ function MemoryView() {
 const Recognition =
   (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
 function Chat() {
+  const session = useData("/session").data;
+  const style = useData<ReplyStyle>("/reply-style").data || defaults;
   const query = useData<State>("/ai");
   const settings = useData<{ cloudAI: boolean }>("/settings");
   const data = query.data;
   const [question, write] = useState(
     () => sessionStorage.getItem("mailosQuestion") || "",
   );
-  const [mode, choose] = useState("rules");
+  const [gmailQuery, setGmailQuery] = useState("");
+  const [mode, choose] = useState("device");
+  const [, modelChanged] = useState(0);
+  const [meaning, byMeaning] = useState(false);
+  const [scanned, progress] = useState(0);
+  const scan = useRef<AbortController | null>(null);
+  const [support, check] = useState("checking");
+  const [answer, displayAnswer] = useState<Job>();
+  useEffect(() => {
+    void availability().then(check);
+  }, []);
   const [consent, agree] = useState(false);
   const [code, display] = useState("");
   const [busy, lock] = useState(false);
@@ -175,6 +200,7 @@ function Chat() {
   useEffect(() => {
     sessionStorage.removeItem("mailosQuestion");
     return () => {
+      scan.current?.abort();
       recognizer.current?.abort();
       window.speechSynthesis?.cancel();
     };
@@ -194,6 +220,67 @@ function Chat() {
     lock(true);
     fail("");
     try {
+      if (action === "install") {
+        await installModel();
+        check(await availability());
+        return;
+      }
+      if (action === "clear" || action === "ask") displayAnswer(undefined);
+      if (action === "ask" && mode === "device") {
+        let { evidence, preferences, paused } = await api<{
+          evidence: Evidence[];
+          preferences: string[];
+          paused: boolean;
+        }>("/ai/context", {
+          question,
+          gmailQuery: gmailQuery.trim() || undefined,
+        });
+        if (meaning && !paused && !gmailQuery.trim()) {
+          progress(0);
+          scan.current = new AbortController();
+          try {
+            evidence = await semantic(question, scan.current.signal, progress);
+          } finally {
+            scan.current = null;
+          }
+        }
+        const drafting = intent(question) === "draft" && evidence.length > 0;
+        const result =
+          !paused && evidence.length
+            ? await generate(
+                (drafting
+                  ? "Write only the body of a " +
+                    style.tone.toLowerCase() +
+                    " reply, without a greeting, sign-off, references or signature. Do not disclose personal preferences. Request: "
+                  : "Answer the question from the supplied mail only. Cite sources as [1], [2], etc. Say what is missing. For drafts, do not include private preferences. Question: ") +
+                  question,
+                {
+                  preferences,
+                  evidence: evidence.map(({ id, ...rest }) => rest),
+                },
+              )
+            : null;
+        displayAnswer({
+          id: "device",
+          state: result ? "device" : "rules",
+          question,
+          answer: drafting
+            ? wrapReply(
+                result ||
+                  replyTemplate(
+                    evidence[0].subject,
+                    evidence[0].excerpt,
+                    style.tone,
+                  ),
+                style,
+                evidence[0].from,
+              )
+            : result || extractAnswer(question, evidence),
+          sources: evidence.map(({ id, subject }) => ({ id, subject })),
+        });
+        write("");
+        return;
+      }
       const result = await api(
         "/ai/" + action,
         action === "ask" ? { question, mode, consent: cloud && consent } : {},
@@ -218,10 +305,33 @@ function Chat() {
     try {
       const r = (recognizer.current = new Recognition());
       r.processLocally = true;
-      r.onresult = (e: any) =>
-        write((old: string) =>
-          (old + " " + e.results[0][0].transcript).trim().slice(0, 1200),
-        );
+      r.onresult = (e: any) => {
+        const spoken = String(e.results[0][0].transcript)
+          .trim()
+          .replace(/[.!?]$/, "");
+        const target = [
+          "Smart Inbox",
+          "Settings",
+          "Calendar",
+          "Tasks",
+          "Command Center",
+        ].find((t) => "open " + t.toLowerCase() === spoken.toLowerCase());
+        if (target) {
+          location.hash = target;
+          return;
+        }
+        const task = /^create task (.{1,200})$/i.exec(spoken);
+        if (task) {
+          if (confirm("Create a private task named “" + task[1] + "”?"))
+            void api("/engine", { kind: "task", title: task[1] })
+              .then(() => {
+                location.hash = "Tasks";
+              })
+              .catch((err) => fail(err.message));
+          return;
+        }
+        write((old: string) => (old + " " + spoken).trim().slice(0, 1200));
+      };
       r.onerror = () =>
         fail(
           "Local dictation unavailable. Check microphone access and installed language packs.",
@@ -251,6 +361,7 @@ function Chat() {
   }
   return (
     <div className="grid gap-5 max-w-4xl">
+      <Research />
       <form
         className="card grid gap-4"
         onSubmit={(e) => {
@@ -263,9 +374,73 @@ function Chat() {
           Ask your inbox
         </h2>
         <p>
-          Search the latest 100 cached messages. Review the sources before using
-          a draft or recommendation. The assistant cannot send mail.
+          Search the latest 100 cached messages or add a Gmail search to find
+          older mail. Review the sources before using a draft or recommendation.
+          The assistant cannot send mail.
         </p>
+        <div className="row">
+          {[
+            "Summarize unread messages",
+            "Show deadlines",
+            "What needs my attention?",
+            "Draft a reply to the latest email",
+          ].map((q) => (
+            <button
+              type="button"
+              className="btn"
+              key={q}
+              onClick={() => write(q)}
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+        {mode === "device" && (
+          <>
+            <LocalSetup
+              changed={() => {
+                modelChanged((n) => n + 1);
+                byMeaning(false);
+                check(loaded().chat ? "available" : "checking");
+                void availability().then(check);
+              }}
+            />
+            {loaded().vector && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={meaning}
+                  disabled={busy || !!gmailQuery.trim()}
+                  onChange={(e) => byMeaning(e.target.checked)}
+                />{" "}
+                Search cached inbox by meaning using subjects and opening text.
+                A Gmail filter overrides this.
+              </label>
+            )}
+            {meaning && busy && (
+              <button type="button" onClick={() => scan.current?.abort()}>
+                Stop search · {scanned} checked
+              </button>
+            )}
+          </>
+        )}
+        {mode === "device" && (
+          <label className="grid gap-2">
+            Search Gmail directly (optional)
+            <input
+              type="text"
+              maxLength={500}
+              value={gmailQuery}
+              disabled={busy}
+              placeholder="from:alex@example.com before:2025/01/01"
+              onChange={(e) => setGmailQuery(e.target.value)}
+            />
+            <small>
+              Only this filter goes to Gmail. Mailora caches up to 10 results
+              and uses up to five sources. Clear the filter to use recent mail.
+            </small>
+          </label>
+        )}
         <textarea
           required
           rows={3}
@@ -284,6 +459,7 @@ function Chat() {
               agree(false);
             }}
           >
+            <option value="device">On-device assistant</option>
             <option value="rules">Excerpts only</option>
             {data?.paired && <option value="local">Local Ollama</option>}
             {data?.cloud && settings.data?.cloudAI && (
@@ -296,7 +472,9 @@ function Chat() {
           {Recognition && "processLocally" in Recognition.prototype && (
             <button className="btn" type="button" onClick={dictate}>
               <Mic size={16} />
-              {listening ? "Stop" : "Dictate locally"}
+              {listening
+                ? "Stop"
+                : "Dictate locally · Try “open Smart Inbox” or “create task buy groceries”"}
             </button>
           )}
           <button
@@ -307,6 +485,26 @@ function Chat() {
             {busy ? "Working…" : "Ask"}
           </button>
         </div>
+        {mode === "device" && (
+          <div>
+            {support === "available" ? (
+              "Your browser can answer using up to five matching messages and your saved preferences. Check the sources before acting."
+            ) : support === "downloadable" ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => submit("install")}
+              >
+                Download browser AI model (large download)
+              </button>
+            ) : support === "checking" ? (
+              "Checking device support…"
+            ) : (
+              "This browser can highlight dates and requests, summarize key lines and offer reply templates without a model."
+            )}
+          </div>
+        )}
         {cloud && (
           <label>
             <input
@@ -323,7 +521,7 @@ function Chat() {
       {(error || query.error) && (
         <p role="alert">{error || query.error?.message}</p>
       )}
-      {data && (
+      {session?.admin && data && (
         <details className="card">
           <summary>
             <Monitor size={17} className="inline mx-2" />
@@ -365,6 +563,42 @@ function Chat() {
           )}
         </details>
       )}
+      {answer && (
+        <article className="card grid gap-3 min-w-0 break-words">
+          <small>
+            {answer.state === "device"
+              ? "On-device AI · Review the sources"
+              : "Key lines and templates · No model used"}{" "}
+            · Only visible in this view
+          </small>
+          <h3>{answer.question}</h3>
+          {intent(answer.question) === "draft" && answer.sources.length ? (
+            <label className="grid gap-2">
+              Review and edit the suggestion before copying it
+              <textarea
+                rows={7}
+                value={answer.answer}
+                onChange={(e) =>
+                  displayAnswer({ ...answer, answer: e.target.value })
+                }
+              />
+            </label>
+          ) : (
+            <p className="whitespace-pre-wrap">{answer.answer}</p>
+          )}
+          {answer.sources.map((s, i) => (
+            <a
+              key={s.id}
+              href={"#Smart%20Inbox?message=" + encodeURIComponent(s.id)}
+            >
+              [{i + 1}] {s.subject || "No subject"}
+            </a>
+          ))}
+          <button className="btn" onClick={() => displayAnswer(undefined)}>
+            Dismiss answer
+          </button>
+        </article>
+      )}
       {!!data?.jobs.length && (
         <div className="flex items-center justify-between">
           <h3>Last 24 hours</h3>
@@ -385,7 +619,7 @@ function Chat() {
             {
               (
                 {
-                  rules: "Source excerpts",
+                  rules: "Key lines and templates · No model used",
                   cloud: "Workers AI",
                   local: "Local Ollama",
                   queued: "Waiting for local companion",

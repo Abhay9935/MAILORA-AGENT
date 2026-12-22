@@ -1,3 +1,10 @@
+import { configuredWatch, disableFast, renew } from "./watch";
+import { directSender, away } from "./away";
+import { notifyInbox } from "./push";
+import { usage } from "./budget";
+import { closeAnswered, incoming } from "./followUps";
+import { googleIdentity } from "./identity";
+import { digest } from "./workspaces";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
@@ -6,8 +13,9 @@ import {
   get,
   put,
   del,
+  open,
+  seal,
   audit,
-  list,
   type ContextEnv,
   type Env,
 } from "./shared";
@@ -16,6 +24,7 @@ import {
   url64,
   header,
   readBody,
+  unsubscribeAddress,
   mime,
   mailSchema,
   type Part,
@@ -87,7 +96,17 @@ async function exchange(env: Env, params: Record<string, string>) {
 }
 app.get("/status", async (c) => {
   const g = await grant(c.env);
+  const progress = await get<Progress>(c.env, "google", "importProgress");
   return c.json({
+    fast: !!(await get(c.env, "google", "fast")),
+    watch: configuredWatch(c.env)
+      ? (await get(c.env, "google", "watch"))?.expiration || 0
+      : 0,
+    push: !!(await get(c.env, "google", "push")),
+    importing: !!(await get(c.env, "google", "importEnabled")),
+    checked: progress?.checked || 0,
+    complete: !!progress?.done,
+    restarted: !!progress?.restarted,
     policyReviewed: c.env.GOOGLE_POLICY_REVIEWED === "true",
     configured: configured(c.env),
     email: g?.email,
@@ -107,6 +126,7 @@ app.post("/connect", async (c) => {
     return fail("Configure Google credentials and owner email first", 409);
   const requested = z
     .object({
+      reconnect: z.boolean().optional(),
       scopes: z
         .array(z.enum(["calendar", "drive", "contacts"]))
         .max(3)
@@ -114,6 +134,18 @@ app.post("/connect", async (c) => {
     })
     .parse(await c.req.json());
   const keys = [...new Set(["gmail" as const, ...(requested.scopes || [])])];
+  const existing = await grant(env);
+  if (
+    existing &&
+    !requested.reconnect &&
+    existing.email.toLowerCase() === env.OWNER_EMAIL.toLowerCase() &&
+    keys.length === existing.scopes.length &&
+    keys.every((k) => existing.scopes.includes(k)) &&
+    !/permission|authorization|reconnect/i.test(
+      (await get(env, "google", "error")) || "",
+    )
+  )
+    return c.json({ connected: true });
   const state = random(),
     verifier = random(),
     browser = random();
@@ -135,9 +167,10 @@ app.post("/connect", async (c) => {
     client_id: env.GOOGLE_CLIENT_ID,
     redirect_uri: callback(env),
     response_type: "code",
-    scope: keys.map(scopeUrl).join(" "),
+    scope:
+      (env.WORKSPACE ? "openid email " : "") + keys.map(scopeUrl).join(" "),
     login_hint: env.OWNER_EMAIL,
-    prompt: "consent",
+    ...(requested.reconnect || existing ? { prompt: "consent" } : {}),
     access_type: "offline",
     state,
     code_challenge_method: "S256",
@@ -165,7 +198,6 @@ app.get("/callback", async (c) => {
     code = c.req.query("code");
   if (
     !challenge ||
-    !code ||
     challenge.expires < Date.now() ||
     challenge.state !== c.req.query("state") ||
     challenge.browser !== getCookie(c, "mailosOAuth")
@@ -173,6 +205,7 @@ app.get("/callback", async (c) => {
     return fail("Invalid or expired OAuth flow", 403);
   await del(env, "google", "state");
   deleteCookie(c, "mailosOAuth", { path: "/api/google/callback" });
+  if (!code) return c.redirect("/?gmail=permissions#Integrations");
   const t = await exchange(env, {
     grant_type: "authorization_code",
     code,
@@ -180,12 +213,20 @@ app.get("/callback", async (c) => {
     code_verifier: challenge.verifier,
   });
   if (
-    !t.refresh_token ||
     !challenge.keys.every((k: keyof typeof scopes) =>
       t.scope?.split(" ").includes(scopeUrl(k)),
     )
   )
-    return fail("Missing Google permissions or offline access", 403);
+    return c.redirect("/?gmail=permissions#Integrations");
+  if (!t.refresh_token) return c.redirect("/?gmail=offline#Integrations");
+  if (env.WORKSPACE) {
+    const identity = await googleIdentity(t.access_token);
+    if (
+      (await digest(identity.sub)) !== env.SUBJECT_HASH ||
+      identity.email !== env.OWNER_EMAIL
+    )
+      return fail("Use the Google account you signed in with", 403);
+  }
   const profile = await request(t.access_token, base + "profile");
   if (profile.emailAddress.toLowerCase() !== env.OWNER_EMAIL.toLowerCase())
     return fail("Wrong Google account", 403);
@@ -200,19 +241,20 @@ app.get("/callback", async (c) => {
   await del(env, "google", "error");
   await del(env, "google", "retry");
   await audit(env, "Google connected", challenge.keys.join(", "));
-  return c.redirect("/");
+  return c.redirect("/#Integrations");
 });
 app.post("/disconnect", async (c) => {
   const g = await grant(c.env);
+  await disableFast(c.env);
   await del(c.env, "google", "grant");
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM ai_job"),
     c.env.DB.prepare("DELETE FROM records WHERE bucket='google'"),
     c.env.DB.prepare(
-      "DELETE FROM records WHERE bucket='outbox' AND id IN (SELECT id FROM engine_jobs WHERE kind='send' AND state='queued')",
+      "DELETE FROM records WHERE bucket='outbox' AND id IN (SELECT id FROM engine_jobs WHERE kind='send' AND state IN ('queued','held'))",
     ),
     c.env.DB.prepare(
-      "DELETE FROM engine_jobs WHERE kind='send' AND state='queued'",
+      "DELETE FROM engine_jobs WHERE kind='send' AND state IN ('queued','held')",
     ),
   ]);
 
@@ -231,6 +273,8 @@ app.post("/disconnect", async (c) => {
   return c.json({ ok: true });
 });
 async function auth(env: Env, key: keyof typeof scopes = "gmail") {
+  if (env.GOOGLE_POLICY_REVIEWED !== "true")
+    return fail("Google access is paused", 403);
   const g = await grant(env);
   if (
     !g ||
@@ -276,7 +320,7 @@ async function request(
       "Content-Type": "application/json",
     },
     body: payload ? JSON.stringify(payload) : undefined,
-    redirect: "error",
+    redirect: "manual",
   });
   if (response.status === 404 && allow404) return null;
   if (response.status === 400 && allow404 && url.includes("pageToken="))
@@ -293,6 +337,7 @@ async function outgoing(
   input: unknown,
   draftId?: string,
   isDraft = false,
+  automatic = false,
 ) {
   const m = mailSchema.parse(input);
   const g = await auth(env);
@@ -311,6 +356,7 @@ async function outgoing(
     m,
     g.email,
     ref ? header(ref.payload, "message-id") : undefined,
+    automatic,
   );
   if (isDraft)
     return request(
@@ -323,9 +369,47 @@ async function outgoing(
     return fail("Delivery paused", 409);
   return request(g.token, base + "messages/send", message);
 }
-export async function send(env: Env, input: unknown): Promise<{ id: string }> {
-  const { id } = await outgoing(env, input);
-  return { id };
+export async function send(
+  env: Env,
+  input: unknown,
+  automatic = false,
+): Promise<{ id: string; threadId?: string }> {
+  const { id, threadId } = await outgoing(
+    env,
+    input,
+    undefined,
+    false,
+    automatic,
+  );
+  return { id, threadId };
+}
+// Fetch only IDs, labels and timestamps. Missing history cannot establish no reply.
+export async function checkReply(env: Env, thread: string, source: string) {
+  const g = await auth(env);
+  const result = await request(
+    g.token,
+    base +
+      "threads/" +
+      id.parse(thread) +
+      "?format=minimal&fields=messages(id,labelIds,internalDate)",
+    undefined,
+    "GET",
+    true,
+  );
+  const rows: { id: string; labelIds: string[]; internalDate: string }[] =
+    result?.messages || [];
+  const anchor = rows.findIndex((m) => m.id === source);
+  if (anchor < 0) return "unknown";
+  return rows.slice(anchor + 1).some((m) =>
+    incoming({
+      id: m.id,
+      labels: m.labelIds,
+      date: Number(m.internalDate),
+      threadId: thread,
+    }),
+  )
+    ? "answered"
+    : "waiting";
 }
 app.post("/draft", async (c) => {
   const body = mailSchema
@@ -335,11 +419,19 @@ app.post("/draft", async (c) => {
   await audit(c.env, "Draft saved", draft.id);
   return c.json({ id: draft.id });
 });
-import { enqueueSend } from "./engineSend";
+import { enqueueSend, enqueueSeries, seriesAction } from "./engineSend";
+app.post("/series", async (c) => {
+  const { key, action } = z
+    .object({ key: z.uuid(), action: z.enum(["pause", "resume", "cancel"]) })
+    .parse(await c.req.json());
+  await seriesAction(c.env, key, action);
+  return c.json({ ok: true });
+});
 app.post("/send", async (c) => {
   const body = mailSchema
     .extend({
       key: z.uuid(),
+      repeat: z.object({ days: z.number(), count: z.number() }).optional(),
       due: z
         .number()
         .int()
@@ -349,6 +441,17 @@ app.post("/send", async (c) => {
     })
     .parse(await c.req.json());
   await auth(c.env);
+  if (body.repeat)
+    return c.json(
+      await enqueueSeries(
+        c.env,
+        body,
+        body.key,
+        body.due || 0,
+        body.repeat.days,
+        body.repeat.count,
+      ),
+    );
   return c.json(
     await enqueueSend(
       c.env,
@@ -364,6 +467,7 @@ async function download(
   token: string,
   key: string,
   historical: boolean,
+  archive = false,
 ) {
   const data = await request(
     token,
@@ -387,27 +491,171 @@ async function download(
     to: header(p, "To"),
     cc: header(p, "Cc"),
     replyTo: header(p, "Reply-To"),
+    unsubscribe: unsubscribeAddress(p),
+    direct: historical ? undefined : directSender(p, env.OWNER_EMAIL),
     ...readBody(p),
     historical,
   };
-  await put(env, "messages", key, message);
+  // Negative timestamps keep older imports out of live triage and behind recent mail.
+  if (archive)
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO records VALUES('messages',?,?,?)",
+    )
+      .bind(
+        key,
+        await seal(env, "messages", key, message),
+        Math.min(
+          0,
+          Number.isFinite(message.date) ? message.date - 8640000000000000 : -1,
+        ),
+      )
+      .run();
+  else await put(env, "messages", key, message);
   return message;
 }
-async function pull(env: Env, token: string) {
-  let cursor = await get(env, "google", "cursor");
-  if (cursor?.history) {
-    const query = new URLSearchParams({
-      startHistoryId: cursor.history,
-      maxResults: "10",
-    });
-    if (cursor.page) query.set("pageToken", cursor.page);
-    const data = await request(
+// Cap in-flight requests and drain each group before advancing its history cursor.
+async function fetchGroup(
+  env: Env,
+  token: string,
+  ids: string[],
+  fresh = new Set<string>(),
+  archive = false,
+) {
+  const messages = [];
+  for (let start = 0; start < ids.length; start += 3) {
+    const group = await Promise.allSettled(
+      ids
+        .slice(start, start + 3)
+        .map((key) => download(env, token, key, !fresh.has(key), archive)),
+    );
+    for (const item of group) {
+      if (item.status === "rejected") throw item.reason;
+      if (item.value) messages.push(item.value);
+    }
+  }
+  if (fresh.size)
+    await closeAnswered(
+      env,
+      messages.filter((m) => fresh.has(m.id)),
+    );
+  return messages;
+}
+
+type Progress = {
+  page?: string;
+  checked: number;
+  done: boolean;
+  restarted?: boolean;
+};
+app.post("/backfill", async (c) => {
+  if (!(await grant(c.env))) return fail("Connect Gmail first", 409);
+  const { enabled } = z
+    .object({ enabled: z.boolean() })
+    .parse(await c.req.json());
+  await put(c.env, "google", "importEnabled", enabled);
+  return c.json({ ok: true });
+});
+
+// Page independently of the live history checkpoint. Pause takes effect after
+// the current group. Replaying a partial page never replaces newer records.
+async function backfill(env: Env, token: string) {
+  if (!(await get(env, "google", "importEnabled"))) return;
+  const previous = await env.DB.prepare(
+    "SELECT value FROM records WHERE bucket='google' AND id='importProgress'",
+  ).first<string>("value");
+  const progress: Progress = previous
+    ? await open(env, "google", "importProgress", previous)
+    : { checked: 0, done: false };
+  if (progress.done || (await usage(env)).defer) return;
+  const query = new URLSearchParams({
+    maxResults: "8",
+    includeSpamTrash: "true",
+  });
+  if (progress.page) query.set("pageToken", progress.page);
+  let next: Progress;
+  try {
+    const batch = await request(
       token,
-      base + "history?" + query,
+      base + "messages?" + query,
       undefined,
       "GET",
       true,
     );
+    if (!batch) return;
+    const keys = z
+      .array(z.object({ id }))
+      .max(8)
+      .parse(batch.messages || [])
+      .map((m) => m.id);
+    if (keys.length) {
+      const known = await env.DB.prepare(
+        "SELECT id FROM records WHERE bucket='messages' AND id IN (" +
+          keys.map(() => "?").join(",") +
+          ")",
+      )
+        .bind(...keys)
+        .all<{ id: string }>();
+      await fetchGroup(
+        env,
+        token,
+        keys.filter((k) => !known.results.some((x) => x.id === k)),
+        new Set(),
+        true,
+      );
+    }
+    next = {
+      checked: progress.checked + keys.length,
+      page: batch.nextPageToken,
+      done: !batch.nextPageToken,
+    };
+  } catch (e) {
+    if (!(
+      e instanceof HTTPException && e.message === "Expired Google page token"
+    ))
+      throw e;
+    next = { checked: 0, done: false, restarted: true };
+  }
+  const encrypted = await seal(env, "google", "importProgress", next);
+  if (previous)
+    await env.DB.prepare(
+      "UPDATE records SET value=?,at=? WHERE bucket='google' AND id='importProgress' AND value=?",
+    )
+      .bind(encrypted, Date.now(), previous)
+      .run();
+  else
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO records SELECT 'google','importProgress',?,? WHERE EXISTS(SELECT 1 FROM records WHERE bucket='google' AND id='importEnabled')",
+    )
+      .bind(encrypted, Date.now())
+      .run();
+}
+
+async function readHistory(
+  token: string,
+  cursor: { history: string; page?: string },
+) {
+  const query = new URLSearchParams({
+    startHistoryId: cursor.history,
+    maxResults: "10",
+  });
+  if (cursor.page) query.set("pageToken", cursor.page);
+  return request(token, base + "history?" + query, undefined, "GET", true);
+}
+type HistorySnapshot = {
+  history: string;
+  data: Awaited<ReturnType<typeof readHistory>>;
+};
+async function pull(env: Env, token: string, snapshot?: HistorySnapshot) {
+  let cursor = await get(env, "google", "cursor");
+  if (cursor?.history) {
+    // Reuse the preflight only when the checkpoint still matches under lease.
+    const data =
+      snapshot &&
+      !cursor.page &&
+      !cursor.offset &&
+      snapshot.history === cursor.history
+        ? snapshot.data
+        : await readHistory(token, cursor);
     if (data) {
       const fresh = new Set<string>(),
         keys = new Set<string>();
@@ -415,18 +663,38 @@ async function pull(env: Env, token: string) {
         for (const m of h.messagesAdded || []) fresh.add(m.message.id);
         for (const m of h.messages || []) keys.add(m.id);
       }
+      if (
+        !keys.size &&
+        !data.nextPageToken &&
+        !cursor.page &&
+        !cursor.offset &&
+        data.historyId === cursor.history
+      ) {
+        await backfill(env, token);
+        return;
+      }
       // Each bounded chunk resumes at the previous successful offset.
-      let count = 0;
-      for (const key of [...keys].slice(cursor.offset || 0)) {
-        if (count === 10) {
-          await put(env, "google", "cursor", {
-            ...cursor,
-            offset: (cursor.offset || 0) + count,
-          });
-          return;
-        }
-        await download(env, token, key, !fresh.has(key));
-        count++;
+      const offset = cursor.offset || 0;
+      const received = await fetchGroup(
+        env,
+        token,
+        [...keys].slice(offset, offset + 10),
+        fresh,
+      );
+      if (fresh.size) await away(env, received);
+      const alert = () =>
+        received.some(
+          (m) =>
+            fresh.has(m.id) &&
+            m.labels.includes("INBOX") &&
+            m.labels.includes("UNREAD"),
+        )
+          ? notifyInbox(env).catch(() => {})
+          : undefined;
+      if (keys.size > offset + 10) {
+        await put(env, "google", "cursor", { ...cursor, offset: offset + 10 });
+        await alert();
+        return;
       }
       await put(
         env,
@@ -436,6 +704,8 @@ async function pull(env: Env, token: string) {
           ? { history: cursor.history, page: data.nextPageToken }
           : { history: data.historyId },
       );
+      await alert();
+      if (!keys.size && !data.nextPageToken) await backfill(env, token);
       return;
     }
     cursor = null;
@@ -455,7 +725,11 @@ async function pull(env: Env, token: string) {
     true,
   );
   if (!batch) return fail("Expired Google page token", 409);
-  for (const m of batch.messages || []) await download(env, token, m.id, true);
+  await fetchGroup(
+    env,
+    token,
+    (batch.messages || []).map((m: { id: string }) => m.id),
+  );
   // Bound the historical cache. Older conversations are available via search.
   const pages = (cursor?.pages || 0) + 1;
   await put(
@@ -467,20 +741,82 @@ async function pull(env: Env, token: string) {
       : { history: initial },
   );
 }
-export async function sync(env: Env, manual = false): Promise<void> {
+// A quick check already holds the browser rate claim. Only take the
+// mailbox write lease when there is work. pull rereads the current cursor.
+export async function sync(env: Env, manual = false, quick = false) {
+  let held = false;
+  let nonce = "";
+  async function acquire() {
+    if (held) return true;
+    nonce = String(Date.now() + 90000) + ":" + crypto.randomUUID();
+    const lease = await env.DB.prepare(
+      "INSERT INTO records(bucket,id,value,at) VALUES('syncLock','gmail',?,0) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value WHERE CASE WHEN instr(records.value,':')>0 THEN CAST(records.value AS INTEGER)<? ELSE records.at<? END",
+    )
+      .bind(nonce, Date.now(), Date.now() - 90000)
+      .run();
+    held = !!lease.meta.changes;
+    if (!held && manual) fail("Sync already in progress", 409);
+    return held;
+  }
   if (!(await grant(env))) {
     if (manual) fail("Connect Gmail first", 409);
     return;
   }
   const retry = await get(env, "google", "retry");
   if (!manual && retry?.after > Date.now()) return;
+  const probe =
+    !manual &&
+    !quick &&
+    !retry &&
+    !configuredWatch(env) &&
+    !(await get(env, "google", "importEnabled")) &&
+    !(await get(env, "google", "error"));
+  if (!quick && !probe && !(await acquire())) return;
   try {
     const g = await auth(env);
-    await pull(env, g.token);
+    let snapshot: HistorySnapshot | undefined;
+    if (probe) {
+      const cursor = await get(env, "google", "cursor");
+      if (cursor?.history && !cursor.page && !cursor.offset) {
+        const data = await readHistory(g.token, cursor);
+        // No mail or cursor changes. Only update the displayed sync time.
+        // Leave error and retry records alone in case another sync created them.
+        if (
+          data?.historyId === cursor.history &&
+          !data.nextPageToken &&
+          !data.history?.length
+        ) {
+          await put(env, "google", "lastSync", Date.now());
+          return;
+        }
+        snapshot = { history: cursor.history, data };
+      }
+    }
+    if (quick) {
+      const cursor = await get(env, "google", "cursor");
+      if (!cursor?.history) return;
+      if (!cursor.page && !cursor.offset) {
+        const profile = await request(g.token, base + "profile");
+        if (profile.historyId === cursor.history) return;
+      }
+    }
+    if (!(await acquire())) return;
+    if (probe || quick) {
+      const current = await grant(env);
+      if (
+        !current ||
+        current.connection !== g.connection ||
+        current.refresh !== g.refresh
+      )
+        return;
+    }
+    if (!quick) await renew(env, g.token).catch(() => {});
+    await pull(env, g.token, snapshot);
     await put(env, "google", "lastSync", Date.now());
     await del(env, "google", "error");
     await del(env, "google", "retry");
   } catch (e) {
+    if (!(await acquire())) throw e;
     if (e instanceof HTTPException && e.message === "Expired Google page token")
       await del(env, "google", "cursor");
     const delay = Math.min(3600000, (retry?.delay || 450000) * 2);
@@ -492,36 +828,102 @@ export async function sync(env: Env, manual = false): Promise<void> {
       e instanceof HTTPException ? e.message : "Synchronization failed",
     );
     throw e;
+  } finally {
+    if (held)
+      await env.DB.prepare(
+        "UPDATE records SET value='0' WHERE bucket='syncLock' AND id='gmail' AND value=?",
+      )
+        .bind(nonce)
+        .run();
   }
 }
+app.post("/fast", async (c) => {
+  const { enabled } = z
+    .object({ enabled: z.boolean() })
+    .parse(await c.req.json());
+  if (!enabled) await disableFast(c.env);
+  else {
+    if (!(await get(c.env, "google", "push")))
+      return fail("Enable browser alerts first", 409);
+    const g = await auth(c.env);
+    await put(c.env, "google", "fast", true);
+    await renew(c.env, g.token, true);
+  }
+  return c.json({ ok: true });
+});
+app.post("/check-new", async (c) => {
+  const env = c.env;
+  if (
+    !(await get(env, "google", "fast")) ||
+    !(await get(env, "google", "push")) ||
+    (await get(env, "settings", "main"))?.paused ||
+    (await usage(env)).defer
+  )
+    return c.json({ checked: false });
+  if (
+    configuredWatch(env) &&
+    (await get(env, "google", "watch"))?.expiration > Date.now()
+  )
+    return c.json({ checked: false });
+  const now = Date.now();
+  const claim = await env.DB.prepare(
+    "INSERT INTO records(bucket,id,value,at) VALUES('syncLock','fastCheck',?,0) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value WHERE CAST(records.value AS INTEGER)<?",
+  )
+    .bind(String(now), now - 29000)
+    .run();
+  if (!claim.meta.changes) return c.json({ checked: false });
+  const last = await get(env, "google", "lastSync");
+  await sync(env, false, true);
+  return c.json({
+    checked: true,
+    changed: last !== (await get(env, "google", "lastSync")),
+  });
+});
 app.post("/sync", async (c) => {
   await sync(c.env, true);
   return c.json({ ok: true });
 });
 app.get("/messages", async (c) => {
-  const data = await list(c.env, "messages", 150);
+  const offset = z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(5000000)
+    .parse(c.req.query("offset") || 0);
+  const rows = await c.env.DB.prepare(
+    "SELECT id,value FROM records WHERE bucket='messages' ORDER BY at DESC,id LIMIT 150 OFFSET ?",
+  )
+    .bind(offset)
+    .all<{ id: string; value: string }>();
+  const data = await Promise.all(
+    rows.results.map((r) => open<any>(c.env, "messages", r.id, r.value)),
+  );
   return c.json(data.sort((a, b) => b.date - a.date));
 });
-app.get("/search", async (c) => {
-  const g = await auth(c.env);
+export async function searchMail(
+  env: Env,
+  query: string,
+  page?: string,
+  assistant = false,
+) {
+  const g = await auth(env);
   const params = new URLSearchParams({
-    q: z
-      .string()
-      .max(500)
-      .parse(c.req.query("q") || ""),
+    q: z.string().max(500).parse(query),
     maxResults: "10",
-    includeSpamTrash: "true",
+    includeSpamTrash: assistant ? "false" : "true",
   });
-  if (c.req.query("page"))
-    params.set("pageToken", z.string().max(2048).parse(c.req.query("page")));
+  if (page) params.set("pageToken", z.string().max(2048).parse(page));
   const data = await request(g.token, base + "messages?" + params);
-  const messages = [];
-  for (const row of data.messages || []) {
-    const m = await download(c.env, g.token, row.id, true);
-    if (m) messages.push(m);
-  }
-  return c.json({ messages, nextPageToken: data.nextPageToken });
-});
+  const messages = await fetchGroup(
+    env,
+    g.token,
+    (data.messages || []).slice(0, 10).map((row: { id: string }) => row.id),
+  );
+  return { messages, nextPageToken: data.nextPageToken };
+}
+app.get("/search", async (c) =>
+  c.json(await searchMail(c.env, c.req.query("q") || "", c.req.query("page"))),
+);
 const changes = z.object({
   ids: z.array(id).min(1).max(500),
   add: z.array(id).max(50).optional(),
@@ -593,6 +995,7 @@ const dates = z.object({
 const validRange = (value: { start: string; end: string }) =>
   Date.parse(value.end) > Date.parse(value.start);
 type Event = {
+  recurringEventId?: string;
   id: string;
   summary?: string;
   description?: string;
@@ -614,6 +1017,7 @@ app.get("/calendar", async (c) => {
   return c.json(
     (data.items || []).map((item: Event) => ({
       id: item.id,
+      series: item.recurringEventId,
       title: item.summary || "(Untitled)",
       description: item.description || "",
       start: item.start.dateTime || item.start.date,
@@ -622,6 +1026,34 @@ app.get("/calendar", async (c) => {
     })),
   );
 });
+app.get("/calendar/series", async (c) => {
+  const key = id.parse(c.req.query("id"));
+  const g = await auth(c.env, "calendar");
+  const event = await request(g.token, calendar + "/" + key);
+  const rule =
+    event.recurrence?.length === 1 &&
+    /^RRULE:FREQ=(DAILY|WEEKLY);COUNT=(\d+)$/.exec(event.recurrence[0]);
+  if (
+    !rule ||
+    Number(rule[2]) > 12 ||
+    !event.start?.dateTime ||
+    !event.end?.dateTime
+  )
+    return fail(
+      "Edit this series in Google Calendar. Mailora supports timed daily and weekly series of up to 12 events.",
+    );
+  return c.json({
+    id: key,
+    title: event.summary,
+    description: event.description || "",
+    start: event.start.dateTime,
+    end: event.end.dateTime,
+    zone: event.start.timeZone,
+    guests: event.attendees?.map((a: { email: string }) => a.email) || [],
+    frequency: rule[1],
+    count: Number(rule[2]),
+  });
+});
 app.post("/calendar", async (c) => {
   const v = dates
     .extend({
@@ -629,6 +1061,23 @@ app.post("/calendar", async (c) => {
       id: id.optional(),
       description: z.string().max(10000).optional(),
       guests: z.array(z.email()).max(50).optional(),
+      repeat: z
+        .object({
+          frequency: z.enum(["DAILY", "WEEKLY"]),
+          count: z.number().int().min(2).max(12),
+          zone: z
+            .string()
+            .max(80)
+            .refine((zone) => {
+              try {
+                new Intl.DateTimeFormat("en", { timeZone: zone });
+                return true;
+              } catch {
+                return false;
+              }
+            }),
+        })
+        .optional(),
     })
     .refine(validRange)
     .parse(await c.req.json());
@@ -641,8 +1090,11 @@ app.post("/calendar", async (c) => {
     {
       summary: v.title,
       description: v.description,
-      start: { dateTime: v.start },
-      end: { dateTime: v.end },
+      start: { dateTime: v.start, timeZone: v.repeat?.zone },
+      end: { dateTime: v.end, timeZone: v.repeat?.zone },
+      recurrence: v.repeat
+        ? ["RRULE:FREQ=" + v.repeat.frequency + ";COUNT=" + v.repeat.count]
+        : undefined,
       attendees: v.guests?.map((email) => ({ email })),
     },
     v.id ? "PATCH" : "POST",
@@ -692,6 +1144,22 @@ app.get("/drive", async (c) => {
     await request(
       g.token,
       "https://www.googleapis.com/drive/v3/files?" + params,
+    ),
+  );
+});
+
+app.post("/unsubscribe", async (c) => {
+  const input = z.object({ id, to: z.email() }).parse(await c.req.json());
+  const message = await get(c.env, "messages", input.id);
+  if (!message || message.unsubscribe !== input.to)
+    return fail("Refresh this message first", 409);
+  await auth(c.env);
+  return c.json(
+    await enqueueSend(
+      c.env,
+      { to: input.to, subject: "Unsubscribe", body: "Unsubscribe" },
+      "unsub-" + (await digest(input.id + ":" + input.to)),
+      Date.now(),
     ),
   );
 });

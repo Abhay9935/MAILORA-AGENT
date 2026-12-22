@@ -12,6 +12,14 @@ vi.mock("../apps/api/shared", () => ({
   audit: vi.fn(),
 }));
 const env = {
+  DB: {
+    prepare: () => ({
+      bind: () => ({
+        all: async () => ({ results: [] }),
+        run: async () => ({ meta: { changes: 1 } }),
+      }),
+    }),
+  } as unknown as D1Database,
   ORIGIN: "https://mail.example",
   GOOGLE_CLIENT_ID: "client",
   GOOGLE_POLICY_REVIEWED: "true",
@@ -190,4 +198,44 @@ it("limits Drive searches to app-shared files and quotes names", async () => {
   expect(new URL(fetcher.mock.calls[0][0]).searchParams.get("q")).toBe(
     "trashed = false and name contains 'O\\'Brien'",
   );
+});
+it("downloads at most three messages at once and keeps the cursor on failure", async () => {
+  grant();
+  records.set("google/cursor", { history: "7" });
+  let active = 0,
+    peak = 0;
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.includes("history?"))
+      return Response.json({
+        historyId: "8",
+        history: [{ messages: ["a", "b", "c", "d"].map((id) => ({ id })) }],
+      });
+    peak = Math.max(peak, ++active);
+    await new Promise((r) => setTimeout(r, 10));
+    active--;
+    if (url.includes("/b?")) return new Response(null, { status: 429 });
+    return Response.json({
+      internalDate: "1",
+      payload: { mimeType: "text/plain", body: { data: encode("hello") } },
+    });
+  });
+  await expect(sync(env)).rejects.toThrow();
+  expect(peak).toBe(3);
+  expect(active).toBe(0);
+  expect(records.get("google/cursor")).toEqual({ history: "7" });
+});
+
+it("checks only messages after the original sent message for a reply", async () => {
+  const { checkReply } = await import("../apps/api/google");
+  grant();
+  const reply = { id: "reply", labelIds: ["INBOX"] },
+    sent = { id: "sent", labelIds: ["SENT"] };
+  for (const [messages, expected] of [
+    [[reply, sent, { id: "d", labelIds: ["DRAFT"] }], "waiting"],
+    [[sent, reply], "answered"],
+    [[reply], "unknown"],
+  ] as const) {
+    fetcher.mockResolvedValueOnce(Response.json({ messages }));
+    expect(await checkReply(env, "t", "sent")).toBe(expected);
+  }
 });

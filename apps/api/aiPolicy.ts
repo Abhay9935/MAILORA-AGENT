@@ -1,3 +1,5 @@
+import { currentText, questionTerms, intent, signals } from "../inboxAnswers";
+import { compact } from "../mailText";
 import { classify } from "./enginePolicy";
 export type Message = {
   id: string;
@@ -36,36 +38,60 @@ export function route(
 }
 
 export function retrieve(question: string, messages: Message[]) {
-  const words = Array.from(
-    new Set(question.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []),
-  ).filter(
+  const kind = intent(question);
+  const starredOnly = /\bstarred\b/i.test(question);
+  const words = questionTerms(question).filter(
     (w) =>
-      !"find the what when who which from about all unread summarize show please draft reply response messages email emails latest inbox recent received today this with for and did have any are"
-        .split(" ")
-        .includes(w),
+      !(kind === "dates" && /^(deadlines?|due)$/.test(w)) &&
+      !/^starred$/.test(w) &&
+      !(kind === "tasks" && /^(needs?|attention|tasks?)$/.test(w)),
   );
+  const inboxOnly = /\binbox\b/i.test(question);
   const onlyUnread = /\bunread\b/i.test(question);
   return messages
     .filter(
       (m) =>
+        !(kind === "draft" && m.labels.includes("SENT")) &&
         !m.labels.some((l) => ["TRASH", "SPAM", "DRAFT"].includes(l)) &&
+        (!starredOnly || m.labels.includes("STARRED")) &&
+        (!inboxOnly || m.labels.includes("INBOX")) &&
         (!onlyUnread || m.labels.includes("UNREAD")),
     )
     .map((m) => {
-      const text = [m.subject, m.from, m.body.slice(0, 4000)]
-        .join(" ")
-        .toLowerCase();
-      return { m, score: words.filter((w) => text.includes(w)).length };
+      const body = compact(currentText(m.body.slice(0, 4000)));
+      const text = [m.subject, m.from, body].join(" ").toLowerCase();
+      const match = words.map((w) => text.indexOf(w)).filter((i) => i >= 0);
+      const score =
+        match.length +
+        Number(signals(kind, text)) * 2 +
+        words.filter((w) => m.subject.toLowerCase().includes(w)).length;
+      const pos = words
+        .map((w) => body.toLowerCase().indexOf(w))
+        .filter((i) => i >= 0);
+      const signal = body
+        .split(/(?<=[.!?])\s+|\n+/)
+        .find((line) => signals(kind, line));
+      const start = Math.max(
+        0,
+        (signal ? body.indexOf(signal) : pos.length ? Math.min(...pos) : 0) -
+          140,
+      );
+      return {
+        m,
+        score,
+        matched: match.length > 0,
+        excerpt: (start ? "…" : "") + body.slice(start, start + 640),
+      };
     })
-    .filter(({ score }) => !words.length || score > 0)
+    .filter(({ matched }) => !words.length || matched)
     .sort((a, b) => b.score - a.score || b.m.date - a.m.date)
-    .slice(0, 5)
-    .map(({ m }, i) => ({
+    .slice(0, kind === "draft" ? 1 : 5)
+    .map(({ m, excerpt }, i) => ({
       id: m.id,
       n: i + 1,
       subject: m.subject.slice(0, 180),
       from: m.from.slice(0, 160),
-      excerpt: m.body.slice(0, 640),
+      excerpt,
       date: new Date(m.date).toISOString(),
     }));
 }

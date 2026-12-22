@@ -1,5 +1,16 @@
 export type Env = {
+  MAILORA_OAUTH_CLIENTS?: string;
+  GMAIL_TOPIC?: string;
+  GMAIL_SUBSCRIPTION?: string;
+  GMAIL_PUSH_IDENTITY?: string;
+  MAILORA_READ_ONLY?: string;
   DB: D1Database;
+  SUBJECT_HASH?: string;
+  WORKSPACE?: string;
+  CONTROL?: D1Database;
+  selectionCost?: { reads: number; writes: number };
+  SELF_SIGNUP?: string;
+  SCHEDULE_TOKEN?: string;
   AI?: Ai;
   GOOGLE_POLICY_REVIEWED?: string;
   AI_TERMS_VERIFIED?: string;
@@ -39,7 +50,11 @@ export async function seal(
       {
         name: "AES-GCM",
         iv,
-        additionalData: encoder.encode(JSON.stringify([bucket, id])),
+        additionalData: encoder.encode(
+          JSON.stringify(
+            env.WORKSPACE ? [env.WORKSPACE, bucket, id] : [bucket, id],
+          ),
+        ),
       },
       await key(env),
       encoder.encode(JSON.stringify(value)),
@@ -61,7 +76,11 @@ export async function open<T = any>(
     {
       name: "AES-GCM",
       iv: bytes.slice(0, 12),
-      additionalData: encoder.encode(JSON.stringify([bucket, id])),
+      additionalData: encoder.encode(
+        JSON.stringify(
+          env.WORKSPACE ? [env.WORKSPACE, bucket, id] : [bucket, id],
+        ),
+      ),
     },
     await key(env),
     bytes.slice(12),
@@ -87,7 +106,12 @@ export async function put(
   value: unknown,
 ) {
   await env.DB.prepare(
-    "INSERT OR REPLACE INTO records(bucket,id,value,at) VALUES(?,?,?,?)",
+    // Singletons read by id only. Keep the date index unchanged on updates.
+    (bucket === "google" &&
+      (id === "cursor" || id === "lastSync" || id === "access")) ||
+      (bucket === "system" && id === "cron")
+      ? "INSERT INTO records(bucket,id,value,at) VALUES(?,?,?,?) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value"
+      : "INSERT OR REPLACE INTO records(bucket,id,value,at) VALUES(?,?,?,?)",
   )
     .bind(bucket, id, await seal(env, bucket, id, value), Date.now())
     .run();

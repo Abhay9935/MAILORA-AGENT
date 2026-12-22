@@ -1,4 +1,18 @@
-# MailOS Assistant
+# Mailora Assistant
+
+Personal workspaces can use a supported browser’s on-device model for questions, summaries and suggested replies. Without that model the UI labels excerpts, highlights and reply templates. Review suggested text before sending. Cloud AI stays off in the test deployment.
+
+In AI Assistant, leave the filter empty to search the 100 most recent cached messages. Enter a Gmail filter such as `subject:report before:2025/01/01` to search older mail. Only the filter is sent to Gmail. Mailora caches the first ten results, excludes drafts, spam and trash from evidence, then selects up to five sources. A draft request uses one source. This search does not move the sync cursor. The assistant receives only excerpts, so check the original before acting.
+
+Without a browser model, try “Show deadlines” and “What needs my attention?”. Try “Show starred deadlines” to focus on starred messages. English keywords and date patterns rank likely dates and requests. The rules skip common quoted reply lines. Check the original message for missed context. The fallback quotes selected lines and creates editable templates. It can miss dates or select irrelevant text.
+
+The paired companion and cloud modes below describe the admin workspace.
+
+## Reply style and attachment review
+
+Open AI Memory → My reply style. Enter a greeting, closing and name, or choose Suggest from sent mail. Style suggestions use up to 20 sent messages from the 100 most recently cached messages. At least three samples are needed. Only repeated phrases from a fixed list are suggested. Review the settings, then save. Reply suggestions in Smart Inbox and the on-device assistant apply these preferences, including when templates are used.
+
+In Smart Inbox, click Preview on a supported attachment up to 3 MiB. PNG, JPEG and WebP have image previews. PDF text, UTF-8 plain text, Markdown, CSV, TSV and JSON support summaries. Preview reads up to 15 PDF pages and 30,000 characters. Browser AI uses the first 6,000 characters. Scans require OCR elsewhere.
 
 ## What leaves the mailbox
 

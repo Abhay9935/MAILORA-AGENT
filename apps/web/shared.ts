@@ -1,27 +1,126 @@
+import { refreshPeriod, needsSessionCheck } from "../inboxCache";
+import { eraseOffline } from "./offline/store";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 export const client = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchInterval: 30000 } },
 });
+let workspace: string | undefined;
+let lastCheck = 0;
+export function verifyIdleSession() {
+  if (
+    !document.hidden &&
+    navigator.onLine &&
+    needsSessionCheck(Date.now(), lastCheck)
+  )
+    void client.refetchQueries({
+      queryKey: ["/session"],
+      exact: true,
+      type: "active",
+    });
+}
+// Only send an invalidation signal. Never send mail or identifiers to another tab.
+const changes =
+  typeof window !== "undefined" && "BroadcastChannel" in window
+    ? new BroadcastChannel("mailora-account")
+    : null;
+if (changes)
+  changes.onmessage = () => {
+    if (!workspace) return;
+    client.clear();
+    sessionStorage.clear();
+    eraseOffline();
+    location.reload();
+  };
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
+  const boundary = [
+    "/logout",
+    "/erase",
+    "/mailboxes/switch",
+    "/google/disconnect",
+  ].includes(path);
+  if (boundary) eraseOffline();
+  const headers: Record<string, string> = {};
+  if (workspace) headers["X-Workspace"] = workspace;
+  const started = Date.now();
   const response = await fetch(
     "/api" + path,
     body === undefined
-      ? {}
+      ? { headers }
       : {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify(body),
         },
   );
-  if (response.status === 401 && path != "/login")
-    client.setQueryData(["/session"], { authenticated: false });
+  if (response.status === 401 && path !== "/login" && workspace) {
+    eraseOffline();
+    sessionStorage.clear();
+    location.replace("/");
+    location.reload();
+    throw Error("Please sign in again");
+  }
   const result: any = await response.json();
   if (!response.ok) throw new Error(result.error || "Request failed");
+  if (boundary || path === "/login") {
+    lastCheck = 0;
+    changes?.postMessage("reset");
+    if (boundary && path !== "/google/disconnect") client.clear();
+  }
+  if (
+    path === "/google/check-new" &&
+    headers["X-Workspace"] &&
+    headers["X-Workspace"] === workspace
+  )
+    lastCheck = started;
+  if (path === "/session") {
+    if (workspace && workspace !== result.workspace) {
+      eraseOffline();
+      sessionStorage.clear();
+      location.replace("/");
+      location.reload();
+      throw Error("Account changed");
+    }
+    workspace = result.workspace || undefined;
+    if (sessionStorage.getItem("currentWorkspace") !== workspace) {
+      if (sessionStorage.getItem("currentWorkspace")) eraseOffline();
+      sessionStorage.clear();
+      sessionStorage.setItem("currentWorkspace", workspace || "");
+    }
+  }
   return result;
 }
 export function useData<T = any>(path: string) {
-  return useQuery({ queryKey: [path], queryFn: () => api<T>(path) });
+  const period = refreshPeriod(path);
+  return useQuery({
+    queryKey: [path],
+    queryFn: () => api<T>(path),
+    ...(path === "/session"
+      ? {
+          refetchInterval: false as const,
+          staleTime: 10000,
+          refetchOnWindowFocus: "always" as const,
+        }
+      : period > 30000
+        ? {
+            refetchInterval: period,
+            staleTime: period === 900000 ? 120000 : 60000,
+          }
+        : {}),
+  });
 }
 export function refresh() {
   return client.invalidateQueries();
+}
+
+export async function attachmentBytes(path: string) {
+  const res = await fetch(path, {
+    headers: workspace ? { "X-Workspace": workspace } : {},
+    cache: "no-store",
+  });
+  if (
+    !res.ok ||
+    !res.headers.get("content-type")?.startsWith("application/octet-stream")
+  )
+    throw Error("Attachment unavailable");
+  return res.arrayBuffer();
 }
