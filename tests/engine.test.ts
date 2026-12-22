@@ -273,3 +273,47 @@ it("keeps outgoing commitments tentative and ignores quoted promises", async () 
     ).item,
   ).toBeUndefined();
 });
+
+it("coalesces missed private reviews, advances the timer atomically and stops at the limit", async () => {
+  const { env, db } = setup();
+  const day = 86400000;
+  const now = Date.UTC(2026, 3, 1, 12);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(now);
+    const create = async (kind: string) =>
+      app.request(
+        "/engine",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            kind,
+            title: "Study review",
+            due: now - 2 * day,
+            repeat: { days: 1, remaining: 4 },
+          }),
+        },
+        env,
+      );
+    expect((await create("task")).status).toBe(400);
+    const id = (await (await create("workflow")).json()).id;
+    await Promise.all([tick(env), tick(env)]);
+    const first = await list<Item>(env, "items");
+    expect(first.filter((i) => i.state === "review")).toHaveLength(1);
+    expect(first.find((i) => i.id === id)).toMatchObject({
+      due: now + day,
+      state: "active",
+      repeat: { days: 1, remaining: 1 },
+    });
+    vi.setSystemTime(now + day);
+    await tick(env);
+    await tick(env);
+    const final = await list<Item>(env, "items");
+    expect(final.filter((i) => i.state === "review")).toHaveLength(2);
+    expect(final.find((i) => i.id === id)?.state).toBe("completed");
+    expect(await list(env, "timers")).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+    db.close();
+  }
+});

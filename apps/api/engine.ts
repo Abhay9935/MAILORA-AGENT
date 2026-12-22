@@ -24,6 +24,12 @@ const due = z
   .positive()
   .max(Date.UTC(2100, 0, 1));
 const create = z.strictObject({
+  repeat: z
+    .strictObject({
+      days: z.union([z.literal(1), z.literal(7)]),
+      remaining: z.number().int().min(2).max(12),
+    })
+    .optional(),
   source: z
     .string()
     .regex(/^[a-zA-Z0-9_-]{1,128}$/)
@@ -224,10 +230,16 @@ app.post("/engine", async (c) => {
       .first<string>("value");
     if (!old) conflict();
     const item = await open<Item>(c.env, "items", body.id, old);
+    if (item.repeat && body.action === "edit" && body.due === null) conflict();
     const next = transition(item, body);
     await save(c.env, next, body.action, old, item);
     return c.json(next);
   }
+  if (body.repeat && (body.kind !== "workflow" || !body.due))
+    return c.json(
+      { error: "Only scheduled review workflows can repeat." },
+      400,
+    );
   const item: Item = {
     ...body,
     id: crypto.randomUUID(),
@@ -353,10 +365,21 @@ async function wake(env: Env, item: Pick<Item, "id">) {
       old,
     );
   else if (latest.state === "active" && latest.kind === "workflow") {
+    // One catch-up review after downtime. Never replay each elapsed interval.
+    const now = Date.now();
+    const interval = (latest.repeat?.days ?? 1) * 86400000;
+    const elapsed = Math.floor((now - latest.due) / interval) + 1;
+    const remaining = (latest.repeat?.remaining ?? 1) - elapsed;
+    const next = latest.due + elapsed * interval;
+    const repeat =
+      latest.repeat && remaining > 0 && next <= Date.UTC(2100, 0, 1)
+        ? { ...latest.repeat, remaining }
+        : undefined;
     const proposal: Item = {
       ...latest,
+      repeat: undefined,
       revision: undefined,
-      id: "next-" + item.id,
+      id: "next-" + item.id + (latest.repeat ? "-" + latest.due : ""),
       kind: "attention",
       state: "review",
       title: latest.detail.slice(0, 200) || latest.title,
@@ -366,7 +389,9 @@ async function wake(env: Env, item: Pick<Item, "id">) {
     const completed = await seal(env, "items", item.id, {
       ...latest,
       revision: undefined,
-      state: "completed",
+      repeat,
+      due: repeat ? next : latest.due,
+      state: repeat ? "active" : "completed",
     });
     const results = await env.DB.batch([
       env.DB.prepare(
@@ -381,9 +406,13 @@ async function wake(env: Env, item: Pick<Item, "id">) {
         item.id,
         completed,
       ),
-      env.DB.prepare(
-        "DELETE FROM records WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
-      ).bind(item.id, item.id, completed),
+      repeat
+        ? env.DB.prepare(
+            "UPDATE records SET at=? WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+          ).bind(next, item.id, item.id, completed)
+        : env.DB.prepare(
+            "DELETE FROM records WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+          ).bind(item.id, item.id, completed),
     ]);
     if (results[0].meta.changes)
       await (

@@ -92,6 +92,7 @@ function Form({
   const [options, change] = useState<Rule>(item?.rule ?? {});
   const [title, setTitle] = useState(item?.title ?? "");
   const [responsible, assign] = useState(item?.responsible ?? "");
+  const [repeat, setRepeat] = useState(0);
   const [detail, setDetail] = useState(item?.detail ?? "");
   const [date, setDate] = useState(
     snooze
@@ -137,6 +138,9 @@ function Form({
           }
           const fields = {
             ...(rule ? { rule: options } : {}),
+            ...(workflow && !item && repeat
+              ? { repeat: { days: repeat, remaining: repeat === 1 ? 7 : 4 } }
+              : {}),
             ...(item?.risk === "commitment" && responsible.trim()
               ? { responsible }
               : {}),
@@ -224,6 +228,19 @@ function Form({
             detail={detail.trim()}
             others={items.filter((i) => i.id !== item?.id)}
           />
+        )}
+        {workflow && !item && (
+          <label>
+            Repeat private review
+            <select
+              value={repeat}
+              onChange={(e) => setRepeat(Number(e.target.value))}
+            >
+              <option value={0}>Once</option>
+              <option value={1}>Every 24 hours · 7 reviews</option>
+              <option value={7}>Every 7 days · 4 reviews</option>
+            </select>
+          </label>
         )}
         {snooze && item?.due && (
           <p>Snoozing replaces the current due date of {when(item.due)}.</p>
@@ -404,6 +421,12 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
                       : "Due"}{" "}
                   · {when(due)}
                 </time>
+              )}
+              {item.repeat && (
+                <span>
+                  Every {item.repeat.days === 1 ? "24 hours" : "7 days"} ·{" "}
+                  {item.repeat.remaining} reviews left
+                </span>
               )}
               {item.vip && <strong>VIP</strong>}
               {item.tag && <span className="wk-status">#{item.tag}</span>}

@@ -41,6 +41,7 @@ export const ruleSchema = z
   );
 export type Rule = z.infer<typeof ruleSchema>;
 export type Item = {
+  repeat?: { days: 1 | 7; remaining: number };
   revision?: string;
   rule?: Rule;
   tag?: string;

@@ -32,3 +32,11 @@ Read [the requirement matrix](qa-matrix.md), [original independent report](paral
 - The synchronous stale-write exception stalled Node Web Locks. The async lock callback releases it correctly. All 109 unit tests in the baseline rerun passed. Playwright passed both [recovery journeys](qa-offline.md) and the mobile [notification controls](push.md) after clearing previous permission grants and observing permission changes. All five [owner journeys](qa-owner.md) passed in an isolated repeat.
 - Added the Worker compatibility flag required for redirect rejection. The isolated provider run measured two refreshes, two history reads, two downloads, one dispatch and one reconciliation. No unexpected calls. The separate Python polling run passed pairing, local model unavailability, restart, pause, controlled model response, document extraction and revocation.
 - The 60-cycle scheduler run completed 300 triggers in 124.756 seconds, 2,220 metered writes, 98,304 bytes, zero outbound attempts. These are accelerated local tests with deliberate interruptions. Real delivery and sustained operation with the laptop off still need approved staging.
+
+## Phase 1 · assistant
+
+Added [writing and review tools](ai.md), scoped lexical search, thread review, tone, proofreading, translation requests and weekly summaries. The local companion default is llama3.2:3b. Seventeen AI tests and a mobile browser journey exercised consent and controlled results. No installed model or device quality evidence is available. Review generation before use. Secondary accounts are outside assistant search.
+
+## Phase 3 · automation
+
+Added bounded recurring private reviews to [Workflows](engine.md). The SQLite regression advanced a missed schedule under concurrent ticks, checked exactly one review, reached the limit and verified timer cleanup. All ten engine tests passed. Rule-based private tagging and partial provider organization remain distinct. Arbitrary automatic Gmail labeling or sending is outside this planner.
