@@ -239,3 +239,64 @@ footer {
     opacity: 1 !important;
   }
 }
+.cover .homeLogo {
+  color: var(--text);
+}
+.cover .secondaryAccount {
+  display: block;
+  color: var(--accent);
+  margin: 0 auto 8px;
+  min-height: 42px;
+}
+.cover .notice {
+  font-size: 15px;
+  margin-top: 8px;
+}
+.cover .value {
+  text-align: left;
+  list-style: disc;
+  padding-left: 18px;
+  margin-top: 14px;
+}
+.cover .value li {
+  margin: 5px 0;
+}
+.cover form a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+}
+.cover footer {
+  flex-wrap: wrap;
+  text-align: center;
+  font-size: 14px;
+}
+.cover .btn {
+  margin: 10px 0;
+}
+.cover form {
+  padding: 24px;
+}
+:root.light .cover {
+  background: radial-gradient(ellipse at 28% 46%, #e9e6ff, transparent 55%);
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .cover .art svg,
+  .cover .seal {
+    display: none;
+  }
+  .cover .art h1 {
+    display: block;
+    margin: 12px auto;
+  }
+  .cover form {
+    padding: 18px;
+  }
+  .cover h2 {
+    font-size: 22px;
+  }
+}

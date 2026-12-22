@@ -24,7 +24,8 @@ test("shows Google sign-in separately from admin login", async ({ page }) => {
     page.getByRole("button", { name: "Continue with Google" }),
   ).toBeVisible();
   await expect(page.getByLabel("Owner password", { exact: true })).toBeHidden();
-  await page.getByText("Admin login", { exact: true }).click();
+  await expect(page.getByText("Admin login")).toHaveCount(0);
+  await page.goto("/admin");
   await expect(
     page.getByLabel("Owner password", { exact: true }),
   ).toBeVisible();

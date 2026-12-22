@@ -51,7 +51,11 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
           headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify(body),
         },
-  );
+  ).catch(() => {
+    throw Error(
+      "Cannot reach Mailora. Check your connection and refresh before retrying.",
+    );
+  });
   if (response.status === 401 && path !== "/login" && workspace) {
     eraseOffline();
     sessionStorage.clear();
@@ -59,8 +63,15 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
     location.reload();
     throw Error("Please sign in again");
   }
-  const result: any = await response.json();
-  if (!response.ok) throw new Error(result.error || "Request failed");
+  const result: any = await response.json().catch(() => {
+    throw Error(
+      "Mailora could not read the response. Refresh to check the latest status.",
+    );
+  });
+  if (!response.ok)
+    throw new Error(
+      result.error || "Request failed. Refresh to check the latest status.",
+    );
   if (boundary || path === "/login") {
     lastCheck = 0;
     changes?.postMessage("reset");
