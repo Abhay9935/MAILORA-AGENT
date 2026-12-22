@@ -757,6 +757,17 @@ it("ranks distinct opens only with permission and resets", async () => {
   expect((await status()).senders).toEqual([
     { sender: "a@example.org", count: 1 },
   ]);
+  for (const preference of ["higher", "lower", "auto"]) {
+    await call(env, "priority", cookie, {
+      action: "correct",
+      id: "m",
+      preference,
+    });
+    await act("open");
+    expect((await status()).senders[0].preference).toBe(
+      preference === "auto" ? undefined : preference,
+    );
+  }
   await act("reset");
   expect((await status()).senders).toEqual([]);
   await act("disable");

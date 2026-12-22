@@ -181,3 +181,17 @@ export function answerFrom(q: string, items: Evidence[], pick?: number) {
       : "")
   );
 }
+
+// Corrections adjust ordinary mail without promoting newsletters above urgent mail.
+export function inboxRank(
+  weight: number,
+  habit?: { count: number; preference?: "higher" | "lower" },
+) {
+  const adjustment =
+    habit?.preference === "higher" ? 6 : habit?.preference === "lower" ? -6 : 0;
+  return (
+    weight +
+    (weight >= 100 || weight < 0 ? adjustment / 100 : adjustment) +
+    (habit?.count || 0) / 1000
+  );
+}

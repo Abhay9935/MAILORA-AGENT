@@ -1,3 +1,4 @@
+import Chime from "./Chime";
 import { nextMailCheck } from "../inboxCache";
 import "./base.css";
 import "./shell.css";
@@ -333,6 +334,9 @@ function Shell() {
           {(pause.error || settings.error) && (
             <p role="alert">{(pause.error || settings.error)?.message}</p>
           )}
+          <div hidden={page !== "Integrations"}>
+            <Chime active={!!alerts?.push && !paused} />
+          </div>
           <Suspense fallback={<p>Loading workspace…</p>}>
             {[
               "Smart Inbox",

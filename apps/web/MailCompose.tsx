@@ -1,3 +1,4 @@
+import { WriteLocal } from "./WriteLocal";
 import { PersonTone } from "./PersonTone";
 import { placeholder, reviewWarnings } from "../draftChecks";
 import { addresses } from "./MailUtils";
@@ -305,6 +306,14 @@ export function Compose({
               value={draft.body}
               placeholder="Write a message…"
               onChange={(e) => set({ ...draft, body: e.target.value })}
+            />
+            <WriteLocal
+              insert={(s) =>
+                set({
+                  ...draft,
+                  body: [draft.body, s].filter(Boolean).join("\n\n"),
+                })
+              }
             />
           </>
         )}

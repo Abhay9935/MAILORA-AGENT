@@ -223,9 +223,10 @@ export default function Cover({
               </ul>
             </>
           )}
-          <div className="flex gap-4 text-sm mt-3">
+          <div className="flex flex-wrap gap-4 text-sm mt-3">
             <a href="/about">About Mailora</a>
             <a href="/terms">Terms</a>
+            <a href="/pricing">Pricing</a>
           </div>
           <Install />
           {admin && (

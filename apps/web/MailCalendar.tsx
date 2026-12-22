@@ -1,3 +1,4 @@
+import { downloadCalendar } from "./integrations/calendarExport";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { api, useData, refresh } from "./shared";
@@ -22,6 +23,7 @@ export function Calendar() {
   );
   const today = localTime(Date.now(), zone).slice(0, 10);
   const [date, setDate] = useState(today);
+  const [exportError, failExport] = useState(false);
   const [view, setView] = useState("Week");
   const [editing, setEditing] = useState<Meeting>();
   const cursor = new Date(date);
@@ -97,6 +99,32 @@ export function Calendar() {
           New event
         </button>
       </div>
+      {data?.length && !error && !isFetching ? (
+        <div className="row">
+          <button
+            className="btn"
+            onClick={() => {
+              try {
+                downloadCalendar(data);
+                failExport(false);
+              } catch {
+                failExport(true);
+              }
+            }}
+          >
+            Export {data.length} events (.ics)
+          </button>
+          <small>
+            Loaded events only. Titles and dates are saved on this device. No
+            guest list or invitations.
+          </small>
+          {exportError && (
+            <p role="alert">
+              Could not export these events. Check the dates and try again.
+            </p>
+          )}
+        </div>
+      ) : null}
       {error && <p role="alert">{error.message}</p>}
       {isFetching && <p>Updating calendar…</p>}
       {data && (

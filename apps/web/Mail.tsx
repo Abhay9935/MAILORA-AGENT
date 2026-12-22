@@ -1,3 +1,4 @@
+import { inboxRank } from "../attention";
 import { signalsFor } from "../attention";
 import { useQuery } from "@tanstack/react-query";
 import { Offline } from "./offline/Offline";
@@ -372,7 +373,11 @@ function Inbox({
   }
   const habits = useData<{
     enabled: boolean;
-    senders: { sender: string; count: number }[];
+    senders: {
+      sender: string;
+      count: number;
+      preference?: "higher" | "lower";
+    }[];
   }>("/priority");
   const learn = useMutation({
     mutationFn: (body: object) => api("/priority", body),
@@ -380,9 +385,12 @@ function Inbox({
       await habits.refetch();
     },
   });
+  const habit = (m: Message) =>
+    habits.data?.senders?.find(
+      (h) => h.sender === m.from?.trim().toLowerCase(),
+    );
   const rank = (m: Message) =>
-    habits.data?.senders?.find((h) => h.sender === m.from?.trim().toLowerCase())
-      ?.count || 0;
+    inboxRank(signalsFor(m).weight, ranked ? habit(m) : undefined);
   const ranked = folder === "INBOX" && !search && habits.data?.enabled;
   // Filter only loaded mail while typing. Gmail handles submitted queries,
   // including advanced operators and messages outside the loaded page.
@@ -414,12 +422,7 @@ function Inbox({
               )
             : m.labels.includes(folder)),
   );
-  if (!search && folder === "INBOX")
-    filtered.sort(
-      (a, b) =>
-        signalsFor(b).weight - signalsFor(a).weight ||
-        (ranked ? rank(b) - rank(a) : 0),
-    );
+  if (!search && folder === "INBOX") filtered.sort((a, b) => rank(b) - rank(a));
   const selected = filtered.find((m) => m.id === id);
   const thread = selected
     ? messages
@@ -627,9 +630,10 @@ function Inbox({
                 <details>
                   <summary>Sender priority · {ranked ? "On" : "Off"}</summary>
                   <p>
-                    Rank each page by distinct inbox messages you click per
-                    sender. Store up to 20 message IDs per sender for 40 senders
-                    in your encrypted workspace.
+                    Learn from opens and your corrections. Open a message to
+                    change its sender priority. Urgent signals still come first.
+                    Store up to 20 message IDs per sender for 40 senders in your
+                    encrypted workspace.
                   </p>
                   <button
                     disabled={learn.isPending}
@@ -693,8 +697,14 @@ function Inbox({
                       {new Date(m.date).toLocaleDateString()} ·{" "}
                       {m.labels.includes("STARRED") ? "★ " : ""}
                       {m.from}
-                      {ranked && rank(m) > 0 && (
-                        <span> · Opened {rank(m)} from this sender</span>
+                      {ranked && habit(m)?.preference && (
+                        <span> · Your priority: {habit(m)?.preference}</span>
+                      )}
+                      {ranked && !!habit(m)?.count && (
+                        <span>
+                          {" "}
+                          · Opened {habit(m)?.count} from this sender
+                        </span>
                       )}
                     </small>
                     {m.labels.includes("UNREAD") ? (
@@ -848,6 +858,26 @@ function Inbox({
                   </small>
                   {signalsFor(m).reasons.length > 0 && (
                     <p>Inbox signals · {signalsFor(m).reasons.join(" · ")}</p>
+                  )}
+                  {ranked && m.id === id && m.labels.includes("INBOX") && (
+                    <label>
+                      Sender priority{" "}
+                      <select
+                        disabled={learn.isPending}
+                        value={habit(m)?.preference || "auto"}
+                        onChange={(e) =>
+                          learn.mutate({
+                            action: "correct",
+                            id: m.id,
+                            preference: e.target.value,
+                          })
+                        }
+                      >
+                        <option value="auto">Learn from opens</option>
+                        <option value="higher">Higher priority</option>
+                        <option value="lower">Lower priority</option>
+                      </select>
+                    </label>
                   )}
                   {m.unsubscribe && <Unsubscribe message={m} />}
                   <MailBody body={m.body} />

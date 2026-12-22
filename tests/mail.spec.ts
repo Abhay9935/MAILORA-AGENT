@@ -345,3 +345,48 @@ test("thread proof, hostile model output and cancelling the placeholder warning 
   await submit;
   expect(sent).toBe(0);
 });
+test("local multilingual writing previews and appends only on request", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "LanguageModel", {
+      value: {
+        availability: async () => "available",
+        create: async () => ({
+          destroy() {},
+          prompt: async (s: string) =>
+            s.includes("Friday") ? "Bonjour, vendredi." : "Invented $400",
+        }),
+      },
+    }),
+  );
+  await page.route("**/api/google/**", (r) =>
+    r.fulfill({
+      json: r.request().url().endsWith("/status")
+        ? { email: "test@example.invalid", scopes: ["gmail"] }
+        : [],
+    }),
+  );
+  await page.goto("/#Smart%20Inbox");
+  await page
+    .getByLabel("Owner password", { exact: true })
+    .fill(process.env.TEST_PASSWORD!);
+  await page.getByText("Unlock workspace", { exact: true }).click();
+  await page.getByRole("button", { name: "Compose", exact: true }).click();
+  const message = page.getByLabel("Message", { exact: true });
+  await message.fill("Original");
+  await page.getByText("Write in another language").click();
+  await page.getByLabel("Draft language").selectOption("French");
+  await page.getByLabel("My points").fill("Friday");
+  await page.getByText("Generate draft", { exact: true }).click();
+  await expect(
+    page.getByText("Bonjour, vendredi.", { exact: true }),
+  ).toBeVisible();
+  await expect(message).toHaveValue("Original");
+  await page.getByText("Append to message").click();
+  await expect(message).toHaveValue("Original\n\nBonjour, vendredi.");
+  await page.getByLabel("My points").fill("Thanks");
+  await page.getByText("Generate draft", { exact: true }).click();
+  await expect(page.getByText(/Template only/)).toBeVisible();
+  await expect(page.getByText("Invented $400")).toHaveCount(0);
+});

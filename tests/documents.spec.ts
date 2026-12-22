@@ -24,6 +24,19 @@ test("local document preview, category correction and English OCR", async ({
       }),
     ),
   ];
+  const image = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 710;
+    c.height = 180;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 710, 180);
+    ctx.fillStyle = "black";
+    ctx.font = "60px sans-serif";
+    ctx.fillText("Monday meeting", 50, 110);
+    return c.toDataURL().split(",")[1];
+  });
+  files.push(Buffer.from(image, "base64"));
   const msg = {
     id: "doc",
     threadId: "d",
@@ -34,11 +47,13 @@ test("local document preview, category correction and English OCR", async ({
     date: Date.now(),
     subject: "Document",
     body: "Read",
-    attachments: ["scan.pdf", "report.docx", "invoice.xlsx"].map((name, i) => ({
-      name,
-      id: String(i),
-      size: files[i].length,
-    })),
+    attachments: ["scan.pdf", "report.docx", "invoice.xlsx", "meeting.png"].map(
+      (name, i) => ({
+        name,
+        id: String(i),
+        size: files[i].length,
+      }),
+    ),
   };
   await page.route("**/api/google/**", (r) => {
     const path = new URL(r.request().url()).pathname.split("/").pop()!;
@@ -76,6 +91,10 @@ test("local document preview, category correction and English OCR", async ({
   await page.getByText(/Scan text/).click();
   await expect(page.locator("pre").first()).toContainText("Meeting Monday", {
     timeout: 15000,
+  });
+  await page.getByText("Scan image · English").click();
+  await expect(page.locator("pre").last()).toContainText("Monday meeting", {
+    timeout: 10000,
   });
   await page.reload();
   await page.locator(".mx-item button").first().click();
@@ -143,7 +162,9 @@ test("offline inbox is opt-in, encrypted, locked and cleared on sign out", async
   await context.setOffline(false);
   await page.reload();
   await page.getByText("Sign out", { exact: true }).click();
-  await expect(page.getByLabel("Owner password", { exact: true })).toBeVisible();
+  await expect(
+    page.getByLabel("Owner password", { exact: true }),
+  ).toBeVisible();
   await expect.poll(storage).toBeNull();
 });
 test("analytics date filters and CSV export use the same events", async ({
