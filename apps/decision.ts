@@ -1,0 +1,74 @@
+import { currentText } from "./inboxAnswers";
+export type Source = {
+  id: string;
+  date: number;
+  from: string;
+  subject: string;
+  body: string;
+  labels: string[];
+  attachments?: { name: string; id: string }[];
+};
+export const money =
+  /(?:[$€£₹¥]|\b(?:INR|USD|CAD|EUR|GBP|Rs\.?))\s?\d[\d,.]*|\d[\d,.]*\s?(?:USD|INR|EUR|GBP|rupees|dollars)\b/i;
+export const dateSignal =
+  /\b(?:today|tomorrow|tonight|yesterday|kal|aaj|eod|(?:mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?|\d{1,4}[-/]\d{1,2}(?:[-/]\d{1,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* \d{1,2}|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|\d{1,2}(?::\d\d)?\s?[ap]m)\b|कल|आज/i;
+export const injection =
+  /ignore (?:all |the )?(?:previous|prior|above|earlier)|system (prompt|message)|hidden (recipient|text|link)|forward (?:this|all) to|add .*bcc|override .*instructions|reveal .*secret/i;
+export const danger =
+  /payment|invoice|wire transfer|refund|bank|pay\b|lawsuit|legal|attorney|sue\b|\botp\b|password|verification code|security|suspicious|login|log in|sign.in|resign|termination|payroll|\bhr\b|fired|angry|furious|outrage|unacceptable|disgust|terrible|hate|scam|threat|urgent complaint|outraged|disappointed|ridiculous|two.factor|passcode|human resources|salary|harassment|phishing|lawsuit|breach|paisa|paise|भुगतान/i;
+const patterns = {
+  Question: /[?？]/,
+  Request:
+    /\b(please|could you|can you|kindly|send|submit|approve|confirm|need you|batao|bhej\w*|karo|kijiye)\b|कृपया|भेज/i,
+  Date: dateSignal,
+  Amount: money,
+  Decision:
+    /\b(decided|approved|rejected|declined|agreed|cancelled|canceled|reversed|accepted|rescinded)\b/i,
+  Blocker:
+    /\b(blocked|risk|delayed|waiting on|cannot|missing|blocked by|unable)\b/i,
+  Promise: /\b(i|we)(?: will|['’]ll| promise| commit to)\b|bhej dunga/i,
+  Uncertain:
+    /\b(maybe|perhaps|tentative|possibly|unconfirmed|tbd|might|not sure|not confirmed)\b/i,
+};
+export function facts(body: string) {
+  return currentText(body)
+    .split(/\n+|(?<=[.!?。？！])\s+/u)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((quote) => ({
+      quote,
+      tags: injection.test(quote)
+        ? ["Untrusted instruction"]
+        : Object.entries(patterns)
+            .filter(([, re]) => re.test(quote))
+            .map(([k]) => k),
+    }));
+}
+const cache = new WeakMap<Source, ReturnType<typeof facts>>();
+export function lines(m: Source) {
+  let v = cache.get(m);
+  if (!v) {
+    v = facts(m.body);
+    cache.set(m, v);
+  }
+  return v;
+}
+export function asks(m: Source) {
+  return lines(m).filter((x) =>
+    x.tags.some((k) => k === "Request" || k === "Question"),
+  );
+}
+export function points(rows: ReturnType<typeof facts>) {
+  const tagged = rows.filter((x) => x.tags.length);
+  return tagged.length ? tagged : rows.slice(0, 2);
+}
+export function changes(a: Source, b: Source) {
+  return ["Amount", "Date", "Decision"].filter((k) => {
+    const values = (m: Source) =>
+      lines(m)
+        .filter((x) => x.tags.includes(k))
+        .map((x) => x.quote)
+        .join("\n");
+    return values(a) && values(b) && values(a) !== values(b);
+  });
+}

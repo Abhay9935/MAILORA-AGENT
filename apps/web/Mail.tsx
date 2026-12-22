@@ -339,6 +339,7 @@ function Inbox({
   const [folder, open] = useState(
     outbox() ? "OUTBOX" : source() ? "ALL" : "INBOX",
   );
+  const [previews, preview] = useState<Record<string, string>>({});
   const [id, select] = useState(source);
   const [checked, check] = useState<string[]>([]);
   const [query, setQuery] = useState("");
@@ -403,9 +404,15 @@ function Inbox({
   const selected = filtered.find((m) => m.id === id);
   const thread = selected
     ? messages
-        .filter((m) => m.threadId === selected.threadId)
+        .filter(
+          (m) =>
+            m.id === selected.id ||
+            (m.threadId && m.threadId === selected.threadId),
+        )
         .sort((a, b) => a.date - b.date)
     : [];
+  const version = thread.map((x) => x.id + "-" + x.date).join(",");
+  useEffect(() => preview({}), [selected?.threadId]);
   const find = useMutation({
     mutationFn: (token: string) =>
       api<{ messages: Message[]; nextPageToken?: string }>(
@@ -801,7 +808,12 @@ function Inbox({
                 </fieldset>
               )}
               {thread.map((m) => (
-                <details key={m.id} className="mx-entry" open={m.id === id}>
+                <details
+                  id={"original-" + m.id}
+                  key={m.id}
+                  className="mx-entry"
+                  open={m.id === id}
+                >
                   <summary>{m.subject || "Untitled"}</summary>
                   <p>
                     {m.from} → {m.to}
@@ -811,20 +823,27 @@ function Inbox({
                   </small>
                   {m.unsubscribe && <Unsubscribe message={m} />}
                   <MailBody body={m.body} />
-                  {m.body && (
-                    <MessageHelp
-                      sender={m.labels.includes("SENT") ? m.to : m.from}
-                      key={m.id}
-                      body={compact(m.body)}
-                      subject={m.subject}
-                      draft={(text) => reply(m, false, text)}
-                    />
-                  )}
+                  <MessageHelp
+                    current={m}
+                    thread={thread}
+                    previews={previews}
+                    sender={m.labels.includes("SENT") ? m.to : m.from}
+                    key={version}
+                    body={m.body}
+                    subject={m.subject}
+                    draft={(text) => reply(m, false, text)}
+                  />
                   {m.attachments.map((a) => (
                     <Attachment
                       key={m.id + "-" + a.id}
                       message={m.id}
                       file={a}
+                      onPreview={(value) =>
+                        preview((old) => ({
+                          ...old,
+                          [m.id + ":" + a.id]: value,
+                        }))
+                      }
                     />
                   ))}
                   <div className="mx-row">
