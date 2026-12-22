@@ -19,6 +19,8 @@ test("private workspace, keyboard navigation, emergency pause and erasure", asyn
   await page.getByText("Unlock workspace").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(500);
+  const root = page.locator("html");
+  await expect(root).toHaveCSS("color-scheme", "light");
   await capture("login");
   await page
     .getByLabel("Owner password", { exact: true })
@@ -29,6 +31,15 @@ test("private workspace, keyboard navigation, emergency pause and erasure", asyn
   expect(usage.budget.counters.requests).toBeGreaterThan(0);
   expect(usage.budget.counters.reads).toBeGreaterThan(0);
   await capture("dashboard");
+  const toggle = page.getByRole("button", { name: "Change theme" });
+  await expect(root).toHaveCSS("color-scheme", "light");
+  await toggle.click();
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  await page.reload();
+  await expect(toggle).toBeVisible();
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  await toggle.click();
+  await expect(root).toHaveCSS("color-scheme", "light");
   expect((await request.get("/cdn-cgi/handler/scheduled")).ok()).toBe(true);
   await expect
     .poll(
