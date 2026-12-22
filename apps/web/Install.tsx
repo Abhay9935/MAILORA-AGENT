@@ -50,10 +50,16 @@ export default function Install() {
       </button>
       {help && (
         <p role="status">
-          On iPhone or iPad, open Safari and choose Share → Add to Home Screen.
-          On Android, use Chrome’s menu → Install app or Add to Home screen. On
-          a computer, look for the install icon in Chrome or Edge. You need
-          internet access to read mail.
+          <strong>iPhone or iPad</strong> — open Safari and choose Share → Add
+          to Home Screen.
+          <br />
+          <strong>Android</strong> — use Chrome’s menu → Install app or Add to
+          Home screen.
+          <br />
+          <strong>Desktop</strong> — look for the install icon in Chrome or
+          Edge.
+          <br />
+          You need internet access to read mail.
         </p>
       )}
     </div>

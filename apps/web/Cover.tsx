@@ -117,6 +117,7 @@ export default function Cover({
   google?: boolean;
   selfSignup?: boolean;
 }) {
+  const admin = !google || location.pathname === "/admin";
   const error = new URLSearchParams(location.search).get("signin");
   const [problem, setProblem] = useState(
     error === "retry"
@@ -150,7 +151,9 @@ export default function Cover({
   } = useForm<{ password: string }>();
   return (
     <main className="cover">
-      <Brand />
+      <a href="/" className="homeLogo">
+        <Brand />
+      </a>
       <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
         <div className="art">
           <Orbit />
@@ -174,16 +177,15 @@ export default function Cover({
           <div className="seal">
             <LockKeyhole size={23} />
           </div>
-          <h2>{google ? "Welcome to Mailora" : "Unlock Mailora"}</h2>
-          {google && (
+          <h2>{!admin ? "Welcome to Mailora" : "Unlock Mailora"}</h2>
+          {!admin && (
             <>
-              <p>
-                {selfSignup
-                  ? "Sign in with Google to join the beta or return to your account."
-                  : "Use the Google account your admin added."}{" "}
-                Sign-in uses your email address. Gmail access is a separate
-                choice.
+              <p className="notice">
+                Mailora is a beta for evaluation. Google verification is
+                pending. Try a test mailbox first. Signing in does not connect
+                Gmail. You choose separately whether to connect it.
               </p>
+              {!selfSignup && <p>Use the Google account your admin added.</p>}
               <button
                 className="btn primary"
                 type="button"
@@ -196,12 +198,23 @@ export default function Cover({
               <button
                 type="button"
                 disabled={starting}
+                className="secondaryAccount"
                 onClick={() => googleLogin(true)}
               >
                 Use another Google account
               </button>
               {problem && <p role="alert">{problem}</p>}
-              <a href="/privacy.html">How we use your data</a>
+              <a href="/privacy">How we use your data</a>
+              <ul className="value">
+                <li>Find important messages in Gmail.</li>
+                <li>
+                  Review and approve replies. Only auto-reply rules you enable
+                  send your approved text automatically to addresses you choose.
+                  Stop them in Integrations.
+                </li>
+                <li>Turn emails into tasks and follow-ups.</li>
+                <li>Disconnect Gmail or erase your workspace anytime.</li>
+              </ul>
             </>
           )}
           <div className="flex gap-4 text-sm mt-3">
@@ -209,35 +222,38 @@ export default function Cover({
             <a href="/terms">Terms</a>
           </div>
           <Install />
-          <details open={!google}>
-            <summary>Admin login</summary>
-            <label htmlFor="password">Owner password</label>
-            <div className="password">
-              <input
-                id="password"
-                required
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                type={visible ? "text" : "password"}
-                {...register("password")}
-              />
-              <button
-                type="button"
-                aria-label="Toggle password visibility"
-                onClick={() => toggle(!visible)}
-              >
-                {visible ? <EyeOff /> : <Eye />}
+          {admin && (
+            <details open>
+              <summary>Admin login</summary>
+              <label htmlFor="password">Owner password</label>
+              <div className="password">
+                <input
+                  id="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  type={visible ? "text" : "password"}
+                  {...register("password")}
+                />
+                <button
+                  type="button"
+                  aria-label="Toggle password visibility"
+                  onClick={() => toggle(!visible)}
+                >
+                  {visible ? <EyeOff /> : <Eye />}
+                </button>
+              </div>
+              {errors.password && <p role="alert">{errors.password.message}</p>}
+              <button disabled={isSubmitting} className="btn primary">
+                Unlock workspace <ArrowRight />
               </button>
-            </div>
-            {errors.password && <p role="alert">{errors.password.message}</p>}
-            <button disabled={isSubmitting} className="btn primary">
-              Unlock workspace <ArrowRight />
-            </button>
-          </details>
+            </details>
+          )}
         </form>
       </motion.section>
       <footer>
         <ShieldCheck size={16} /> Private workspaces · Encrypted storage
+        <span>For help, use the support email on Google’s consent screen.</span>
       </footer>
     </main>
   );

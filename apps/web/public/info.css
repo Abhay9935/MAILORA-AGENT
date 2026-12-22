@@ -63,3 +63,16 @@ footer {
 strong {
   color: #282c45;
 }
+nav a,
+footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+}
+a:focus-visible {
+  outline: 3px solid #5235b8;
+  outline-offset: 3px;
+}
+body {
+  overflow-wrap: anywhere;
+}
