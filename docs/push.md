@@ -28,14 +28,16 @@ Transfer all three entries securely into the target Worker's secret configuratio
 
 ## Preferences and data
 
-Open **Device** on a private browser. Grant permission explicitly and enable only desired events. Signing out leaves delivery enabled. Disable notifications before uninstalling. If the device is lost, remove all registrations from another authenticated session. This stops future server delivery after completion, but cannot retract an in-flight notification or revoke an OS permission on a remote device. Erasing MailOS also removes all registrations.
+Open **Device** on a private browser. Grant permission explicitly and enable only desired events. Signing out leaves delivery enabled. Disable notifications before uninstalling. If the device is lost, remove all registrations from another authenticated session. This stops future server delivery after completion, but cannot retract an in-flight notification or revoke an OS permission on a remote device. Erasing MailOS also removes all registrations. When disabling or resetting, MailOS asks this browser to dismiss existing alerts and clear its badge if supported. This cannot clear a different device's lock screen.
+
+If a browser subscription has expired or belongs to an old application key, choose **Disable notifications**, then **Enable notifications**. The Worker retires expired or superseded registrations during subsequent active dispatch cycles.
 
 All routes require an owner session. POST requests also require JSON and the configured origin.
 
 | Route | Contract |
 | --- | --- |
 | GET `/api/push` | Returns the public application key or null |
-| POST `/api/push` | Accepts a browser subscription and preferences with categories, IANA zone, optional quiet interval or null, and a previews flag. Maximum three devices. |
+| POST `/api/push` | Accepts a browser subscription, the current application server key and preferences with categories, IANA zone, optional quiet interval or null, and a previews flag. Maximum three devices. |
 | POST `/api/push/status` | Accepts an endpoint and returns that device's preferences or null |
 | POST `/api/push/remove` | Removes one endpoint |
 | POST `/api/push/reset` | Requires `{"confirm":"DISABLE_ALL"}` and removes every registration |
@@ -62,4 +64,4 @@ Endpoint expiry (404 or 410) removes the registration. Other delivery failures r
 
 ## Verification
 
-Run `node_modules/.bin/vitest run tests/push.test.ts` for policy, production schema, SQLite persistence, reset, deduplication, retries and encryption checks with a simulated transport. Real delivery requires HTTPS, a supported browser, a configured pair, notification permission and a controlled device. In staging, enable deadlines alone and create an active task due in two hours. Close the app and verify one generic notification after the next scheduled check, no repeat on the following check, correct lock-screen behavior, and no future notifications after disabling. Repeat with quiet hours and each relevant authorized data source. Record browser, OS, timestamp and outcome separately. Never use a real mailbox without permission.
+Run `node_modules/.bin/vitest run tests/push.test.ts` for policy, production schema, SQLite persistence, reset, expiry, key rotation, concurrent delivery, retries and encryption checks with a simulated transport. The tests decrypt the actual Web Push body with a disposable subscriber key to check generic and opt-in previews. Real delivery requires HTTPS, a supported browser, a configured pair, notification permission and a controlled device. In staging, enable deadlines alone and create an active task due in two hours. Close the app and verify one generic notification after the next scheduled check, no repeat on the following check, correct lock-screen behavior, and no future notifications after disabling. Repeat with quiet hours and each relevant authorized data source. Record browser, OS, timestamp and outcome separately. Never use a real mailbox without permission.

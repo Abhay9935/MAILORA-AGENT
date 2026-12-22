@@ -42,6 +42,7 @@ export async function unlockVault(
   password: string,
   encrypted: string | null,
   workspace?: string,
+  active: () => boolean = () => true,
 ) {
   const { salt, iv, data } = encrypted
     ? JSON.parse(encrypted)
@@ -72,6 +73,7 @@ export async function unlockVault(
       data: encode(new Uint8Array(ciphertext)),
     });
     const write = () => {
+      if (!active()) throw Error("Drafts locked.");
       if (localStorage.getItem(storageKey) !== encrypted)
         throw Error(
           "Drafts changed in another tab. Copy unsaved text and reopen the drafts.",
@@ -79,11 +81,17 @@ export async function unlockVault(
       localStorage.setItem(storageKey, serialized);
       encrypted = serialized;
     };
-    if (navigator.locks) await navigator.locks.request(storageKey, write);
+    // Some Web Locks implementations retain locks when the callback throws synchronously.
+    if (navigator.locks)
+      await navigator.locks.request(storageKey, async () => write());
     else write();
   }
   if (!encrypted) await persist(state);
-  return { state, persist };
+  return {
+    state,
+    persist,
+    stale: () => localStorage.getItem(storageKey) !== encrypted,
+  };
 }
 
 // Preserve each unconfirmed revision. If a response was lost after the Worker
@@ -95,4 +103,22 @@ export function enqueue(state: Vault, draft: Draft): Vault {
     drafts: [draft, ...state.drafts.filter((item) => item.id !== draft.id)],
     pending: [...state.pending, { draft, base: previous?.revision ?? null }],
   };
+}
+
+// Keep the remote record intact. Move the last local edit to a new ID, removing
+// only queued snapshots superseded by that edit. Other drafts keep their order.
+export function keepBoth(state: Vault, remote: Draft): Vault {
+  const local = state.drafts.find((item) => item.id === remote.id);
+  if (!local || remote.id !== state.pending[0]?.draft.id)
+    throw Error("Conflict no longer current.");
+  return enqueue(
+    {
+      ...state,
+      drafts: state.drafts.map((item) =>
+        item.id === remote.id ? remote : item,
+      ),
+      pending: state.pending.filter((item) => item.draft.id !== remote.id),
+    },
+    { ...local, id: crypto.randomUUID(), revision: crypto.randomUUID() },
+  );
 }

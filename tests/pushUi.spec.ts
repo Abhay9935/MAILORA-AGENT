@@ -42,6 +42,18 @@ test("push requires configuration and explicit opt-in, respects denial and valid
   await page.reload();
   await expect(enable).toBeEnabled();
   expect(await page.evaluate(() => Notification.permission)).toBe("granted");
+  // Playwright grants accumulate until cleared. Verify the actual browser permission.
+  await context.clearPermissions();
+  await context.grantPermissions([], { origin: baseURL });
+  await expect
+    .poll(() => page.evaluate(() => Notification.permission))
+    .toBe("denied");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(panel).toContainText("Notifications are blocked.");
+  await expect(enable).toHaveCount(0);
+  await context.grantPermissions(["notifications"], { origin: baseURL });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(enable).toBeEnabled();
   await expect(panel.getByLabel(/lock screen/)).not.toBeChecked();
   for (const label of [
     "Urgent emails",

@@ -1,10 +1,11 @@
 import { clientProtocol } from "../protocol";
 import { useEffect, useState, useRef } from "react";
-import { api } from "./shared";
+import { api, client } from "./shared";
 import {
   unlockVault,
   storageKey,
   enqueue,
+  keepBoth,
   type Draft,
   type Vault,
 } from "./OfflineVault";
@@ -44,6 +45,8 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
   const [online, setOnline] = useState(navigator.onLine);
   const [error, fail] = useState("");
   const [syncError, stop] = useState("");
+  const [stale, setStale] = useState(false);
+  const [conflict, setConflict] = useState<Draft | null>(null);
   const [password, setPassword] = useState("");
   const generation = useRef(0);
   const pending = vault?.state.pending.length ?? 0;
@@ -51,6 +54,8 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
     function lock() {
       generation.current++;
       setVault(null);
+      setConflict(null);
+      setStale(false);
       setPassword("");
       edit(blank);
       mark(false);
@@ -79,10 +84,11 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
       }
     }
     function storage(e: StorageEvent) {
-      if (e.key === lockEvent) lock();
+      if (e.key === lockEvent || e.key === "mailos.signed-out") lock();
       if (e.key === storageKey || e.key === null) {
         setEnabled(hasVault());
         if (!e.newValue) lock();
+        else setStale(true);
       }
     }
     incoming();
@@ -108,16 +114,33 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  useEffect(() => {
+    if (authenticated) stop("");
+  }, [authenticated]);
   // Only one operation at a time touches the encrypted snapshot.
   useEffect(() => {
-    if (!vault || !authenticated || !online || busy || !pending || syncError)
+    if (
+      !vault ||
+      !authenticated ||
+      !online ||
+      busy ||
+      !pending ||
+      syncError ||
+      stale ||
+      conflict
+    )
       return;
     const { state, persist } = vault;
+    const snapshot = vault;
     const [head, ...tail] = state.pending;
     const token = generation.current;
     setBusy(true);
     async function send() {
       try {
+        if (snapshot.stale()) {
+          setStale(true);
+          return;
+        }
         const response = await fetch("/api/offline/drafts", {
           method: "POST",
           headers: {
@@ -127,11 +150,23 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
           body: JSON.stringify({ ...head, workspace: state.workspace }),
           signal: AbortSignal.timeout(15000),
         });
-        if (response.status === 401) throw Error("Sign in to sync drafts.");
-        if (response.status === 409)
-          throw Error(
-            "Workspace or draft changed. Copy your local drafts before resetting this device.",
-          );
+        if (token !== generation.current) return;
+        if (response.status === 401) {
+          client.setQueryData(["/session"], { authenticated: false });
+          throw Error("Sign in to sync drafts.");
+        }
+        if (response.status === 409) {
+          const issue = (await response.json()) as {
+            current?: Draft;
+            error: string;
+          };
+          if (token !== generation.current) return;
+          if (issue.current?.id === head.draft.id) {
+            setConflict(issue.current);
+            return;
+          }
+          throw Error(issue.error);
+        }
         if (
           !response.ok ||
           ((await response.json()) as { revision?: string }).revision !==
@@ -141,7 +176,8 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
         if (token !== generation.current) return;
         const next = { ...state, pending: tail, synced: Date.now() };
         await persist(next);
-        if (token === generation.current) setVault({ state: next, persist });
+        if (token === generation.current)
+          setVault({ ...snapshot, state: next });
       } catch (e) {
         if (token === generation.current)
           stop(
@@ -154,7 +190,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
       }
     }
     void send();
-  }, [vault, authenticated, online, busy, pending, syncError]);
+  }, [vault, authenticated, online, busy, pending, syncError, stale, conflict]);
 
   async function unlock() {
     const token = generation.current;
@@ -166,8 +202,20 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
       const workspace = enabled
         ? undefined
         : (await api("/offline/enable", {})).workspace;
-      const unlocked = await unlockVault(password, raw, workspace);
+      const unlocked = await unlockVault(
+        password,
+        raw,
+        workspace,
+        () => token === generation.current,
+      );
+      if (unlocked.stale()) throw Error();
       if (token === generation.current) {
+        if (vault) {
+          edit(dirty ? { ...draft, id: "", revision: "" } : blank);
+        }
+        setStale(false);
+        setConflict(null);
+        stop("");
         setVault(unlocked);
         setEnabled(true);
       }
@@ -178,7 +226,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
           : "Could not enable drafts. Check your connection and storage permissions.",
       );
     } finally {
-      setBusy(false);
+      if (token === generation.current) setBusy(false);
       setPassword("");
     }
   }
@@ -188,7 +236,9 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
     setBusy(true);
     fail("");
     try {
-      const remote = await api<Draft[]>("/offline/drafts");
+      const remote = await api<Draft[]>("/offline/restore", {
+        workspace: vault.state.workspace,
+      });
       const { state, persist } = vault;
       const extra = remote.filter(
         (item) => !state.drafts.some((local) => item.id === local.id),
@@ -200,11 +250,14 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
         drafts: [...state.drafts, ...extra],
       };
       await persist(next);
-      if (token === generation.current) setVault({ state: next, persist });
+      if (token === generation.current) setVault({ ...vault, state: next });
     } catch {
-      fail("Cannot restore drafts. Check your session and device storage.");
+      if (token === generation.current)
+        fail(
+          "Cannot restore drafts. Check your session, workspace and device storage.",
+        );
     } finally {
-      setBusy(false);
+      if (token === generation.current) setBusy(false);
     }
   }
   async function save(next: Vault) {
@@ -216,6 +269,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
       await vault.persist(next);
       if (token === generation.current) {
         setVault({ ...vault, state: next });
+        setConflict(null);
         edit(next.drafts[0]);
         mark(false);
         stop("");
@@ -225,7 +279,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
         "Draft not saved. Check free space or changes in another tab. Copy this text before closing.",
       );
     } finally {
-      setBusy(false);
+      if (token === generation.current) setBusy(false);
     }
   }
   function select(item: Draft) {
@@ -251,6 +305,32 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
             Dismiss share
           </button>
         </p>
+      )}
+      {vault && stale && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void unlock();
+          }}
+        >
+          <p role="alert">
+            Another tab changed drafts. Refresh before saving. Unsaved edits
+            will become a new draft.
+          </p>
+          <label>
+            Draft passphrase
+            <input
+              required
+              type="password"
+              autoComplete="off"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          <button className="btn" disabled={busy}>
+            Refresh device drafts
+          </button>
+        </form>
       )}
       {!vault ? (
         !enabled && (!authenticated || !online) ? (
@@ -296,6 +376,23 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
               ? new Date(vault.state.synced).toLocaleString()
               : "never"}
           </p>
+          {conflict && !stale && (
+            <div>
+              <p role="alert">
+                Another device edited this draft. Keep both to save the latest
+                local version as a new draft and keep the synced version
+                unchanged.
+              </p>
+              <button
+                className="btn"
+                disabled={busy || dirty}
+                onClick={() => void save(keepBoth(vault.state, conflict))}
+              >
+                Keep both drafts
+              </button>
+              {dirty && <p>Save your edits first.</p>}
+            </div>
+          )}
           {syncError && (
             <p role="alert">
               {syncError}{" "}
@@ -311,7 +408,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
           {authenticated && online && (
             <button
               className="btn"
-              disabled={busy || !!pending}
+              disabled={busy || !!pending || stale}
               onClick={() => void restore()}
             >
               Restore missing drafts from last 20 synced
@@ -405,7 +502,10 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
             <button
               className="btn primary"
               disabled={
-                !dirty || busy || !(draft.body || draft.subject || draft.to)
+                !dirty ||
+                busy ||
+                stale ||
+                !(draft.body || draft.subject || draft.to)
               }
             >
               Save draft
@@ -415,7 +515,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
               className="btn"
               disabled={busy}
               onClick={() => {
-                if (select(blank)) clearLocalDrafts();
+                if (select(blank)) window.dispatchEvent(new Event(lockEvent));
               }}
             >
               Lock drafts
@@ -423,7 +523,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
           </form>
         </>
       )}
-      {enabled && (
+      {enabled && !stale && (
         <button
           className="btn"
           disabled={busy}

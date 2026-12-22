@@ -64,12 +64,14 @@ const preferences = z.strictObject({
 });
 type Preferences = z.infer<typeof preferences>;
 type Device = {
+  publicKey?: string;
   preferences: Preferences;
   subscription: PushSubscription;
   cursor: number;
   meetings: number[];
 };
 const registration = z.strictObject({
+  applicationServerKey: z.string().max(87).optional(),
   preferences,
   subscription: z.object({
     endpoint,
@@ -129,9 +131,21 @@ app.post("/push/remove", async (c) => {
   return c.json({ ok: true });
 });
 app.post("/push", async (c) => {
-  const data = registration.parse(await c.req.json());
+  const { applicationServerKey, ...data } = registration.parse(
+    await c.req.json(),
+  );
   const keys = vapid(c.env);
   if (!keys) return c.json({ error: "Configure Web Push first." }, 503);
+  if (
+    applicationServerKey !== undefined &&
+    applicationServerKey !== keys.publicKey
+  )
+    return c.json({ error: "Server key changed. Reload and renew push." }, 409);
+  if (
+    data.subscription.expirationTime !== null &&
+    data.subscription.expirationTime <= Date.now()
+  )
+    return c.json({ error: "Renew your expired subscription." }, 400);
   // Validate the subscription's curve point and signing key without sending.
   try {
     await buildPushPayload(
@@ -146,6 +160,7 @@ app.post("/push", async (c) => {
   const cursor = Date.now();
   const value = await seal(c.env, bucket, id, {
     ...data,
+    publicKey: keys.publicKey,
     cursor,
     meetings: [],
   });
@@ -253,16 +268,24 @@ export async function dispatchPush(env: Env, now: number) {
     ).quiet
   )
     return;
-  const devices = (
-    await Promise.all(
-      results.map(async (row) => ({
-        ...row,
-        device: await open<Device>(env, bucket, row.id, row.value),
-      })),
-    )
-  ).filter(
-    ({ device }) => !isQuiet(device.preferences, now) && now > device.cursor,
-  );
+  const devices: { id: string; value: string; device: Device }[] = [];
+  for (const row of results) {
+    const device = await open<Device>(env, bucket, row.id, row.value);
+    const expiry = device.subscription.expirationTime;
+    if (
+      (expiry !== null && expiry <= now) ||
+      (device.publicKey && device.publicKey !== keys.publicKey)
+    ) {
+      await env.DB.prepare(
+        "DELETE FROM records WHERE bucket='push' AND id=? AND value=?",
+      )
+        .bind(row.id, row.value)
+        .run();
+      continue;
+    }
+    if (!isQuiet(device.preferences, now) && now > device.cursor)
+      devices.push({ ...row, device });
+  }
   if (!devices.length) return;
   const enabled = (category: Category) =>
     devices.some(({ device }) =>
@@ -316,23 +339,36 @@ export async function dispatchPush(env: Env, now: number) {
     const next = await seal(env, bucket, id, {
       ...device,
       cursor: now,
-      meetings: calendarUnavailable ? device.meetings : signals.meetings,
+      meetings: !device.preferences.categories.includes("meeting")
+        ? []
+        : calendarUnavailable
+          ? device.meetings
+          : signals.meetings,
     });
+    // Prepare before claiming so changes during signing (including revocation)
+    // prevent handoff to the provider.
+    let payload;
+    if (events.length) {
+      try {
+        payload = await buildPushPayload(
+          { data: { category }, options: { ttl: 60 } },
+          device.subscription,
+          keys,
+        );
+      } catch {
+        failed = true;
+        continue;
+      }
+      if ((await get(env, "settings", "main"))?.paused) break;
+    }
     // Claim this window once. Never restore a device removed or edited concurrently.
     const claim = await env.DB.prepare(
       "UPDATE records SET value=? WHERE bucket='push' AND id=? AND value=?",
     )
       .bind(next, id, value)
       .run();
-    if (!claim.meta.changes || !events.length) continue;
+    if (!claim.meta.changes || !payload) continue;
     try {
-      const payload = await buildPushPayload(
-        { data: { category }, options: { ttl: 60 } },
-        device.subscription,
-        keys,
-      );
-      if ((await get(env, "settings", "main"))?.paused)
-        throw new Error("Paused");
       const response = await fetch(
         endpoint.parse(device.subscription.endpoint),
         { ...payload, redirect: "error", signal: AbortSignal.timeout(8000) },

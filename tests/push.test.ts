@@ -1,4 +1,10 @@
-import { randomBytes, generateKeyPairSync } from "node:crypto";
+import {
+  randomBytes,
+  generateKeyPairSync,
+  createECDH,
+  hkdfSync,
+  createDecipheriv,
+} from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
@@ -41,14 +47,57 @@ it("requires opt-in with complete matching VAPID keys", () => {
   ).toBe(false);
 });
 
+// The test controls the receiving browser's key pair; no push provider is involved.
+const browser = createECDH("prime256v1");
 const subscription = {
   endpoint: "https://fcm.googleapis.com/fcm/send/abc123",
   expirationTime: null,
   keys: {
-    p256dh: pair().VAPID_PUBLIC_KEY,
+    p256dh: browser.generateKeys("base64url"),
     auth: randomBytes(16).toString("base64url"),
   },
 };
+// Read one RFC 8291 aes128gcm record with Node's built-in crypto primitives.
+// Verify what a subscribed browser actually receives, including the preview opt-in.
+function received(body: Uint8Array) {
+  const bytes = Buffer.from(body);
+  const sender = bytes.subarray(21, 21 + bytes[20]);
+  const material = hkdfSync(
+    "sha256",
+    browser.computeSecret(sender),
+    Buffer.from(subscription.keys.auth, "base64url"),
+    Buffer.concat([
+      Buffer.from("WebPush: info\0"),
+      browser.getPublicKey(),
+      sender,
+    ]),
+    32,
+  );
+  const derive = (label: string, len: number) =>
+    Buffer.from(
+      hkdfSync(
+        "sha256",
+        Buffer.from(material),
+        bytes.subarray(0, 16),
+        "Content-Encoding: " + label + "\0",
+        len,
+      ),
+    );
+  const decoder = createDecipheriv(
+    "aes-128-gcm",
+    derive("aes128gcm", 16),
+    derive("nonce", 12),
+  );
+  decoder.setAuthTag(bytes.subarray(-16));
+  const record = Buffer.concat([
+    decoder.update(bytes.subarray(21 + bytes[20], -16)),
+    decoder.final(),
+  ]);
+  const end = record.lastIndexOf(2);
+  expect(end).toBeGreaterThan(0);
+  expect(record.subarray(end + 1).every((b) => b === 0)).toBe(true);
+  return JSON.parse(record.subarray(0, end).toString("utf8"));
+}
 const preferences = {
   categories: [
     "urgent",
@@ -123,7 +172,7 @@ it("filters all seven categories by preference and detects no repeat on the next
 });
 
 // Exercise actual SQL, encryption and signing. Only the delivery transport is a test double.
-it("stores encrypted opt-ins, retries transient errors, deduplicates and retires expired devices", async () => {
+function store() {
   const db = new DatabaseSync(":memory:");
   for (const file of ["0001_core", "0002_engine"])
     db.exec(readFileSync("database/migrations/" + file + ".sql", "utf8"));
@@ -152,14 +201,96 @@ it("stores encrypted opt-ins, retries transient errors, deduplicates and retires
       },
     },
   } as unknown as Env;
+  const post = (path: string, body: unknown) =>
+    app.request(path, { method: "POST", body: JSON.stringify(body) }, env);
+  return { db, env, post };
+}
+
+it("drops expired subscriptions and registrations from old server keys before handoff", async () => {
+  const { db, env, post } = store();
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  try {
+    expect(
+      (
+        await post("/push", {
+          applicationServerKey: pair().VAPID_PUBLIC_KEY,
+          preferences,
+          subscription,
+        })
+      ).status,
+    ).toBe(409);
+    const expires = Date.now() + 60000;
+    const register = (expirationTime: number | null) =>
+      post("/push", {
+        preferences,
+        subscription: { ...subscription, expirationTime },
+      });
+    expect((await register(Date.now() - 1)).status).toBe(400);
+    expect((await register(expires)).status).toBe(200);
+    const status = async () =>
+      (await post("/push/status", { endpoint: subscription.endpoint })).json();
+    await put(env, "brief", "latest", { at: expires });
+    await dispatchPush(env, expires);
+    expect(await status()).toEqual({ preferences: null });
+    expect((await register(null)).status).toBe(200);
+    await dispatchPush({ ...env, ...pair() }, expires);
+    expect(await status()).toEqual({ preferences: null });
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    db.close();
+  }
+});
+
+it("respects pause, mode, concurrent dispatch and opt-in while withholding all private fields", async () => {
+  const { db, env, post } = store();
+  const send = vi
+    .fn()
+    .mockImplementation(async () => new Response(null, { status: 201 }));
+  vi.stubGlobal("fetch", send);
+  try {
+    const optIn = { ...preferences, previews: true };
+    expect(
+      (await post("/push", { preferences: optIn, subscription })).status,
+    ).toBe(200);
+    const now = Date.now() + 500;
+    await put(env, "brief", "latest", { at: now, top: [{ title: "private" }] });
+    await put(env, "settings", "main", { paused: true });
+    await dispatchPush(env, now);
+    await put(env, "settings", "main", { paused: false });
+    await put(env, "modes", "active", "Do Not Disturb");
+    await dispatchPush(env, now + 1);
+    expect(send).not.toHaveBeenCalled();
+    await put(env, "modes", "active", "Personal");
+    await Promise.all([dispatchPush(env, now + 2), dispatchPush(env, now + 2)]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(received(send.mock.calls[0][1].body)).toEqual({ category: "brief" });
+    await put(env, "items", "1", {
+      title: "Urgent medical",
+      source: "private",
+      created: now + 3,
+      state: "review",
+    });
+    await dispatchPush(env, now + 3);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(received(send.mock.calls[1][1].body)).toEqual({
+      category: "private",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+    db.close();
+  }
+});
+
+it("stores encrypted opt-ins, retries transient errors, deduplicates and retires expired devices", async () => {
+  const { db, env, post } = store();
   const send = vi
     .fn()
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 201 }))
     .mockResolvedValueOnce(new Response(null, { status: 410 }));
   vi.stubGlobal("fetch", send);
-  const post = (path: string, body: unknown) =>
-    app.request(path, { method: "POST", body: JSON.stringify(body) }, env);
   try {
     expect((await post("/push", { preferences, subscription })).status).toBe(
       200,
@@ -182,6 +313,7 @@ it("stores encrypted opt-ins, retries transient errors, deduplicates and retires
     const body = send.mock.calls[0][1];
     expect(body.headers["content-encoding"]).toBe("aes128gcm");
     expect(body.body.byteLength).toBe(4096);
+    expect(received(body.body)).toEqual({ category: "private" });
     expect(body.redirect).toBe("error");
     await put(env, "brief", "latest", { at: at + 3 });
     await dispatchPush(env, at + 3);

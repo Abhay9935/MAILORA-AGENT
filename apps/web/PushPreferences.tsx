@@ -28,6 +28,21 @@ function defaults(): Preferences {
   };
 }
 
+// Never let OS cleanup errors invalidate a confirmed server-side removal.
+async function clearAlerts() {
+  await navigator.clearAppBadge?.().catch(() => {});
+  const registration = await navigator.serviceWorker?.getRegistration();
+  const alerts = await registration?.getNotifications?.();
+  for (const alert of alerts ?? []) alert.close();
+}
+
+function applicationKey(publicKey: string) {
+  return Uint8Array.from(
+    atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")),
+    (c) => c.charCodeAt(0),
+  );
+}
+
 async function readDevice() {
   const { publicKey } = await api<{ publicKey: string | null }>("/push");
   // A missing worker leaves ready pending indefinitely.
@@ -58,6 +73,7 @@ export function PushPreferences() {
     notify("");
     try {
       await api("/push/reset", { confirm: "DISABLE_ALL" });
+      void clearAlerts().catch(() => {});
       refresh(revision + 1);
       notify(
         "All server registrations removed. Browser permissions are unchanged.",
@@ -113,6 +129,32 @@ function DeviceSettings({
   const [error, fail] = useState("");
   const [status, announce] = useState("");
   const [attempt, retry] = useState(0);
+  const [permission, updatePermission] = useState(Notification.permission);
+  useEffect(() => {
+    let active = true;
+    let permissionState: PermissionStatus | undefined;
+    const check = () => updatePermission(Notification.permission);
+    // Permission may change while this tab stays focused.
+    navigator.permissions
+      ?.query({ name: "notifications" })
+      .then((state) => {
+        if (!active) return;
+        permissionState = state;
+        state.addEventListener("change", check);
+        check();
+      })
+      .catch(() => {
+        /* Focus and visibility checks remain available. */
+      });
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      active = false;
+      permissionState?.removeEventListener("change", check);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -150,7 +192,17 @@ function DeviceSettings({
     );
 
   const { publicKey, manager, subscription, preferences } = device;
-  const blocked = Notification.permission === "denied";
+  const blocked = permission === "denied";
+  const bound = subscription?.options?.applicationServerKey;
+  const expected = publicKey && applicationKey(publicKey);
+  const stale =
+    !!subscription &&
+    ((subscription.expirationTime != null &&
+      subscription.expirationTime <= Date.now()) ||
+      (!!bound &&
+        !!expected &&
+        (bound.byteLength !== expected.length ||
+          !new Uint8Array(bound).every((b, i) => expected[i] === b))));
   const invalid =
     !prefs.categories.length ||
     (prefs.quiet &&
@@ -159,7 +211,11 @@ function DeviceSettings({
         prefs.quiet.start === prefs.quiet.end));
 
   async function save() {
-    if (!publicKey || invalid || blocked) return;
+    if (!publicKey || invalid || stale) return;
+    if (Notification.permission === "denied") {
+      updatePermission("denied");
+      return;
+    }
     setBusy(true);
     fail("");
     announce("");
@@ -169,13 +225,18 @@ function DeviceSettings({
         subscription ??
         (await manager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: Uint8Array.from(
-            atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")),
-            (c) => c.charCodeAt(0),
-          ),
+          applicationServerKey: applicationKey(publicKey),
         }));
+      if (Notification.permission !== "granted") {
+        fail("Allow notifications before enabling alerts.");
+        return;
+      }
       setDevice({ publicKey, manager, subscription: sub, preferences });
-      await api("/push", { subscription: sub.toJSON(), preferences: prefs });
+      await api("/push", {
+        subscription: sub.toJSON(),
+        preferences: prefs,
+        applicationServerKey: publicKey,
+      });
       setDevice({ publicKey, manager, subscription: sub, preferences: prefs });
       announce("Preferences saved for this browser.");
     } catch (e) {
@@ -185,6 +246,7 @@ function DeviceSettings({
           : "Could not confirm the save. Check your connection and device limit, then retry.",
       );
     } finally {
+      updatePermission(Notification.permission);
       setBusy(false);
     }
   }
@@ -197,7 +259,14 @@ function DeviceSettings({
     try {
       await api("/push/remove", { endpoint: subscription.endpoint });
       setDevice({ publicKey, manager, subscription, preferences: null });
-      await subscription.unsubscribe();
+      void clearAlerts().catch(() => {});
+      const removed = await subscription.unsubscribe();
+      if (!removed && (await manager.getSubscription())) {
+        fail(
+          "Server alerts stopped. Browser registration remains. Retry disabling notifications.",
+        );
+        return;
+      }
       setDevice({ publicKey, manager, subscription: null, preferences: null });
       edit(defaults());
       announce("Push disabled for this browser.");
@@ -216,10 +285,16 @@ function DeviceSettings({
       {blocked && (
         <p>
           Notifications are blocked. Allow notifications in site settings and
-          reload MailOS.
+          return to MailOS.
         </p>
       )}
-      {publicKey && !blocked && (
+      {stale && (
+        <p role="alert">
+          This subscription expired or the server key changed. Disable
+          notifications here, then enable them again.
+        </p>
+      )}
+      {publicKey && !blocked && !stale && (
         <>
           <p>
             {preferences ? "On" : "Off"} for this browser. Alerts continue after
@@ -314,7 +389,7 @@ function DeviceSettings({
       )}
       {(subscription || (publicKey && !blocked)) && (
         <div className="row">
-          {publicKey && !blocked && (
+          {publicKey && !blocked && !stale && (
             <button
               type="button"
               className="btn primary"

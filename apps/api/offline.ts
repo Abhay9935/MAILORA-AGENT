@@ -31,8 +31,31 @@ app.post("/offline/enable", async (c) => {
   return c.json({ workspace });
 });
 app.get("/offline/drafts", async (c) => c.json(await list(c.env, bucket, 20)));
+const activeWorkspace = (db: D1Database) =>
+  db
+    .prepare(
+      "SELECT value FROM records WHERE bucket='offlineWorkspace' AND id='main'",
+    )
+    .first<string>("value");
+
+app.post("/offline/restore", async (c) => {
+  const { workspace } = z
+    .object({ workspace: z.uuid() })
+    .parse(await c.req.json());
+  if (workspace !== (await activeWorkspace(c.env.DB)))
+    return c.json(
+      { error: "Workspace changed. Reset device drafts before restoring." },
+      409,
+    );
+  return c.json(await list(c.env, bucket, 20));
+});
 app.post("/offline/drafts", async (c) => {
   const { draft: next, base, workspace } = write.parse(await c.req.json());
+  if (workspace !== (await activeWorkspace(c.env.DB)))
+    return c.json(
+      { error: "Workspace changed. Your local edits are still saved." },
+      409,
+    );
   const { id, revision } = next;
   const previous = await c.env.DB.prepare(
     "SELECT value FROM records WHERE bucket=? AND id=?",
@@ -45,7 +68,8 @@ app.post("/offline/drafts", async (c) => {
   const conflict = () =>
     c.json(
       {
-        error: "Workspace or draft changed. Your local edits are still saved.",
+        error: "Draft changed. Your local edits are still saved.",
+        current,
       },
       409,
     );
@@ -72,6 +96,8 @@ app.post("/offline/drafts", async (c) => {
   )
     .bind(bucket, id, value, Date.now(), workspace, base, bucket, id, previous)
     .run();
-  return result.meta.changes ? c.json({ revision }) : conflict();
+  return result.meta.changes
+    ? c.json({ revision })
+    : c.json({ error: "Concurrent change. Retry sync.", retry: true }, 409);
 });
 export default app;

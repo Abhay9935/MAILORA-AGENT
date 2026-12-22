@@ -1,5 +1,10 @@
 import { it, expect, vi } from "vitest";
-import { storageKey, unlockVault, enqueue } from "../apps/web/OfflineVault";
+import {
+  storageKey,
+  unlockVault,
+  enqueue,
+  keepBoth,
+} from "../apps/web/OfflineVault";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import app from "../apps/api/offline";
@@ -11,6 +16,7 @@ const draft = {
   subject: "private subject",
   body: "private ✉",
 };
+// Four real PBKDF2 derivations can exceed 5 seconds on a busy CI host.
 it("preserves edit order and rejects a stale tab without storing plaintext", async () => {
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -32,7 +38,14 @@ it("preserves edit order and rejects a stale tab without storing plaintext", asy
     expect(raw).not.toContain("private");
     expect(raw).not.toContain(password);
     await expect(unlockVault("wrong", raw)).rejects.toThrow();
-    const restored = await unlockVault(password, raw);
+    let active = true;
+    const restored = await unlockVault(password, raw, undefined, () => active);
+    const afterLock = restored.persist(state);
+    active = false;
+    await expect(afterLock).rejects.toThrow("locked");
+    expect(storage.get(storageKey)).toBe(raw);
+    expect(second.stale()).toBe(true);
+    expect(restored.stale()).toBe(false);
     expect(restored.state.drafts).toHaveLength(1);
     expect(restored.state.drafts[0].body).toBe("Edited");
     expect(restored.state.pending.map((x) => x.base)).toEqual([
@@ -42,7 +55,7 @@ it("preserves edit order and rejects a stale tab without storing plaintext", asy
   } finally {
     vi.unstubAllGlobals();
   }
-});
+}, 60000);
 
 it("enforces atomic revisions, idempotent retries and workspace erasure against SQLite", async () => {
   const db = new DatabaseSync(":memory:");
@@ -66,12 +79,22 @@ it("enforces atomic revisions, idempotent retries and workspace erasure against 
   try {
     const { workspace } = await (await post("enable", {})).json();
     const first = { workspace, draft, base: null };
+    const oldWorkspace = crypto.randomUUID();
+    expect((await post("restore", { workspace: oldWorkspace })).status).toBe(
+      409,
+    );
     expect((await post("drafts", first)).status).toBe(200);
     expect((await post("drafts", first)).status).toBe(200);
     expect(
       (await post("drafts", { ...first, draft: { ...draft, body: "other" } }))
         .status,
     ).toBe(409);
+    expect(
+      (await post("drafts", { ...first, workspace: oldWorkspace })).status,
+    ).toBe(409);
+    expect(await (await post("restore", { workspace })).json()).toEqual([
+      draft,
+    ]);
     const next = { ...draft, body: "changed", revision: crypto.randomUUID() };
     expect(
       (await post("drafts", { workspace, draft: next, base: draft.revision }))
@@ -90,4 +113,30 @@ it("enforces atomic revisions, idempotent retries and workspace erasure against 
   } finally {
     db.close();
   }
+});
+
+it("retains unrelated queued changes when recovering the latest local version", () => {
+  const state = {
+    drafts: [],
+    pending: [],
+    workspace: crypto.randomUUID(),
+    synced: 0,
+  };
+  const other = { ...draft, id: crypto.randomUUID() };
+  const local = {
+    ...draft,
+    revision: crypto.randomUUID(),
+    body: "latest local edits",
+  };
+  const remote = { ...draft, revision: crypto.randomUUID(), body: "remote" };
+  const conflict = enqueue(enqueue(enqueue(state, draft), other), local);
+  const recovered = keepBoth(conflict, remote);
+  expect(recovered.drafts).toContainEqual(remote);
+  expect(recovered.pending.map((entry) => entry.draft.body)).toEqual([
+    other.body,
+    local.body,
+  ]);
+  expect(recovered.pending[1].base).toBeNull();
+  expect(recovered.pending[1].draft.id).not.toBe(remote.id);
+  expect(() => keepBoth(conflict, other)).toThrow("Conflict");
 });
