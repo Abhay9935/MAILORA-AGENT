@@ -224,6 +224,15 @@ app.post("/api/settings", async (c) => {
       .bind(value, Date.now(), prev)
       .run();
     if (result.meta.changes) {
+      if (change.paused)
+        await c.env.DB.batch([
+          c.env.DB.prepare(
+            "DELETE FROM records WHERE bucket='outbox' AND id IN (SELECT id FROM engine_jobs WHERE id LIKE 'send-away-%' AND state='queued')",
+          ),
+          c.env.DB.prepare(
+            "UPDATE engine_jobs SET state='cancelled',updated=? WHERE id LIKE 'send-away-%' AND state='queued'",
+          ).bind(Date.now()),
+        ]);
       await audit(c.env, "Preferences", JSON.stringify(change));
       return c.json(settings);
     }

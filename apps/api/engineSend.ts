@@ -1,3 +1,4 @@
+import { permitted } from "./awayPolicy";
 import { reminderStatements } from "./followUps";
 import { HTTPException } from "hono/http-exception";
 import { audit, get, seal, open, type Env } from "./shared";
@@ -36,17 +37,6 @@ export async function enqueueSend(
     ).bind(id, owner(env), due, now, now),
   ]);
   if (due <= now) await deliver(env, id);
-  if (id.startsWith("send-away-")) {
-    // Never leave automated responses waiting for a later run.
-    await env.DB.batch([
-      env.DB.prepare(
-        "UPDATE engine_jobs SET state='cancelled' WHERE id=? AND state='queued'",
-      ).bind(id),
-      env.DB.prepare(
-        "DELETE FROM records WHERE bucket='outbox' AND id=? AND EXISTS(SELECT 1 FROM engine_jobs WHERE id=? AND state='cancelled')",
-      ).bind(id, id),
-    ]);
-  }
   const state = await env.DB.prepare(
     "SELECT state FROM engine_jobs WHERE id=? AND owner=?",
   )
@@ -72,6 +62,12 @@ async function deliver(env: Env, id: string) {
   try {
     const mail = await get(env, "outbox", id);
     if ((await get(env, "settings", "main"))?.paused) state = "cancelled";
+    else if (
+      mail &&
+      id.startsWith("send-away-") &&
+      !(await permitted(env, id, mail))
+    )
+      state = "cancelled";
     else if (mail) {
       const sent = id.startsWith("send-away-")
         ? await send(env, mail, true)
@@ -116,7 +112,7 @@ export async function flushOutbox(env: Env) {
     .bind(Date.now())
     .run();
   const jobs = await env.DB.prepare(
-    "SELECT id FROM engine_jobs WHERE owner=? AND kind='send' AND state='queued' AND id NOT LIKE 'send-away-%' AND due<=? ORDER BY due LIMIT 3",
+    "SELECT id FROM engine_jobs WHERE owner=? AND kind='send' AND state='queued' AND due<=? ORDER BY due LIMIT 3",
   )
     .bind(owner(env), Date.now())
     .all<Job>();
