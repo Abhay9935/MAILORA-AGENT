@@ -6,6 +6,7 @@ export function needsSessionCheck(now: number, lastCheck: number) {
 
 export function refreshPeriod(path: string) {
   switch (path.split("?")[0]) {
+    case "/contact-tones":
     case "/reply-style":
     case "/signature":
     case "/memory":

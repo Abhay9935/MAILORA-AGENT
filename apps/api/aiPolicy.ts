@@ -1,5 +1,5 @@
 import { currentText, questionTerms, intent, signals } from "../inboxAnswers";
-import { compact } from "../mailText";
+
 import { classify } from "./enginePolicy";
 export type Message = {
   id: string;
@@ -43,7 +43,9 @@ export function retrieve(question: string, messages: Message[]) {
   const words = questionTerms(question).filter(
     (w) =>
       !(kind === "dates" && /^(deadlines?|due)$/.test(w)) &&
-      !/^starred$/.test(w) &&
+      !/^(starred|still|pending|say|said|much|how|amount|price|cost|date)$/.test(
+        w,
+      ) &&
       !(kind === "tasks" && /^(needs?|attention|tasks?)$/.test(w)),
   );
   const inboxOnly = /\binbox\b/i.test(question);
@@ -58,7 +60,7 @@ export function retrieve(question: string, messages: Message[]) {
         (!onlyUnread || m.labels.includes("UNREAD")),
     )
     .map((m) => {
-      const body = compact(currentText(m.body.slice(0, 4000)));
+      const body = currentText(m.body.slice(0, 4000));
       const text = [m.subject, m.from, body].join(" ").toLowerCase();
       const match = words.map((w) => text.indexOf(w)).filter((i) => i >= 0);
       const score =
@@ -70,7 +72,12 @@ export function retrieve(question: string, messages: Message[]) {
         .filter((i) => i >= 0);
       const signal = body
         .split(/(?<=[.!?])\s+|\n+/)
-        .find((line) => signals(kind, line));
+        .find(
+          (line) =>
+            signals(kind, line) ||
+            (/amount|how much|price|cost/i.test(question) &&
+              /[$€£₹]|USD|INR/.test(line)),
+        );
       const start = Math.max(
         0,
         (signal ? body.indexOf(signal) : pos.length ? Math.min(...pos) : 0) -

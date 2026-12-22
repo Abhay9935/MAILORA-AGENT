@@ -1314,3 +1314,41 @@ it("enforces automatic reply caps, undo, pause, rule stop and quiet hours", asyn
   await flushOutbox(member);
   expect(mock).not.toHaveBeenCalled();
 });
+
+it("keeps source-linked notes editable, isolated and deletable", async () => {
+  const { env, cookie } = await connected();
+  const profile = {
+    name: "Sample",
+    notes: "Requested a quote",
+    organization: "Demo",
+    source: "m1",
+  };
+  const email = "contact@example.org";
+  const read = async () =>
+    await (await call(env, "relationships", cookie)).json();
+  expect(
+    (
+      await call(env, "relationships", cookie, {
+        action: "save",
+        email,
+        profile,
+      })
+    ).ok,
+  ).toBe(true);
+  const [first] = await read();
+  expect(first.profile.source).toBe("m1");
+  await call(env, "relationships", cookie, {
+    action: "save",
+    email,
+    version: first.version,
+    profile: { ...profile, notes: "Edited" },
+  });
+  const [next] = await read();
+  expect(next.profile.notes).toBe("Edited");
+  await call(env, "relationships", cookie, {
+    action: "remove",
+    email,
+    version: next.version,
+  });
+  expect(await read()).toEqual([]);
+});

@@ -2,6 +2,7 @@ import { lazy as loadComponent, Suspense } from "react";
 const Personal = loadComponent(() => import("./integrations/Personal"));
 import { Connectors } from "./Connectors";
 import Away from "./Away";
+import DayPlan from "./DayPlan";
 import Briefing from "./Briefing";
 import Cleanup from "./Cleanup";
 import Push from "./Push";
@@ -460,15 +461,7 @@ export default function Home({ page }: { page: string }) {
                 {g.email} · {e.stats.decisions} items need review.{" "}
                 {count("task")} tasks are open.
               </p>
-              {e.items
-                .filter((i) => i.due && i.state === "active")
-                .sort((a, b) => a.due! - b.due!)
-                .slice(0, 4)
-                .map((i) => (
-                  <a key={i.id} href="#Tasks">
-                    {date(i.due!)} · {i.title}
-                  </a>
-                ))}
+              <DayPlan items={e.items} />
               <p>
                 Inbox decisions today ·{" "}
                 {

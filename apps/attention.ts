@@ -1,0 +1,183 @@
+import {
+  danger,
+  dateSignal,
+  facts,
+  injection,
+  money,
+  type Source,
+} from "./decision";
+import { questionTerms, type Evidence } from "./inboxAnswers";
+import type { Item } from "./api/enginePolicy";
+type Mail = Source & { threadId?: string; to?: string };
+type Signals = {
+  weight: number;
+  reasons: string[];
+  bulk: boolean;
+  promise?: string;
+  ask?: string;
+  date?: string;
+};
+const cache = new WeakMap<Mail, Signals>();
+export function signalsFor(m: Mail) {
+  const known = cache.get(m);
+  if (known) return known;
+  const text = m.subject + "\n" + (m.body || "").slice(0, 5000);
+  const rows = facts(text),
+    reasons: string[] = [];
+  const bulk =
+    m.labels.some((x) =>
+      ["CATEGORY_PROMOTIONS", "CATEGORY_FORUMS"].includes(x),
+    ) || /newsletter|unsubscribe|mailing list/i.test(text);
+  const ask = rows.find(
+    (x) => x.tags.includes("Question") || x.tags.includes("Request"),
+  )?.quote;
+  const promise = rows.find((x) => x.tags.includes("Promise"))?.quote;
+  const date = rows.find((x) => x.tags.includes("Date"))?.quote;
+  if (danger.test(text)) reasons.push("Sensitive wording");
+  if (money.test(text)) reasons.push("Amount mentioned");
+  if (date || /deadline|due/i.test(text))
+    reasons.push("Date or deadline mentioned");
+  if (injection.test(text)) reasons.push("Check suspicious instructions");
+  const risk =
+    (reasons.length > 0 && !bulk) ||
+    /payment due|invoice due|pay by|security|password|login|sign.in|otp|due today|deadline today|by today/i.test(
+      text,
+    );
+  if (ask) reasons.push("Question or request");
+  if (promise) reasons.push("Possible promise");
+  if (m.labels.includes("IMPORTANT")) reasons.push("Marked important in Gmail");
+  if (m.labels.includes("STARRED")) reasons.push("Starred");
+  if (bulk) reasons.unshift("Bulk / newsletter");
+  const value = {
+    reasons,
+    ask,
+    promise,
+    bulk,
+    date,
+    weight: risk ? 100 : bulk ? -10 : reasons.length,
+  };
+  cache.set(m, value);
+  return value;
+}
+export const link = (id: string) =>
+  "#Smart%20Inbox?message=" + encodeURIComponent(id);
+export function dayPlan(
+  mail: Mail[],
+  tasks: Item[],
+  stops: { source: string; subject: string; at: number; reason: string }[],
+  now = Date.now(),
+) {
+  const current = new Map<string, Mail>();
+  for (const m of mail) {
+    if (m.labels.some((x) => ["TRASH", "SPAM", "DRAFT"].includes(x))) continue;
+    const key = m.threadId || m.id;
+    if ((current.get(key)?.date ?? -1) < m.date) current.set(key, m);
+  }
+  const focus: Array<{
+    title: string;
+    why: string;
+    href: string;
+    weight: number;
+  }> = [];
+  for (const s of stops)
+    if (s.at >= now - 86400000 && s.reason.startsWith("Stopped"))
+      focus.push({
+        title: s.subject,
+        why: s.reason,
+        href: link(s.source),
+        weight: 150,
+      });
+  for (const t of tasks)
+    if (
+      t.kind === "task" &&
+      t.state === "active" &&
+      (t.replyThread || (t.due && t.due <= now + 86400000))
+    ) {
+      focus.push({
+        title: t.title,
+        why:
+          (t.replyThread ? "Awaiting reply · " : "") +
+          (t.due ? new Date(t.due).toLocaleString() : "Check task"),
+        href: t.source
+          ? link(t.source)
+          : "#Tasks?item=" + encodeURIComponent(t.id),
+        weight: t.due && t.due <= now + 86400000 ? 120 : 15,
+      });
+    }
+  for (const m of current.values()) {
+    if (!m.labels.includes("INBOX") || m.labels.includes("SENT")) continue;
+    const sig = signalsFor(m);
+    if (sig.weight < 1 || (sig.bulk && sig.weight < 100)) continue;
+    focus.push({
+      title: m.subject,
+      why:
+        sig.reasons.join(" · ") +
+        (sig.date ? " · " + sig.date.slice(0, 130) : ""),
+      href: link(m.id),
+      weight: sig.weight,
+    });
+  }
+  const seen = new Set<string>();
+  return focus
+    .sort((a, b) => b.weight - a.weight)
+    .filter((x) => !seen.has(x.href) && seen.add(x.href))
+    .slice(0, 5);
+}
+export function answerFrom(q: string, items: Evidence[], pick?: number) {
+  if (!items.length)
+    return "No matching messages. Try a Gmail filter or another name.";
+  const amount = /amount|price|cost|how much|total|invoice/i.test(q),
+    date = /date|deadline|when|due/i.test(q);
+  const terms = questionTerms(q).filter(
+    (t) =>
+      !/^(how|much|amount|price|cost|total|deadline[s]?|when|due|date|say|said|pending|still|starred|was|does|did|any|reply|owe|needs|attention)$/.test(
+        t,
+      ),
+  );
+  const matches = items
+    .flatMap((e) => {
+      const corpus = [e.from, e.subject, e.excerpt].join(" ").toLowerCase();
+      if (!terms.every((t) => corpus.includes(t))) return [];
+      const rows = facts(e.excerpt + "\n" + e.subject).filter(
+        (x) => !x.tags.includes("Untrusted instruction"),
+      );
+      const suitable = rows.filter((x) =>
+        amount
+          ? money.test(x.quote)
+          : date
+            ? dateSignal.test(x.quote)
+            : /pending|owe|action|needs my attention/i.test(q)
+              ? x.tags.some((k) =>
+                  ["Promise", "Request", "Question", "Blocker"].includes(k),
+                )
+              : true,
+      );
+      const row =
+        suitable.find((x) =>
+          terms.some((t) => x.quote.toLowerCase().includes(t)),
+        ) || suitable[0];
+      return row ? [{ e, quote: row.quote }] : [];
+    })
+    .sort((a, b) => Date.parse(b.e.date) - Date.parse(a.e.date));
+  if (!matches.length)
+    return "Not confirmed in the matched mail. Check the closest sources below.";
+  const different = new Set(matches.map((x) => x.quote)).size > 1;
+  const top = different
+    ? matches[0]
+    : matches.find((x) => x.e.n === pick) || matches[0];
+  const cite = (x: typeof top) =>
+    "“" +
+    x.quote.slice(0, 300) +
+    (x.quote.length > 300 ? "…" : "") +
+    "” [" +
+    x.e.n +
+    "]";
+  return (
+    (different ? "Latest match · " : "") +
+    cite(top) +
+    (different
+      ? "\nPossible conflict or update. Compare earlier wording.\n" +
+        matches.slice(1).map(cite).join("\n")
+      : "")
+  );
+}

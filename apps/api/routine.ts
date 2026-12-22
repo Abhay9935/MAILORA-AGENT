@@ -65,8 +65,7 @@ export async function briefing(env: Env, now = Date.now()) {
         i.due <= now + 86400000,
     )
     .sort((a, b) => a.due! - b.due!)
-    .slice(0, 5)
-    .map((i) => i.title);
+    .slice(0, 5);
   if (
     JSON.stringify(await get(env, "google", "briefing")) !==
     JSON.stringify(plan)
@@ -77,7 +76,9 @@ export async function briefing(env: Env, now = Date.now()) {
     at: now,
     unread: unread.length,
     subjects: unread.slice(0, 3).map((m) => m.subject.slice(0, 160)),
-    tasks,
+    tasks: tasks.map((i) => i.title),
+    taskIds: tasks.map((i) => i.id),
+    sources: unread.slice(0, 3).map((m) => m.id),
   });
 }
 type Habit = { sender: string; ids: string[] };

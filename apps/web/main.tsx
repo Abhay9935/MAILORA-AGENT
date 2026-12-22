@@ -145,7 +145,11 @@ function Shell() {
       try {
         result = await api("/google/check-new", {});
         if (!stopped && result.changed)
-          await client.invalidateQueries({ queryKey: ["/google/messages"] });
+          await Promise.all(
+            ["/google/messages", "/away"].map((key) =>
+              client.invalidateQueries({ queryKey: [key] }),
+            ),
+          );
       } catch {
         // The next attempt uses the quiet interval.
       } finally {
@@ -322,7 +326,8 @@ function Shell() {
           <h1>{page}</h1>
           {paused && (
             <p role="status">
-              Agents and auto-replies paused · In-flight requests may finish.
+              Agents paused, including automatic replies · In-flight requests
+              may finish.
             </p>
           )}
           {(pause.error || settings.error) && (

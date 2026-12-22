@@ -1,6 +1,7 @@
 import type { ContactRecord } from "../../api/relationships";
 import { addresses } from "../MailUtils";
 export type MailSummary = {
+  body?: string;
   id: string;
   date: number;
   from: string;
