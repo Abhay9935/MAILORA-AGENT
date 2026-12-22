@@ -1,3 +1,4 @@
+import { PersonTone } from "./PersonTone";
 import { useState } from "react";
 import { defaults, tones, type ReplyStyle } from "../replyStyle";
 import { api, useData } from "./shared";
@@ -52,6 +53,7 @@ export default function ReplySettings() {
   return (
     <section className="card grid gap-3">
       <h2>My reply style</h2>
+      <PersonTone />
       <p>
         Choose how suggested replies start and end. Mailora can suggest a tone
         and common phrases from up to 20 recent sent messages in your cache. No

@@ -474,6 +474,7 @@ function Inbox({
       body,
       subject: m.subject.replace(/^(?!Re:)/i, "Re: "),
       threadId: m.threadId,
+      context: thread,
     });
   }
   useEffect(() => {
