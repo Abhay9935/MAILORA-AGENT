@@ -129,11 +129,34 @@ app.post("/api/login", async (c) => {
 app.use("*", async (c, next) => {
   if (c.req.path.startsWith("/api/companion/")) return next();
   const token = getCookie(c, "mailos");
-  const authenticated =
-    !!token &&
-    (await get(c.env, "session", await digest(token)))?.expires > Date.now();
-  if (c.req.path === "/api/session") return c.json({ authenticated });
-  if (!authenticated) return c.json({ error: "Sign in required" }, 401);
+  const session = token && (await get(c.env, "session", await digest(token)));
+  if (
+    !session ||
+    !Number.isFinite(session.expires) ||
+    session.expires <= Date.now()
+  )
+    return c.req.path === "/api/session"
+      ? c.json({ authenticated: false })
+      : c.json({ error: "Sign in required" }, 401);
+  if (c.req.path === "/api/session") {
+    // Indexed metadata only. Never fetch message bodies for a quiet poll.
+    const versions = await c.env.DB.prepare(
+      `
+      SELECT (SELECT at FROM records WHERE bucket='settings' AND id='main') AS settings,
+             (SELECT at FROM records WHERE bucket='google' AND id='grant') AS grantAt,
+             (SELECT at FROM records WHERE bucket='google' AND id='lastSync') AS synced,
+             (SELECT at FROM records WHERE bucket='messages' ORDER BY at DESC LIMIT 1) AS mail,
+             (SELECT at FROM records WHERE bucket='events' ORDER BY at DESC LIMIT 1) AS activity,
+             (SELECT at FROM records WHERE bucket='items' ORDER BY at DESC LIMIT 1) AS work
+    `,
+    ).first();
+    return c.json({
+      authenticated: true,
+      expires: session.expires,
+      serverTime: Date.now(),
+      revision: JSON.stringify(versions),
+    });
+  }
   await next();
 });
 app.post("/api/logout", async (c) => {

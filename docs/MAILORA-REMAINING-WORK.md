@@ -26,3 +26,9 @@ Read [the requirement matrix](qa-matrix.md), [original independent report](paral
 **Requires paid services** · No paid functionality was activated. Distribution programs and a possible independent Google security assessment need separate cost review. Heavy continuous traffic, unbounded storage and guaranteed model availability cannot be promised on free quotas. No paid fallback is configured.
 
 **Baseline** · Type checking, eight companion tests and Vite build passed. First unit rerun passed 108/109. The stale writer case retained a Node 24 Web Lock on a synchronous callback exception. A rejected promise released the lock in the same reproduction. Also investigate browser permission transitions in the expanded suite. Record integrated results below.
+
+## Recovery and background verification · Tasks 52–56 and 60
+
+- The synchronous stale-write exception stalled Node Web Locks. The async lock callback releases it correctly. All 109 unit tests in the baseline rerun passed. Playwright passed both [recovery journeys](qa-offline.md) and the mobile [notification controls](push.md) after clearing previous permission grants and observing permission changes. All five [owner journeys](qa-owner.md) passed in an isolated repeat.
+- Added the Worker compatibility flag required for redirect rejection. The isolated provider run measured two refreshes, two history reads, two downloads, one dispatch and one reconciliation. No unexpected calls. The separate Python polling run passed pairing, local model unavailability, restart, pause, controlled model response, document extraction and revocation.
+- The 60-cycle scheduler run completed 300 triggers in 124.756 seconds, 2,220 metered writes, 98,304 bytes, zero outbound attempts. These are accelerated local tests with deliberate interruptions. Real delivery and sustained operation with the laptop off still need approved staging.

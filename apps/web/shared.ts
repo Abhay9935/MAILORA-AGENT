@@ -1,7 +1,14 @@
+import { remember } from "./deviceStorage";
 import { clientProtocol } from "../protocol";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 export const client = new QueryClient({
-  defaultOptions: { queries: { retry: false, refetchInterval: 30000 } },
+  defaultOptions: {
+    queries: {
+      retry: false,
+      refetchInterval: (q) =>
+        q.queryKey[0] === "/google/labels" ? 900000 : 300000,
+    },
+  },
 });
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(
@@ -27,5 +34,6 @@ export function useData<T = any>(path: string, enabled = true) {
   return useQuery({ enabled, queryKey: [path], queryFn: () => api<T>(path) });
 }
 export function refresh() {
+  remember("mailos.changed", crypto.randomUUID());
   return client.invalidateQueries();
 }

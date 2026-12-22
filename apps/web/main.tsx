@@ -1,3 +1,4 @@
+import { useSession } from "./useSession";
 import { preference, remember, sessionEnded } from "./deviceStorage";
 import { Installation, UpdateNotice, Connection } from "./Pwa";
 import { PushPreferences } from "./PushPreferences";
@@ -119,7 +120,7 @@ function current() {
   }
 }
 function App() {
-  const session = useData("/session");
+  const session = useSession();
   const [online, connected] = useState(navigator.onLine);
   const authenticated = !!session.data?.authenticated;
   const offline = !online || !!session.error;
@@ -374,12 +375,13 @@ function App() {
               </button>
               <button
                 className="find"
-                aria-label="Search pages"
+                aria-label="Search pages ⌘ K"
+                aria-keyshortcuts="Control+k Meta+k"
                 onClick={command}
               >
                 <Search />
-                <span>Go to…</span>
-                <kbd>⌘ K</kbd>
+                <span>Search pages</span>
+                <kbd aria-hidden="true">⌘ K</kbd>
               </button>
               <button aria-label="Change theme" onClick={() => theme(!light)}>
                 {light ? <Moon /> : <Sun />}

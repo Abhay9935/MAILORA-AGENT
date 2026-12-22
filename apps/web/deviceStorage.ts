@@ -24,3 +24,14 @@ export function sessionEnded() {
   location.replace("/");
   location.reload();
 }
+
+// Dashboard to assistant is a same-page navigation. No plaintext browser storage.
+let pendingQuestion = "";
+export function passQuestion(text: string) {
+  pendingQuestion = text;
+}
+export function takeQuestion() {
+  const value = pendingQuestion;
+  pendingQuestion = "";
+  return value;
+}
