@@ -255,7 +255,7 @@ app.post("/disconnect", async (c) => {
       "DELETE FROM records WHERE bucket='outbox' AND id IN (SELECT id FROM engine_jobs WHERE kind='send' AND state IN ('queued','held'))",
     ),
     c.env.DB.prepare(
-      "DELETE FROM engine_jobs WHERE kind='send' AND state IN ('queued','held')",
+      "UPDATE engine_jobs SET state='cancelled' WHERE kind='send' AND state IN ('queued','held')",
     ),
   ]);
 

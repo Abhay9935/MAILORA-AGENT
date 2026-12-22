@@ -803,10 +803,25 @@ it("sends a single approved away reply and excludes automatic and bulk messages"
     Response.json({ id: "sent", threadId: "123" }),
   );
   vi.stubGlobal("fetch", mock);
-  await call(env, "away", cookie, {
-    rule: { addresses: [from], text: "On leave", days: 1 },
-  });
+  const rule = { addresses: [from], text: "On leave", days: 1 };
+  expect((await call(env, "away", cookie, { rule })).status).toBe(409);
+  const preview = await (await call(env, "away/preview", cookie, rule)).json();
+  expect(preview.rows[0].reason).toBe("Would queue");
+  expect(preview.rows[1].reason).toMatch(/Stopped/);
+  expect(
+    (
+      await call(env, "away", cookie, {
+        rule: { ...rule, text: "Other" },
+        token: preview.token,
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (await call(env, "away", cookie, { rule, token: preview.token })).status,
+  ).toBe(200);
   const m = {
+    id: "one",
+    from,
     date: Date.now(),
     historical: false,
     direct: from,
@@ -819,7 +834,22 @@ it("sends a single approved away reply and excludes automatic and bulk messages"
     { ...m, direct: "other@example.org" },
   ]);
   expect(mock).not.toHaveBeenCalled();
-  await away(member, [m, m]);
+  await away(member, [
+    { ...m, body: "Password reset" },
+    m,
+    m,
+    { ...m, id: "two" },
+  ]);
+  const { flushOutbox } = await import("../apps/api/engineSend");
+  await flushOutbox(member);
+  expect(mock).not.toHaveBeenCalled();
+  const log = (await (await call(env, "away", cookie)).json()).log;
+  expect(log.filter((l: any) => l.state === "queued")).toHaveLength(1);
+  expect(log.some((l: any) => l.reason.includes("Cap hit"))).toBe(true);
+  expect(log.some((l: any) => l.reason.includes("Stopped"))).toBe(true);
+  await member.DB.prepare("UPDATE engine_jobs SET due=0").run();
+  await flushOutbox(member);
+  await flushOutbox(member);
   expect(mock).toHaveBeenCalledTimes(1);
   expect(
     Buffer.from(
@@ -1235,4 +1265,52 @@ it("skips idle scheduled lease writes and rechecks a cursor changed during the r
   await sync(member);
   expect(request.mock.calls[2][0]).toContain("startHistoryId=3");
   expect(await get(member, "google", "cursor")).toEqual({ history: "3" });
+});
+
+it("enforces automatic reply caps, undo, pause, rule stop and quiet hours", async () => {
+  const { env, cookie, member } = await connected();
+  const { away } = await import("../apps/api/away");
+  const { flushOutbox } = await import("../apps/api/engineSend");
+  const mock = vi.fn();
+  vi.stubGlobal("fetch", mock);
+  const rule = {
+    addresses: ["a", "b", "c", "d", "e"].map((k) => k + "@example.org"),
+    text: "Out today",
+    days: 1,
+  };
+  const preview = await (await call(env, "away/preview", cookie, rule)).json();
+  await call(env, "away", cookie, { rule, token: preview.token });
+  const mail = (i: number) => ({
+    id: "msg" + i,
+    from: rule.addresses[i],
+    direct: rule.addresses[i],
+    date: Date.now(),
+    labels: ["UNREAD", "INBOX"],
+    body: "Hello",
+    subject: "Test",
+    historical: false,
+  });
+  const log = async () =>
+    (await (await call(env, "away", cookie)).json()).log as any[];
+  await put(member, "modes", "active", "Do Not Disturb");
+  await away(member, [mail(4)]);
+  expect((await log())[0].reason).toContain("quiet");
+  await put(member, "modes", "active", "Personal");
+  await away(member, [0, 1, 2, 3].map(mail));
+  const queued = (await log()).filter((x) => x.state === "queued");
+  expect(queued.length).toBe(3);
+  expect(queued[0].due - queued[0].at).toBe(120000);
+  expect((await call(env, "outbox", cookie, { id: queued[0].id })).ok).toBe(
+    true,
+  );
+  expect((await log()).filter((x) => x.state === "cancelled")).toHaveLength(1);
+  await call(env, "settings", cookie, { paused: true });
+  await away(member, [mail(4)]);
+  expect((await log()).filter((x) => x.state === "cancelled")).toHaveLength(3);
+  await call(env, "settings", cookie, { paused: false });
+  await call(env, "away", cookie, { rule: null });
+  await away(member, [mail(4)]);
+  await member.DB.prepare("UPDATE engine_jobs SET due=0").run();
+  await flushOutbox(member);
+  expect(mock).not.toHaveBeenCalled();
 });

@@ -106,7 +106,9 @@ function current() {
 }
 function applyTheme(light: boolean) {
   document.documentElement.classList.toggle("light", light);
-  const color = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  const color = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"]',
+  );
   if (color) color.content = light ? "#F6F7FB" : "#0B0D12";
 }
 
@@ -206,7 +208,9 @@ function Shell() {
       window.removeEventListener("keydown", shortcut);
     };
   }, []);
-  const [light, setLight] = useState(() => document.documentElement.classList.contains("light"));
+  const [light, setLight] = useState(() =>
+    document.documentElement.classList.contains("light"),
+  );
   function toggleTheme() {
     const next = !light;
     setLight(next);
@@ -317,7 +321,9 @@ function Shell() {
         <main className="content">
           <h1>{page}</h1>
           {paused && (
-            <p role="status">Agents paused · In-flight requests may finish.</p>
+            <p role="status">
+              Agents and auto-replies paused · In-flight requests may finish.
+            </p>
           )}
           {(pause.error || settings.error) && (
             <p role="alert">{(pause.error || settings.error)?.message}</p>
