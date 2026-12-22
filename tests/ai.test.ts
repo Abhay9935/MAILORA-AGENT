@@ -286,3 +286,236 @@ it("screens the exact reply target even outside the recent retrieval window", as
   expect((await ask("recent-0")).state).toBe("cloud");
   expect(ai).toHaveBeenCalledTimes(1);
 });
+it("refuses a stale local fallback if the owner revokes or replaces the paired device during cloud inference", async () => {
+  const { env, ai, post, sql } = await fixture();
+  const pair = async () => post("/companion/pair", await post("/ai/pair"));
+  await pair();
+  ai.mockImplementationOnce(async () => {
+    expect(await post("/ai/revoke")).toEqual({ ok: true });
+    await pair();
+    throw new Error("inference unavailable");
+  });
+  const answer = await post("/ai/ask", {
+    mode: "hybrid",
+    question: "review",
+    consent: true,
+  });
+  expect(ai).toHaveBeenCalledTimes(1);
+  expect(sql.prepare("SELECT id FROM ai_job").get()).toBeUndefined();
+  expect(answer).toBe(409);
+  const status = await (await app.request("/ai", {}, env)).json();
+  expect(Object.keys(status).sort()).toEqual([
+    "cloud",
+    "jobs",
+    "limit",
+    "online",
+    "paired",
+    "used",
+  ]);
+});
+it("keeps pending prompts with the paired device until completion or explicit revocation", async () => {
+  const { post } = await fixture();
+  const { token } = await post("/companion/pair", await post("/ai/pair"));
+  const job = await post("/ai/ask", { mode: "local", question: "review" });
+  expect(await post("/ai/pair")).toBe(409);
+  expect((await post("/companion/claim", {}, token)).id).toBe(job.id);
+  expect(await post("/ai/pair")).toBe(409);
+  await post("/ai/revoke");
+  const replacement = await post("/companion/pair", await post("/ai/pair"));
+  expect(await post("/companion/claim", {}, replacement.token)).toEqual({});
+  const code = await post("/ai/pair");
+  await post("/ai/ask", { mode: "local", question: "review" });
+  expect(await post("/companion/pair", code)).toBe(403);
+});
+it("writes from owner text only and leaves unavailable transformations unsaved", async () => {
+  const { ai, post, env, sql } = await fixture();
+  await put(env, "memory", "entry", { text: "Use a short closing" });
+  const writing = {
+    mode: "cloud",
+    writing: "translate",
+    language: "Hindi",
+    question: "Review our slides.",
+  };
+  expect(await post("/ai/ask", writing)).toBe(409);
+  expect(
+    await post("/ai/ask", { ...writing, mode: "rules", consent: true }),
+  ).toBe(409);
+  expect(
+    await post("/ai/ask", { ...writing, language: undefined, consent: true }),
+  ).toBe(400);
+  expect(
+    await post("/ai/ask", {
+      ...writing,
+      question: "Bank transfer",
+      consent: true,
+    }),
+  ).toBe(409);
+  expect(
+    await post("/ai/ask", { ...writing, replyTo: message.id, consent: true }),
+  ).toBe(400);
+  expect(ai).not.toHaveBeenCalled();
+  expect(sql.prepare("SELECT * FROM ai_job").get()).toBeUndefined();
+  const job = await post("/ai/ask", { ...writing, consent: true });
+  expect(job).toMatchObject({
+    state: "cloud",
+    purpose: "translate · Hindi",
+    sources: [],
+  });
+  const [, input] = ai.mock.calls[0] as unknown as [
+    string,
+    { messages: { content: string }[] },
+  ];
+  expect(input.messages[0].content).toContain("Translate");
+  expect(JSON.parse(input.messages[1].content)).toEqual({
+    question: writing.question,
+    language: "Hindi",
+    preferences: [],
+    evidence: [],
+  });
+});
+it("queues standalone editing on the paired device, applying only global guidance to new mail", async () => {
+  const { ai, post, env } = await fixture();
+  const { token } = await post("/companion/pair", await post("/ai/pair"));
+  await put(env, "memory", "a", { text: "Stay concise" });
+  await put(env, "memory", "b", {
+    contact: message.from,
+    text: "Saved for staff only",
+  });
+  for (const writing of ["compose", "rewrite", "proofread"]) {
+    const tone = writing === "proofread" ? undefined : "friendly";
+    const job = await post("/ai/ask", {
+      question: "Notes for review",
+      mode: "local",
+      writing,
+      tone,
+    });
+    expect(job.state).toBe("queued");
+    const { id, lease, messages } = await post("/companion/claim", {}, token);
+    expect(JSON.parse(messages[1].content)).toEqual({
+      question: "Notes for review",
+      evidence: [],
+      preferences: tone ? ["Stay concise"] : [],
+    });
+    expect(messages[0].content).toContain(tone || "grammar and spelling");
+    expect(
+      await post(
+        "/companion/result",
+        { id, lease, answer: "Please review." },
+        token,
+      ),
+    ).toEqual({ ok: true });
+  }
+  expect(ai).not.toHaveBeenCalled();
+});
+it("extracts dated signals and scopes generated summaries to the selected cached thread", async () => {
+  const { ai, post, env } = await fixture();
+  const review = { id: message.id, thread: true };
+  const ask = (mode: string, thread = true) =>
+    post("/ai/ask", {
+      question: "Summarize",
+      review: { ...review, thread },
+      mode,
+      consent: true,
+    });
+  await put(env, "messages", message.id, { ...message, threadId: "x" });
+  const followup = {
+    ...message,
+    threadId: "x",
+    date: 2,
+    id: "next",
+    body: "Urgent! Please confirm the meeting tomorrow. Deadline tomorrow.",
+  };
+  await put(env, "messages", "next", followup);
+  await put(env, "messages", "another", {
+    ...followup,
+    threadId: "y",
+    id: "another",
+  });
+  await put(env, "messages", "bad", {
+    ...followup,
+    id: "bad",
+    labels: ["TRASH"],
+  });
+  expect((await ask("rules", false)).sources).toHaveLength(1);
+  const result = await ask("rules");
+  expect(result.sources.map((s: any) => s.id)).toEqual(["abc", "next"]);
+  for (const cue of [
+    "Priority cue",
+    "Possible action",
+    "Possible meeting",
+    "Possible deadline",
+  ])
+    expect(result.answer).toContain(cue);
+  expect((await ask("cloud")).state).toBe("cloud");
+  const [, input] = ai.mock.calls[0] as unknown as [
+    string,
+    { messages: { content: string }[] },
+  ];
+  expect(
+    JSON.parse(input.messages[1].content).evidence.map((m: any) => m.excerpt),
+  ).toEqual([message.body, followup.body]);
+  await put(env, "messages", "next", {
+    ...followup,
+    body: "hello ".repeat(200) + "confidential",
+  });
+  expect((await ask("cloud")).state).toBe("rules");
+  await put(env, "messages", message.id, { ...message, labels: ["SPAM"] });
+  expect(await ask("cloud")).toBe(409);
+  expect(ai).toHaveBeenCalledTimes(1);
+});
+it("uses style-aware acknowledgment templates and counts only the last seven days", async () => {
+  const { ai, post, env } = await fixture();
+  const reply = { mode: "rules", question: "Draft", replyTo: message.id };
+  expect(
+    (await post("/ai/ask", { ...reply, tone: "formal" })).answer,
+  ).toContain("Yours faithfully");
+  expect(
+    (await post("/ai/ask", { ...reply, tone: "friendly" })).answer,
+  ).toContain("Hi there");
+  for (const created of [Date.now(), Date.now() - 8 * 86400000]) {
+    await put(env, "items", String(created), {
+      created,
+      kind: "task",
+      state: "completed",
+    });
+    await put(env, "events", String(created), { agent: "Inbox", at: created });
+  }
+  const job = await post("/ai/ask", {
+    mode: "rules",
+    question: "Weekly productivity summary",
+  });
+  expect(job.answer).toContain("Inbox decisions recorded · 1");
+  expect(job.answer).toContain("New tasks · 1 · Already complete · 1");
+  expect(ai).not.toHaveBeenCalled();
+});
+it("combines exact sender, attachment, star and calendar-day filters across daylight-saving changes", () => {
+  const now = Date.parse("2026-03-09T04:10:00Z");
+  const match = {
+    ...message,
+    from: "Staff <Staff@example.org>",
+    labels: ["STARRED"],
+    attachments: [{ id: "a", size: 12, name: "Note.pdf" }],
+    date: Date.parse("2026-03-08T05:25:00Z"),
+  };
+  const candidates = [
+    match,
+    {
+      ...match,
+      from: "other@example.org",
+      body: "from staff@example.org",
+      id: "other",
+    },
+    { ...match, labels: [], id: "unstarred" },
+    { ...match, attachments: [], id: "plain" },
+    { ...match, date: now, id: "new" },
+    { ...match, date: Date.parse("2026-03-08T04:55:00Z"), id: "old" },
+  ];
+  const results = retrieve(
+    "Show starred emails from staff@example.org with attachments received yesterday",
+    candidates,
+    "America/New_York",
+    now,
+  );
+  expect(results.map((m) => m.id)).toEqual([message.id]);
+  expect(results[0]).not.toHaveProperty("attachments");
+});

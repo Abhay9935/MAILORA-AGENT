@@ -1,3 +1,12 @@
+import {
+  ask,
+  acknowledgment,
+  highlights,
+  reviewSources,
+  weekly,
+  writingPrompt,
+} from "./aiTools";
+import { categoryOf } from "./enginePolicy";
 import { answerQuestion } from "./questions";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -17,6 +26,7 @@ import {
   instructions,
   route,
   retrieve,
+  relativeDay,
   sensitive,
   daily,
 } from "./aiPolicy";
@@ -38,6 +48,7 @@ type Job = {
   at: number;
   question: string;
   answer?: string;
+  purpose?: string;
   sources: { id: string; subject: string }[];
   document?: { suffix: string; content: string; search: string };
   messages?: Prompt;
@@ -62,9 +73,38 @@ async function paused(env: Env) {
 }
 async function device(env: Env) {
   const row = await env.DB.prepare(
-    "SELECT heartbeat FROM ai_device WHERE token_hash IS NOT NULL",
-  ).first<{ heartbeat: number }>();
-  return { online: !!row && row.heartbeat > Date.now() - 90000, paired: !!row };
+    "SELECT heartbeat,token_hash FROM ai_device WHERE token_hash IS NOT NULL",
+  ).first<{ heartbeat: number; token_hash: string }>();
+  return {
+    online: !!row && row.heartbeat > Date.now() - 90000,
+    paired: !!row,
+    binding: row?.token_hash,
+  };
+}
+
+// A revoke can complete while cloud inference is running. Check the original
+// device in the same statement that adds a prompt, document or semantic job.
+async function enqueueLocal(
+  env: Env,
+  binding: string | undefined,
+  job: { id: string; at: number },
+  payload: string,
+  state: "queued" | "queued:document" | "queued:semantic",
+) {
+  const claim =
+    binding &&
+    (await env.DB.prepare(
+      `INSERT INTO ai_job(id,payload,state,at)
+     SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM ai_device WHERE token_hash=?)
+     AND (?<>'queued:document' OR (SELECT COUNT(*) FROM ai_job WHERE state LIKE 'queued%' OR state LIKE 'running%' OR state='failed')<4)
+     RETURNING id`,
+    )
+      .bind(job.id, payload, state, job.at, binding, state)
+      .first());
+  if (!claim)
+    throw new HTTPException(409, {
+      message: "Check the paired device and pending jobs before retrying.",
+    });
 }
 async function clean(env: Env) {
   const preferences = await expire(env);
@@ -125,8 +165,10 @@ app.get("/ai", async (c) => {
   const used = await env.DB.prepare("SELECT used FROM ai_budget WHERE day=?")
     .bind(day())
     .first<number>("used");
+  const { online, paired } = await device(env);
   return c.json({
-    ...(await device(env)),
+    online,
+    paired,
     cloud: verified(env),
     used: used ?? 0,
     limit: (await get(env, "settings", "main"))?.dailyAI ?? daily,
@@ -145,13 +187,12 @@ app.post("/ai/document", async (c) => {
     }),
     await c.req.json(),
   );
-  if ((await paused(env)) || !(await device(env)).paired)
+  const { binding } = await device(env);
+  if ((await paused(env)) || !binding)
     throw new HTTPException(409, {
       message: "Unpause and pair a companion first.",
     });
-  const m = await get<
-    Message & { attachments: { id: string; name: string; size: number }[] }
-  >(env, "messages", id);
+  const m = await get<Message>(env, "messages", id);
   const file = m?.attachments?.find((f) => f.id === attachment);
   const suffix = file?.name
     .toLowerCase()
@@ -176,36 +217,19 @@ app.post("/ai/document", async (c) => {
     ...job,
     document: { suffix, content, search },
   });
-  if (
-    !(await env.DB.prepare(
-      "INSERT INTO ai_job(id,payload,state,at) SELECT ?,?,'queued:document',? WHERE (SELECT COUNT(*) FROM ai_job WHERE state LIKE 'queued%' OR state LIKE 'running%' OR state='failed')<4 RETURNING id",
-    )
-      .bind(job.id, payload, job.at)
-      .first())
-  )
-    throw new HTTPException(409, {
-      message: "Finish or clear pending jobs first.",
-    });
+  await enqueueLocal(env, binding, job, payload, "queued:document");
   await audit(env, "Assistant", "Local document analysis queued");
   return c.json({ ...job, state: "queued" });
 });
 app.post("/ai/ask", async (c) => {
   const env = c.env;
-  const { question, consent, mode, replyTo } = parse(
-    z.object({
-      question: z.string().trim().min(1).max(1200),
-      consent: z.boolean().optional(),
-      replyTo: z
-        .string()
-        .regex(/^[a-zA-Z0-9_-]{1,255}$/)
-        .optional(),
-      mode: z.enum(["rules", "cloud", "local", "hybrid", "semantic"]),
-    }),
-    await c.req.json(),
-  );
+  const { question, consent, mode, replyTo, tone, review, writing, language } =
+    parse(ask, await c.req.json());
   const allPreferences = await clean(env);
-  if (!replyTo && mode === "rules") {
-    const answer = await answerQuestion(env, question);
+  if (!replyTo && !review && !writing && mode === "rules") {
+    const answer = /^weekly productivity summary[?.!]?$/i.test(question)
+      ? await weekly(env)
+      : await answerQuestion(env, question);
     if (answer) {
       const job: Job = { id: uuid(), at: Date.now(), question, ...answer };
       await env.DB.prepare(
@@ -217,9 +241,14 @@ app.post("/ai/ask", async (c) => {
       return c.json({ ...job, state: "rules" });
     }
   }
-  const records = await list<Message>(env, "messages", 100);
+  // Standalone writing must never search the mailbox, even for a fallback.
+  const records =
+    writing || replyTo || (review && !review.thread)
+      ? []
+      : await list<Message>(env, "messages", 100);
   if (mode === "semantic") {
-    if ((await paused(env)) || !(await device(env)).paired)
+    const { binding } = await device(env);
+    if ((await paused(env)) || !binding)
       throw new HTTPException(409, {
         message: "Unpause and pair a companion first.",
       });
@@ -240,11 +269,7 @@ app.post("/ai/ask", async (c) => {
       });
     const job = { id: uuid(), at: Date.now(), question, sources: [] };
     const payload = await seal(env, "ai", job.id, { ...job, semantic });
-    await env.DB.prepare(
-      "INSERT INTO ai_job(id,payload,state,at) VALUES (?,?,'queued:semantic',?)",
-    )
-      .bind(job.id, payload, job.at)
-      .run();
+    await enqueueLocal(env, binding, job, payload, "queued:semantic");
     await audit(env, "Assistant", "Local semantic search queued");
     return c.json({ ...job, state: "queued" });
   }
@@ -268,14 +293,44 @@ app.post("/ai/ask", async (c) => {
       message:
         "Check the sender and Reply-To addresses in Smart Inbox. Assisted reply is unavailable.",
     });
-  const evidence = target
-    ? retrieve("", [target])
-    : retrieve(question, records);
+  const source = review ? await get<Message>(env, "messages", review.id) : null;
+  if (
+    review &&
+    (!source ||
+      source.labels.some((l) => ["SPAM", "TRASH", "DRAFT"].includes(l)))
+  )
+    throw new HTTPException(409, {
+      message: "This source is no longer available. Refresh your inbox.",
+    });
+  const focus =
+    source && review
+      ? reviewSources(source, review.thread, records)
+      : undefined;
+  const zone =
+    !focus && !target && !writing && relativeDay.test(question)
+      ? (await get(env, "settings", "brief"))?.zone
+      : undefined;
+  const evidence = focus
+    ? focus.map((m, i) => ({ ...retrieve("", [m])[0], n: i + 1 }))
+    : target
+      ? retrieve("", [target])
+      : writing
+        ? []
+        : retrieve(question, records, zone);
   const selected = new Set(evidence.map((e) => e.id));
+  const selectedMessages =
+    focus ?? (target ? [target] : records.filter((m) => selected.has(m.id)));
   const job: Job = {
     id: uuid(),
     at: Date.now(),
     question,
+    purpose: writing
+      ? writing + (language ? " · " + language : "")
+      : review
+        ? review.thread
+          ? "Cached conversation"
+          : "Selected message"
+        : undefined,
     reply: target
       ? {
           to: address(target.from)!,
@@ -291,30 +346,40 @@ app.post("/ai/ask", async (c) => {
       : undefined,
     sources: evidence.map(({ id, subject }) => ({ id, subject })),
   };
-  const preferences = personalized(
-    allPreferences,
-    evidence.length === 1 ? evidence[0].from : undefined,
-  );
+  const preferences =
+    writing === "proofread" || writing === "translate" || review
+      ? []
+      : personalized(
+          allPreferences,
+          evidence.length === 1 ? evidence[0].from : undefined,
+        );
   const restricted =
-    (!!target &&
-      sensitive([target.subject, target.from, target.body].join(" "))) ||
-    sensitive([question, ...preferences].join(" ")) ||
-    records.some(
+    sensitive([question, language, ...preferences].join(" ")) ||
+    selectedMessages.some(
       (m) =>
-        selected.has(m.id) && sensitive([m.subject, m.from, m.body].join(" ")),
+        categoryOf(m) === "sensitive" ||
+        sensitive([m.subject, m.from, m.body].join(" ")),
     );
   const data = JSON.stringify({
     question,
+    language,
     evidence: evidence.map(({ id, ...e }) => e),
     preferences,
   });
   const messages: Prompt = [
     {
       role: "system",
-      content: target
-        ? instructions +
-          " For this reply return only a plain text email body without source markers. Use only evidence item 1. Never make a commitment or disclose contact details."
-        : instructions,
+      content: writing
+        ? writingPrompt(writing, tone)
+        : target
+          ? instructions +
+            " For this reply return only a plain text email body without source markers. Use only evidence item 1. Never make a commitment or disclose contact details. Use a " +
+            (tone ?? "professional") +
+            " tone."
+          : review
+            ? instructions +
+              " Summarize the selected excerpts in chronological order. Cite the evidence for deadlines, priority, meetings and action items. Suggest one safe follow-up if appropriate."
+            : instructions,
     },
     { role: "user", content: data },
   ];
@@ -326,24 +391,28 @@ app.post("/ai/ask", async (c) => {
     !!consent && verified(env) && !!settings?.cloudAI,
     status.online,
   );
-  if (!evidence.length || settings?.paused) path = "rules";
+  if ((!writing && !evidence.length) || settings?.paused) path = "rules";
   if (path === "cloud") {
     job.answer = await cloudAnswer(env, messages);
     if (!job.answer) path = mode === "hybrid" ? "local" : "rules";
   }
   if (path === "local" && !status.paired) path = "rules";
+  if (writing && path === "rules")
+    throw new HTTPException(409, {
+      message:
+        "Writing needs an available AI provider. Check pause, pairing, privacy and daily limits. Your text has not been saved.",
+    });
   if (path === "rules")
-    job.answer =
-      evidence
-        .map(
-          (e) => "[" + e.n + "] " + e.subject + " — " + e.excerpt.slice(0, 200),
-        )
-        .join("\n\n") || "No matching messages in the recent local index.";
+    job.answer = focus
+      ? highlights(focus)
+      : evidence
+          .map(
+            (e) =>
+              "[" + e.n + "] " + e.subject + " — " + e.excerpt.slice(0, 200),
+          )
+          .join("\n\n") || "No matching messages in the recent local index.";
   if (path === "rules" && target)
-    job.answer =
-      "Hello,\n\nThank you for your message regarding “" +
-      target.subject.replace(/[\r\n]/g, " ").slice(0, 120) +
-      "”. Could you clarify the next step you would like me to take?\n\nBest regards";
+    job.answer = acknowledgment(target.subject, tone);
   const state = path === "local" ? "queued" : path;
   const payload = await seal(
     env,
@@ -351,11 +420,14 @@ app.post("/ai/ask", async (c) => {
     job.id,
     path === "local" ? { ...job, messages } : job,
   );
-  await env.DB.prepare(
-    "INSERT INTO ai_job(id,payload,state,at) VALUES (?,?,?,?)",
-  )
-    .bind(job.id, payload, state, job.at)
-    .run();
+  if (state === "queued")
+    await enqueueLocal(env, status.binding, job, payload, state);
+  else
+    await env.DB.prepare(
+      "INSERT INTO ai_job(id,payload,state,at) VALUES (?,?,?,?)",
+    )
+      .bind(job.id, payload, state, job.at)
+      .run();
   await audit(env, "Assistant", state);
   return c.json({ ...job, state });
 });
@@ -364,7 +436,14 @@ app.post("/ai/clear", async (c) => {
   await audit(c.env, "Assistant", "History cleared");
   return c.json({ ok: true });
 });
+const pendingJobs =
+  "SELECT 1 FROM ai_job WHERE state LIKE 'queued%' OR state LIKE 'running%'";
 app.post("/ai/pair", async (c) => {
+  if (await c.env.DB.prepare(pendingJobs + " LIMIT 1").first())
+    throw new HTTPException(409, {
+      message:
+        "Finish pending requests or revoke the current device before pairing another.",
+    });
   const code = uuid();
   await c.env.DB.prepare(
     "INSERT INTO ai_device(id,code_hash,expires) VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET code_hash=excluded.code_hash,expires=excluded.expires",
@@ -389,7 +468,9 @@ app.post("/companion/pair", async (c) => {
   const { code } = parse(z.object({ code: z.uuid() }), await c.req.json());
   const token = uuid() + uuid();
   const result = await c.env.DB.prepare(
-    "UPDATE ai_device SET code_hash=NULL, token_hash=?,heartbeat=0 WHERE code_hash=? AND expires>? RETURNING id",
+    // A prompt may have queued after issuance. Refuse to transfer it to a replacement.
+    `UPDATE ai_device SET code_hash=NULL, token_hash=?,heartbeat=0
+      WHERE code_hash=? AND expires>? AND NOT EXISTS (${pendingJobs}) RETURNING id`,
   )
     .bind(await digest(token), await digest(code), Date.now())
     .first();

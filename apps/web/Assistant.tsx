@@ -1,3 +1,4 @@
+import { takeQuestion } from "./deviceStorage";
 import { useState, useEffect, useRef } from "react";
 import {
   ArrowUp,
@@ -27,6 +28,7 @@ type Job = {
   id: string;
   state: string;
   question: string;
+  purpose?: string;
   answer?: string;
   sources: { id: string; subject: string }[];
 };
@@ -56,13 +58,13 @@ function MemoryView() {
     expire("");
     revision(undefined);
   }
-  async function save(value: { id?: string; text?: string }) {
+  async function save(value: { id?: string; text?: string; version?: string }) {
     lock(true);
     fail("");
     try {
       await api("/memory", {
         ...value,
-        version: value.id === id ? version : undefined,
+        version: value.version ?? (value.id === id ? version : undefined),
         ...(value.text
           ? {
               contact: contact.trim() || undefined,
@@ -72,7 +74,7 @@ function MemoryView() {
           : {}),
       });
       if (value.id) client.removeQueries({ queryKey: ["/ai"] });
-      reset();
+      if (value.id === id) reset();
       await query.refetch();
     } catch (e) {
       fail((e as Error).message);
@@ -210,7 +212,7 @@ function MemoryView() {
               onClick={() =>
                 confirm(
                   "Delete this preference and clear assistant history and pending requests?",
-                ) && save({ id: m.id })
+                ) && save({ id: m.id, version: m.version })
               }
             >
               <Trash2 size={16} />
@@ -227,10 +229,14 @@ function Chat() {
   const query = useData<State>("/ai");
   const settings = useData<{ cloudAI: boolean }>("/settings");
   const data = query.data;
-  const [question, write] = useState(
-    () => sessionStorage.getItem("mailosQuestion") || "",
-  );
+  const [question, write] = useState(takeQuestion);
   const [target, setTarget] = useState<{ id: string; subject: string }>();
+  const [task, setTask] = useState("ask");
+  const [tone, setTone] = useState("professional");
+  const [language, setLanguage] = useState("");
+  const writing = !target && task !== "ask";
+  const review = task === "message" || task === "thread";
+  const styled = ["reply", "compose", "rewrite"].includes(task);
   const [mode, choose] = useState("rules");
   const [consent, agree] = useState(false);
   const [code, display] = useState("");
@@ -240,7 +246,16 @@ function Chat() {
   const recognizer = useRef<any>(null);
   const cloud = mode === "cloud" || mode === "hybrid";
   useEffect(() => {
-    sessionStorage.removeItem("mailosQuestion");
+    if (!data) return;
+    if (
+      (!data.paired && (mode === "local" || mode === "semantic")) ||
+      (cloud && (!data.cloud || !settings.data?.cloudAI))
+    ) {
+      choose("rules");
+      agree(false);
+    }
+  }, [mode, data, cloud, settings.data?.cloudAI]);
+  useEffect(() => {
     return () => {
       recognizer.current?.abort();
       window.speechSynthesis?.cancel();
@@ -257,18 +272,50 @@ function Chat() {
     const timer = setInterval(() => query.refetch(), 10000);
     return () => clearInterval(timer);
   }, [data]);
+  function focusSource(
+    s: { id: string; subject: string },
+    task: "message" | "thread" | "reply",
+  ) {
+    if (question.trim() && !confirm("Replace your unsent question or draft?"))
+      return;
+    setTarget(s);
+    setTask(task);
+    agree(false);
+    choose("rules");
+    write(
+      task === "reply"
+        ? "Draft a concise response without commitments."
+        : "Summarize key points and explain what needs attention.",
+    );
+    document
+      .querySelector<HTMLTextAreaElement>('textarea[aria-label="Question"]')
+      ?.focus();
+  }
   async function submit(action: string) {
     lock(true);
     fail("");
+    agree(false);
     try {
       const result = await api(
         "/ai/" + action,
         action === "ask"
-          ? { question, mode, consent: cloud && consent, replyTo: target?.id }
+          ? {
+              question,
+              mode,
+              consent: cloud && consent,
+              replyTo: task === "reply" ? target?.id : undefined,
+              review: review
+                ? { id: target?.id, thread: task === "thread" }
+                : undefined,
+              writing: writing ? task : undefined,
+              tone: styled ? tone : undefined,
+              language: task === "translate" ? language : undefined,
+            }
           : {},
       );
       if (action === "ask") {
         setTarget(undefined);
+        setTask("ask");
         write("");
         agree(false);
       }
@@ -288,10 +335,12 @@ function Chat() {
     try {
       const r = (recognizer.current = new Recognition());
       r.processLocally = true;
-      r.onresult = (e: any) =>
+      r.onresult = (e: any) => {
+        agree(false);
         write((old: string) =>
           (old + " " + e.results[0][0].transcript).trim().slice(0, 1200),
         );
+      };
       r.onerror = () =>
         fail(
           "Local dictation unavailable. Check microphone access and installed language packs.",
@@ -322,7 +371,8 @@ function Chat() {
   return (
     <div className="grid gap-5 max-w-4xl">
       <form
-        className="card grid gap-4"
+        className="card grid gap-4 min-w-0"
+        data-unsaved-draft={!!question.trim()}
         onSubmit={(e) => {
           e.preventDefault();
           submit("ask");
@@ -332,14 +382,77 @@ function Chat() {
           <Sparkles color="var(--accent)" size={20} />
           Ask your inbox
         </h2>
+        <div className="flex flex-wrap gap-3">
+          {!target && (
+            <select
+              aria-label="Assistant task"
+              disabled={busy}
+              value={task}
+              onChange={(e) => {
+                setTask(e.target.value);
+                agree(false);
+                choose(
+                  e.target.value !== "ask" && data?.paired ? "local" : "rules",
+                );
+              }}
+            >
+              <option value="ask">Inbox search and briefing</option>
+              <option value="compose">Compose from notes</option>
+              <option value="rewrite">Rewrite an email</option>
+              <option value="proofread">Fix grammar and spelling</option>
+              <option value="translate">Translate text</option>
+            </select>
+          )}
+          {styled && (
+            <select
+              aria-label="Writing style"
+              disabled={busy}
+              value={tone}
+              onChange={(e) => {
+                setTone(e.target.value);
+                agree(false);
+              }}
+            >
+              <option value="professional">Professional</option>
+              <option value="friendly">Friendly</option>
+              <option value="formal">Formal</option>
+            </select>
+          )}
+          {task === "translate" && (
+            <input
+              required
+              aria-label="Target language"
+              disabled={busy}
+              placeholder="Target language"
+              minLength={2}
+              maxLength={40}
+              value={language}
+              onChange={(e) => {
+                setLanguage(e.target.value);
+                agree(false);
+              }}
+            />
+          )}
+        </div>
         <p>
-          Search the latest 100 cached messages. Review the sources before using
-          a draft or recommendation. The assistant cannot send mail.
+          {writing
+            ? "Use your own text or notes. No inbox messages are included. Results depend on model and language support. Check the output before copying it."
+            : review
+              ? "Rules highlight possible actions and dates. Choose a model for a generated summary and follow-up suggestions. A conversation includes the selected message and up to four other recent cached messages from its thread."
+              : "Search up to 100 cached primary messages. Check the sources before using a draft or recommendation. The assistant cannot send mail."}
         </p>
-        {!target && (
+        {task === "ask" && (
+          <p>
+            Try “starred emails with attachments received yesterday” or search
+            loaded mail from other accounts in{" "}
+            <a href="#Unified%20Inbox">Unified Inbox</a>.
+          </p>
+        )}
+        {task === "ask" && (
           <div className="row">
             {[
               "Daily briefing",
+              "Weekly productivity summary",
               "Show pending commitments",
               "What deadlines do I have tomorrow?",
               "Which clients have not responded?",
@@ -348,6 +461,7 @@ function Chat() {
                 key={q}
                 type="button"
                 className="btn"
+                disabled={busy}
                 onClick={() => {
                   write(q);
                   choose("rules");
@@ -361,45 +475,72 @@ function Chat() {
         )}
         {target && (
           <div className="flex justify-between gap-2 items-center">
-            <strong>Draft reply · {target.subject}</strong>
+            <strong className="min-w-0 break-words">
+              {review
+                ? task === "thread"
+                  ? "Review conversation"
+                  : "Review message"
+                : "Draft reply"}{" "}
+              · {target.subject}
+            </strong>
             <button
               className="btn"
               type="button"
+              disabled={busy}
               onClick={() => {
+                setTask("ask");
                 setTarget(undefined);
                 write("");
                 agree(false);
               }}
             >
-              Cancel reply
+              {review ? "Cancel review" : "Cancel reply"}
             </button>
           </div>
         )}
         <textarea
           required
           rows={3}
-          placeholder="Summarize unread messages…"
+          placeholder={
+            writing
+              ? task === "compose"
+                ? "Enter notes and key facts…"
+                : "Paste your text here…"
+              : "Summarize unread messages…"
+          }
+          disabled={busy}
+          readOnly={review && mode === "rules"}
           aria-label="Question"
           maxLength={1200}
           value={question}
-          onChange={(e) => write(e.target.value)}
+          onChange={(e) => {
+            write(e.target.value);
+            agree(false);
+          }}
         />
         <div className="flex flex-wrap gap-3">
           <select
             aria-label="Processing mode"
+            disabled={busy}
             value={mode}
             onChange={(e) => {
               choose(e.target.value);
               agree(false);
             }}
           >
-            <option value="rules">
-              {target ? "Acknowledgment template" : "Excerpts only"}
+            <option value="rules" disabled={writing}>
+              {writing
+                ? "Choose an AI provider"
+                : review
+                  ? "Rule-based highlights"
+                  : target
+                    ? "Acknowledgment template"
+                    : "Rules and excerpts"}
             </option>
             {data?.paired && (
               <>
                 <option value="local">Local Ollama</option>
-                {!target && (
+                {task === "ask" && (
                   <option value="semantic">Local semantic search</option>
                 )}
               </>
@@ -412,19 +553,45 @@ function Chat() {
             )}
           </select>
           {Recognition && "processLocally" in Recognition.prototype && (
-            <button className="btn" type="button" onClick={dictate}>
+            <button
+              className="btn"
+              type="button"
+              disabled={busy || (review && mode === "rules" && !listening)}
+              onClick={dictate}
+            >
               <Mic size={16} />
               {listening ? "Stop" : "Dictate locally"}
             </button>
           )}
           <button
             className="btn primary ml-auto"
-            disabled={!data || busy || !question.trim() || (cloud && !consent)}
+            disabled={
+              !data ||
+              busy ||
+              listening ||
+              !question.trim() ||
+              (cloud && !consent) ||
+              (writing && mode === "rules")
+            }
           >
             <ArrowUp size={17} />
-            {busy ? "Working…" : target ? "Draft reply" : "Ask"}
+            {busy
+              ? "Working…"
+              : writing
+                ? "Generate"
+                : review
+                  ? "Review"
+                  : target
+                    ? "Draft reply"
+                    : "Ask"}
           </button>
         </div>
+        {writing && mode === "rules" && (
+          <p>
+            Pair a computer running Ollama or select a configured AI provider
+            below the text box.
+          </p>
+        )}
         {mode === "semantic" && (
           <p>
             Rank up to 24 recent subjects and excerpts on your paired computer.
@@ -435,12 +602,18 @@ function Chat() {
           <label>
             <input
               type="checkbox"
+              disabled={busy}
               checked={consent}
               onChange={(e) => agree(e.target.checked)}
             />
-            Allow Workers AI to process this question, up to five email excerpts
-            with senders, dates and subjects, and eight preference snippets for
-            this request.
+            Allow Workers AI to process{" "}
+            {writing
+              ? "my text and writing request"
+              : "this question and up to five email excerpts with senders, dates and subjects"}
+            {!review &&
+              (!writing || styled) &&
+              " and up to eight preference snippets"}{" "}
+            this time.
           </label>
         )}
       </form>
@@ -460,7 +633,8 @@ function Chat() {
           </summary>
           <p className="my-3">
             Follow docs/ai.md on your trusted computer. Pairing a new device
-            replaces the previous one and grants access to pending requests.
+            replaces the previous one. Finish pending requests or revoke the old
+            device before pairing another.
           </p>
           <button
             className="btn mr-3"
@@ -512,7 +686,7 @@ function Chat() {
                 {
                   rules: j.reply
                     ? "Acknowledgment template"
-                    : "Source excerpts",
+                    : "Rule-based result",
                   cloud: "Workers AI",
                   local: j.documentName
                     ? "Local document report"
@@ -523,6 +697,7 @@ function Chat() {
                 } as Record<string, string>
               )[j.state]
             }
+            {j.purpose && " · " + j.purpose}
           </small>
           <h3>{j.question}</h3>
           {j.reply && j.answer ? (
@@ -542,22 +717,29 @@ function Chat() {
                 [{i + 1}] {s.subject || "No subject"}
               </a>
               {!j.reply && (
-                <button
-                  className="btn"
-                  onClick={() => {
-                    setTarget(s);
-                    agree(false);
-                    if (mode === "semantic") choose("rules");
-                    write("Draft a concise response without commitments.");
-                    document
-                      .querySelector<HTMLTextAreaElement>(
-                        'textarea[aria-label="Question"]',
-                      )
-                      ?.focus();
-                  }}
-                >
-                  Draft reply
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => focusSource(s, "message")}
+                  >
+                    Review message
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => focusSource(s, "thread")}
+                  >
+                    Review thread
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => focusSource(s, "reply")}
+                  >
+                    Draft reply
+                  </button>
+                </div>
               )}
             </div>
           ))}
