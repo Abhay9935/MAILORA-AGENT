@@ -2,7 +2,7 @@ import { createWorker, OEM } from "tesseract.js";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 let running = false;
 export async function scan(
-  doc: PDFDocumentProxy,
+  doc: PDFDocumentProxy | Blob,
   progress: (s: string) => void,
   signal: AbortSignal,
 ) {
@@ -31,6 +31,28 @@ export async function scan(
       throw Error();
     }
     worker = w;
+    if (doc instanceof Blob) {
+      progress("Reading image…");
+      const bitmap = await createImageBitmap(doc);
+      try {
+        if (stopped || bitmap.width * bitmap.height > 16000000) throw Error();
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(
+          1,
+          2000 / Math.max(bitmap.width, bitmap.height),
+          Math.sqrt(2000000 / (bitmap.width * bitmap.height)),
+        );
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas
+          .getContext("2d")!
+          .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const result = await w.recognize(canvas);
+        return result.data.text.trim().slice(0, 30000);
+      } finally {
+        bitmap.close();
+      }
+    }
     let text = "";
     const count = Math.min(doc.numPages, 3);
     for (let i = 1; i <= count && !stopped; i++) {

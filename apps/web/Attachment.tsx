@@ -114,10 +114,13 @@ export default function Attachment({
       const data = await attachmentBytes(href);
       op.signal.throwIfAborted();
       if (data.byteLength > maxSize) throw Error();
-      if (image) setBlob(new Blob([data], { type: image }));
+      if (image && !scan) setBlob(new Blob([data], { type: image }));
       else {
-        const result =
-          ext === "pdf"
+        const result = image
+          ? await (
+              await import("./documents/scan")
+            ).scan(new Blob([data], { type: image }), show, op.signal)
+          : ext === "pdf"
             ? await readPDF(data, op.signal, scan ? show : undefined)
             : ext === "docx" || ext === "xlsx"
               ? await officeText(data, ext === "docx")
@@ -126,6 +129,7 @@ export default function Attachment({
                     stream: data.byteLength > 30004,
                   })
                   .slice(0, 30000);
+        op.signal.throwIfAborted();
         if (!result.trim() || result.includes("\0")) throw Error();
         setText(result);
         onPreview?.(result);
@@ -136,7 +140,7 @@ export default function Attachment({
       if (!op.signal.aborted)
         fail(
           scan
-            ? "Could not read this scan. Try a smaller, clear English PDF."
+            ? "Could not read this scan. Try a smaller, clear English image or PDF."
             : "Preview unavailable. Check the format and connection. Scanned or protected PDFs may have no readable text.",
         );
     } finally {
@@ -168,9 +172,9 @@ export default function Attachment({
           {file.name}
         </a>
         <Category file={file} message={message} />
-        {preview && ext === "pdf" && (
+        {preview && (image || ext === "pdf") && (
           <button disabled={busy} onClick={() => open(true)}>
-            Scan text · English · 3 pages
+            {image ? "Scan image · English" : "Scan text · English · 3 pages"}
           </button>
         )}
         {progress && (
@@ -220,7 +224,9 @@ export default function Attachment({
           <small>
             Text preview ·{" "}
             {ocr
-              ? "English OCR · First 3 pages · Check for errors · "
+              ? image
+                ? "English image OCR · Check for errors · "
+                : "English OCR · First 3 pages · Check for errors · "
               : ext === "pdf"
                 ? "First 15 pages · "
                 : ext === "xlsx"

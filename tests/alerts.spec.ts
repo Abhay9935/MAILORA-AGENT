@@ -28,6 +28,8 @@ test("faster alerts require explicit opt in and show the active delivery path", 
     .getByLabel("Owner password", { exact: true })
     .fill(process.env.TEST_PASSWORD!);
   await page.getByText("Unlock workspace", { exact: true }).click();
+  await page.getByText("Test and enable alert sound").click();
+  await page.getByText("Mute alert sound").click();
   await page.getByText("Enable faster alerts").click();
   await expect(page.getByText(/Faster checks are on/)).toBeVisible();
   await expect.poll(() => checks).toBe(1);
