@@ -422,7 +422,7 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
                   · {when(due)}
                 </time>
               )}
-              {item.repeat && (
+              {item.repeat && !terminal.has(state) && (
                 <span>
                   Every {item.repeat.days === 1 ? "24 hours" : "7 days"} ·{" "}
                   {item.repeat.remaining} reviews left

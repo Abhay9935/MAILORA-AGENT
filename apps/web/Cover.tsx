@@ -166,6 +166,7 @@ export default function Cover() {
           <button disabled={isSubmitting} className="btn primary">
             Unlock workspace <ArrowRight />
           </button>
+          <a href="/about">About MailOS and privacy</a>
           <details>
             <summary>First time signing in?</summary>
             <p>

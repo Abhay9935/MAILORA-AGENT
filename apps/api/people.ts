@@ -2,20 +2,37 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   get,
-  put,
-  del,
+  seal,
+  open,
   list,
   audit,
   type Env,
   type ContextEnv,
 } from "./shared";
 const email = z.email().max(254).toLowerCase();
+const revision = z.union([z.literal("legacy"), z.uuid()]);
 export const profile = z.strictObject({
   email,
   name: z.string().trim().max(100),
   organization: z.string().trim().max(120),
   relationship: z.string().trim().max(80),
   preference: z.string().trim().max(500),
+  notes: z.string().trim().max(2000).optional(),
+  groups: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(40)
+        .regex(/^[^,\r\n]+$/),
+    )
+    .max(12)
+    .transform((tags) =>
+      Array.from(new Set(tags.map((tag) => tag.toLowerCase()))),
+    )
+    .optional(),
+  version: revision.optional(),
   vip: z.boolean(),
   review: z.boolean(),
 });
@@ -59,24 +76,36 @@ export function summarize(
   owner: string,
   items: { kind: string; state: string; title: string; source?: string }[],
 ) {
+  const byEmail = new Map(profiles.map((p) => [p.email, p]));
   const contacts = new Map<string, ReturnType<typeof empty>>();
   function empty(address: string) {
     return {
       email: address,
-      saved: profiles.find((p) => p.email === address),
+      saved: byEmail.get(address),
       received: 0,
       sent: 0,
       unread: 0,
       first: 0,
       last: 0,
-      threads: new Map<string, boolean>(),
-      recent: [] as { id: string; date: number; subject: string }[],
+      threads: new Map<
+        string,
+        { outgoing: boolean; date: number; id: string }
+      >(),
+      recent: [] as {
+        id: string;
+        date: number;
+        subject: string;
+        outgoing: boolean;
+      }[],
       commitments: [] as string[],
+      opportunities: [] as string[],
     };
   }
   for (const p of profiles) contacts.set(p.email, empty(p.email));
   const pending = items.filter(
-    (x) => x.kind === "commitment" && ["active", "review"].includes(x.state),
+    (x) =>
+      ["commitment", "opportunity"].includes(x.kind) &&
+      ["active", "review"].includes(x.state),
   );
   for (const m of [...messages].sort((a, b) => b.date - a.date)) {
     if (m.labels.some((x) => ["DRAFT", "TRASH", "SPAM"].includes(x))) continue;
@@ -88,16 +117,31 @@ export function summarize(
     if (!outgoing && m.labels.includes("UNREAD")) row.unread++;
     row.first = m.date;
     row.last ||= m.date;
-    if (!row.threads.has(m.threadId)) row.threads.set(m.threadId, outgoing);
+    const thread = m.threadId || m.id;
+    if (!row.threads.has(thread))
+      row.threads.set(thread, { outgoing, date: m.date, id: m.id });
     if (row.recent.length < 5)
-      row.recent.push({ id: m.id, date: m.date, subject: m.subject });
+      row.recent.push({ id: m.id, date: m.date, subject: m.subject, outgoing });
     for (const i of pending)
-      if (i.source === m.id) row.commitments.push(i.title);
+      if (i.source === m.id)
+        (i.kind === "commitment" ? row.commitments : row.opportunities).push(
+          i.title,
+        );
     contacts.set(addr, row);
   }
   return Array.from(contacts.values(), ({ threads, ...row }) => ({
     ...row,
-    awaiting: [...threads.values()].filter(Boolean).length,
+    awaiting: [...threads.values()].filter((t) => t.outgoing).length,
+    lastSentWithoutReply: [...threads.values()].find((t) => t.outgoing),
+    activity: !threads.size
+      ? "No cached conversations"
+      : row.sent && row.received
+        ? threads.size >= 3
+          ? "Repeated two-way contact"
+          : "Two-way contact"
+        : row.sent
+          ? "Sent mail only"
+          : "Received mail only",
     threads: threads.size,
   })).sort(
     (a, b) =>
@@ -112,21 +156,82 @@ app.get("/people", async (c) => {
     list<Profile>(c.env, "people", 300),
     list(c.env, "items", 200),
   ]);
-  return c.json(summarize(messages, profiles, c.env.OWNER_EMAIL || "", items));
+  const current = profiles.map((p) => ({
+    ...p,
+    version: p.version ?? "legacy",
+  }));
+  return c.json(summarize(messages, current, c.env.OWNER_EMAIL || "", items));
 });
 app.post("/people", async (c) => {
   const body = z
-    .union([profile, z.strictObject({ email, remove: z.literal(true) })])
+    .union([
+      profile,
+      z.strictObject({ email, remove: z.literal(true), version: revision }),
+    ])
     .parse(await c.req.json());
   const key = await addressKey(body.email);
-  if ("remove" in body) await del(c.env, "people", key);
-  else {
-    if (
-      !(await get(c.env, "people", key)) &&
-      (await list(c.env, "people", 300)).length >= 300
-    )
+  const db = c.env.DB;
+  const conflict = () =>
+    c.json(
+      {
+        error:
+          "Contact changed or already exists. Refresh and review the saved profile.",
+      },
+      409,
+    );
+  // Create once. Recheck the limit and uniqueness inside the write, including
+  // concurrent creations from other tabs. Do not merge policy flags.
+  if (!("remove" in body) && !body.version) {
+    const cipher = await seal(c.env, "people", key, {
+      ...body,
+      version: crypto.randomUUID(),
+    });
+    const inserted = await db
+      .prepare(
+        "INSERT OR IGNORE INTO records(bucket,id,value,at) SELECT 'people',?,?,? WHERE (SELECT COUNT(*) FROM records WHERE bucket='people') < 300 RETURNING id",
+      )
+      .bind(key, cipher, Date.now())
+      .first();
+    if (!inserted) {
+      if (
+        await db
+          .prepare("SELECT id FROM records WHERE bucket='people' AND id=?")
+          .bind(key)
+          .first()
+      )
+        return conflict();
       return c.json({ error: "Limit of 300 saved contacts reached" }, 409);
-    await put(c.env, "people", key, body);
+    }
+  } else {
+    const previous = await db
+      .prepare("SELECT value FROM records WHERE bucket='people' AND id=?")
+      .bind(key)
+      .first<string>("value");
+    if (!previous) return conflict();
+    const existing = await open<Profile>(c.env, "people", key, previous);
+    if ((existing.version ?? "legacy") !== body.version) return conflict();
+    const change =
+      "remove" in body
+        ? db
+            .prepare(
+              "DELETE FROM records WHERE bucket='people' AND id=? AND value=? RETURNING id",
+            )
+            .bind(key, previous)
+        : db
+            .prepare(
+              "UPDATE records SET value=?,at=? WHERE bucket='people' AND id=? AND value=? RETURNING id",
+            )
+            .bind(
+              await seal(c.env, "people", key, {
+                ...existing,
+                ...body,
+                version: crypto.randomUUID(),
+              }),
+              Date.now(),
+              key,
+              previous,
+            );
+    if (!(await change.first())) return conflict();
   }
   await audit(
     c.env,

@@ -1,3 +1,4 @@
+import { OfflineReader } from "./OfflineReader";
 import { clientProtocol } from "../protocol";
 import { useEffect, useState, useRef } from "react";
 import { api, client } from "./shared";
@@ -260,7 +261,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
       if (token === generation.current) setBusy(false);
     }
   }
-  async function save(next: Vault) {
+  async function save(next: Vault, readingOnly = false) {
     if (!vault) return;
     const token = generation.current;
     setBusy(true);
@@ -270,13 +271,14 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
       if (token === generation.current) {
         setVault({ ...vault, state: next });
         setConflict(null);
+        if (readingOnly) return;
         edit(next.drafts[0]);
         mark(false);
         stop("");
       }
     } catch {
       fail(
-        "Draft not saved. Check free space or changes in another tab. Copy this text before closing.",
+        "Changes not saved. Check free space or changes in another tab. Copy this text before closing.",
       );
     } finally {
       if (token === generation.current) setBusy(false);
@@ -376,6 +378,12 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
               ? new Date(vault.state.synced).toLocaleString()
               : "never"}
           </p>
+          <OfflineReader
+            copies={vault.state.reading ?? []}
+            disabled={busy || stale || !!conflict}
+            connected={authenticated && online}
+            save={(reading) => void save({ ...vault.state, reading }, true)}
+          />
           {conflict && !stale && (
             <div>
               <p role="alert">
@@ -530,7 +538,7 @@ export function OfflineDrafts({ authenticated }: { authenticated: boolean }) {
           onClick={() => {
             if (
               confirm(
-                "Permanently delete all drafts from this device, including pending edits? Synced copies remain in MailOS.",
+                "Permanently delete all offline reading copies and drafts from this device, including pending edits? Synced copies remain in MailOS.",
               )
             ) {
               clearLocalDrafts(true);

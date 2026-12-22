@@ -20,7 +20,7 @@
   max-width: 100%;
   background-color: var(--bg);
   color: var(--text);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: 9px;
   padding: 9px 11px;
   font: inherit;
@@ -244,4 +244,34 @@
   .mx-shell:not(.mx-reading) .mx-reader:has(fieldset) {
     grid-row: 2;
   }
+}
+.mx-body a {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  overflow-wrap: anywhere;
+}
+.mx-quote {
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 12px;
+  margin-block: 10px;
+}
+.mx-entry .mx-quote summary {
+  color: var(--muted);
+  font-size: 14px;
+  padding-block: 8px;
+}
+.mx-file {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.mx-file .mx-entry {
+  border: 0;
+  padding-top: 2px;
+}
+.mx-file .mx-entry a {
+  min-width: 0;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
 }

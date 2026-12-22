@@ -382,7 +382,15 @@ test("dashboard question stays private until submitted and approved feedback is 
   await button(page, "Clear history").click();
   await expect(job).toHaveCount(0);
   expect((await get(page, "ai")).jobs).toEqual([]);
+  const memoryRead = page.waitForResponse(
+    (r) => r.url().endsWith("/api/memory") && r.request().method() === "GET",
+  );
   await page.goto("/#AI%20Memory");
+  const loaded = await memoryRead;
+  expect(loaded.ok()).toBe(true);
+  expect(await loaded.json()).toContainEqual(
+    expect.objectContaining({ feedback: saved.id, text: correction }),
+  );
   const row = page.getByRole("article").filter({ hasText: correction });
   await expect(row).toContainText("Approved feedback");
   await button(row, "Delete preference").click();

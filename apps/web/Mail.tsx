@@ -1,3 +1,6 @@
+import MailLibrary from "./MailLibrary";
+import { possibleDuplicates } from "../api/mailFormatting";
+import { MailBody } from "./MailBody";
 import MailBrief from "./MailBrief";
 import { planChange, type MailAction, type LabelChange } from "./MailActions";
 import AttachmentView, { type Attachment } from "./MailAttachment";
@@ -19,7 +22,7 @@ import {
   Send,
 } from "lucide-react";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { api, useData, refresh } from "./shared";
+import { api, useData, refresh, refreshLabels } from "./shared";
 import { Calendar } from "./MailCalendar";
 import { Compose, empty, type Contact, type Draft } from "./MailCompose";
 import { addresses } from "./MailUtils";
@@ -28,6 +31,7 @@ import { classify, type EngineSnapshot } from "../api/enginePolicy";
 type Message = {
   id: string;
   threadId: string;
+  messageId?: string;
   date: number;
   labels: string[];
   subject: string;
@@ -41,6 +45,7 @@ type Message = {
 };
 const folders = {
   INBOX: "Inbox",
+  ATTACHMENTS: "Attachments",
   SNOOZED: "Snoozed",
   STARRED: "Starred",
   IMPORTANT: "Important",
@@ -314,6 +319,19 @@ function Inbox({
 }) {
   const labels = useData<{ id: string; name: string }[]>("/google/labels");
   const engine = useData<EngineSnapshot>("/engine");
+  const pins = useQuery({
+    queryKey: ["/google/pins", owner],
+    queryFn: () => api<string[]>("/google/pins"),
+    refetchInterval: false,
+  });
+  const pinned = new Set(pins.data);
+  const pin = useMutation({
+    mutationFn: (id: string) =>
+      api("/google/pins", { id, pinned: !pinned.has(id) }),
+    onSuccess: async () => {
+      await pins.refetch();
+    },
+  });
   const snoozes = useData<Record<string, number>>("/snooze");
   const snooze = useMutation({
     mutationFn: (until: number | null) => api("/snooze", { id, until }),
@@ -367,8 +385,11 @@ function Inbox({
         ].map((m) => [m.id, m]),
       ).values(),
     ).sort((a, b) => b.date - a.date);
+  const duplicates = possibleDuplicates(messages);
   const filteredBy = (m: Message) =>
     !filter ||
+    (filter === "pinned" && pinned.has(m.id)) ||
+    (filter === "possible duplicates" && duplicates.has(m.id)) ||
     (filter === "attachments"
       ? m.attachments.length > 0
       : filter === "unread"
@@ -390,6 +411,10 @@ function Inbox({
                 )
               : m.labels.includes(folder))),
   );
+  if (!search && pinned.size)
+    filtered.sort(
+      (a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)),
+    );
   const selected = filtered.find((m) => m.id === id);
   const conversation = useQuery({
     queryKey: ["/google/thread", selected?.threadId],
@@ -477,7 +502,7 @@ function Inbox({
       check([]);
       select("");
       if (search) navigate("ALL");
-      await refresh();
+      await refreshLabels();
     },
     onError: () => {
       report(
@@ -630,6 +655,8 @@ function Inbox({
     cache.error ||
     snooze.error ||
     snoozes.error ||
+    pins.error ||
+    pin.error ||
     update.error ||
     action.error ||
     find.error ||
@@ -672,6 +699,8 @@ function Inbox({
         >
           <option value="">All loaded</option>
           {[
+            "pinned",
+            "possible duplicates",
             "unread",
             "attachments",
             "task",
@@ -739,7 +768,15 @@ function Inbox({
             New label
           </button>
         </div>
-        {folder === "OUTBOX" ? (
+        {folder === "ATTACHMENTS" ? (
+          <MailLibrary
+            messages={messages}
+            read={(key) => {
+              navigate("ALL");
+              select(key);
+            }}
+          />
+        ) : folder === "OUTBOX" ? (
           <Outbox />
         ) : (
           <>
@@ -802,6 +839,8 @@ function Inbox({
                   >
                     <small>
                       {new Date(m.date).toLocaleDateString()} ·{" "}
+                      {pinned.has(m.id) ? "Pinned · " : ""}
+                      {duplicates.has(m.id) ? "Possible duplicate · " : ""}
                       {m.labels.includes("STARRED") ? "★ " : ""}
                       {m.from}
                     </small>
@@ -810,7 +849,7 @@ function Inbox({
                     ) : (
                       m.subject || "Untitled"
                     )}
-                    <small>{m.body}</small>
+                    <small>{m.body.slice(0, 240)}</small>
                   </button>
                 </div>
               ))}
@@ -859,6 +898,14 @@ function Inbox({
                   disabled={action.isPending || update.isPending}
                   className="mx-row"
                 >
+                  {!checked.length && selected && (
+                    <button
+                      disabled={pin.isPending || !pins.data}
+                      onClick={() => pin.mutate(id)}
+                    >
+                      {pinned.has(id) ? "Unpin in MailOS" : "Pin in MailOS"}
+                    </button>
+                  )}
                   {!checked.length &&
                     selected &&
                     (snoozes.data?.[id] ? (
@@ -1000,7 +1047,13 @@ function Inbox({
                   <small>
                     {date(m.date)} · {classify(m.subject, m.body)}
                   </small>
-                  <div className="mx-body">{m.body || "No readable text."}</div>
+                  {duplicates.has(m.id) && (
+                    <p>
+                      Another loaded message has the same sender and Message-ID.
+                      Review both before taking action.
+                    </p>
+                  )}
+                  <MailBody text={m.body} />
                   {m.attachments.map((a) => (
                     <AttachmentView key={a.id} file={a} message={m.id} />
                   ))}

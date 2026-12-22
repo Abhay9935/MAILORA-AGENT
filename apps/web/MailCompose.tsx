@@ -1,3 +1,4 @@
+import { MailTemplates } from "./MailTemplates";
 import { MailEditor } from "./MailEditor";
 import { useEffect, useState, useRef } from "react";
 import { Send } from "lucide-react";
@@ -213,6 +214,19 @@ export function Compose({
             revision.current++;
             setStatus("");
             set({ ...draft, body, rich });
+          }}
+        />
+        <MailTemplates
+          content={{
+            body: draft.body,
+            subject: draft.subject,
+            rich: !!draft.rich,
+          }}
+          disabled={busy}
+          insert={(content) => {
+            revision.current++;
+            setStatus("");
+            set({ ...draft, ...content });
           }}
         />
         <details>

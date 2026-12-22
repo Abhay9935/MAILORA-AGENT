@@ -1,3 +1,4 @@
+import tools from "./googleTools";
 import { availability, initialHours } from "./googleSlots";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -26,6 +27,7 @@ import {
 
 const app = new Hono<ContextEnv>().basePath("/google");
 export default app;
+app.route("/", tools);
 const scopes = {
   gmail: "gmail.modify",
   calendar: "calendar.events.owned",
@@ -418,6 +420,7 @@ async function download(
   token: string,
   key: string,
   historical: boolean,
+  reuse?: { refreshTimestamp: boolean },
 ) {
   const data = await request(
     token,
@@ -430,8 +433,47 @@ async function download(
     await del(env, "messages", key);
     return null;
   }
-  const message = extractMessage(data, historical);
+  // Search and owner label edits must not mark unprocessed mail historical.
+  const previous = reuse
+    ? (
+        await env.DB.prepare(
+          "SELECT value,at FROM records WHERE bucket='messages' AND id=?",
+        )
+          .bind(key)
+          .all<{ value: string; at: number }>()
+      ).results[0]
+    : undefined;
+  const cached = previous
+    ? await open(env, "messages", key, previous.value)
+    : undefined;
+  const message = extractMessage(data, cached?.historical ?? historical);
   const now = Date.now();
+  const at = Math.min(now, message.date || now);
+  if (previous && previous.at === at) {
+    const same = JSON.stringify(cached) === JSON.stringify(message);
+    if (same && !reuse?.refreshTimestamp) return message;
+    // Updating only the ciphertext keeps the chronological index stable.
+    // Never restore a row deleted or replaced by a concurrent operation.
+    const value = same
+      ? previous.value
+      : await seal(env, "messages", key, message);
+    const batch = [];
+    if (!same)
+      batch.push(
+        env.DB.prepare(
+          "UPDATE records SET value=? WHERE bucket='messages' AND id=? AND value=?",
+        ).bind(value, key, previous.value),
+      );
+    batch.push(
+      env.DB.prepare(
+        "UPDATE google_cache SET fetched_at=? WHERE id=? AND EXISTS (SELECT 1 FROM records WHERE bucket='messages' AND id=? AND value=?)",
+      ).bind(now, key, key, value),
+    );
+    const results = await env.DB.batch(batch);
+    if (results.some((result) => !result.meta.changes))
+      return fail("Message changed during refresh. Sync and check Gmail.", 409);
+    return message;
+  }
   const encrypted = await seal(env, "messages", key, message);
   await env.DB.batch([
     // The insert trigger records wall time before the chronological sort key is set.
@@ -440,7 +482,7 @@ async function download(
     ).bind(key, encrypted, now),
     env.DB.prepare(
       "UPDATE records SET at=? WHERE bucket='messages' AND id=?",
-    ).bind(Math.min(now, message.date || now), key),
+    ).bind(at, key),
   ]);
   return message;
 }
@@ -460,6 +502,7 @@ function extractMessage(data: GmailMessage, historical: boolean) {
     date: Number(data.internalDate),
     labels: data.labelIds || [],
     subject: header(p, "Subject"),
+    messageId: header(p, "Message-ID").trim().slice(0, 512),
     from: header(p, "From"),
     to: header(p, "To"),
     cc: header(p, "Cc"),
@@ -748,8 +791,12 @@ app.get("/search", async (c) => {
     params.set("pageToken", z.string().max(2048).parse(c.req.query("page")));
   const data = await request(g.token, base + "messages?" + params);
   const messages = [];
+  const state = await get(c.env, "google", "backfill");
+  const refreshTimestamp = !!(state?.active || state?.pruning);
   for (const row of data.messages || []) {
-    const m = await download(c.env, g.token, row.id, true);
+    const m = await download(c.env, g.token, row.id, true, {
+      refreshTimestamp,
+    });
     if (m) messages.push(m);
   }
   return c.json({ messages, nextPageToken: data.nextPageToken });
@@ -771,6 +818,8 @@ export async function modify(env: Env, input: unknown): Promise<void> {
       addLabelIds: m.add || [],
       removeLabelIds: m.remove || [],
     });
+  const scan = await get(env, "google", "backfill");
+  const refreshTimestamp = !!(scan?.active || scan?.pruning);
   for (const key of m.ids.slice(0, 10)) {
     if (m.trash !== undefined)
       await request(
@@ -778,7 +827,7 @@ export async function modify(env: Env, input: unknown): Promise<void> {
         base + "messages/" + key + (m.trash ? "/trash" : "/untrash"),
         {},
       );
-    await download(env, g.token, key, true);
+    await download(env, g.token, key, true, { refreshTimestamp });
   }
   await audit(env, "Gmail labels changed", String(m.ids.length));
 }

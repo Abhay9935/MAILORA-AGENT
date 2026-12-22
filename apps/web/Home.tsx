@@ -1,4 +1,5 @@
-import { preference, sessionEnded } from "./deviceStorage";
+import { OwnerExport } from "./OwnerExport";
+import { preference, sessionEnded, passQuestion } from "./deviceStorage";
 import { clearLocalDrafts } from "./OfflineDrafts";
 import Setup from "./Setup";
 import BriefPanel from "./Brief";
@@ -360,8 +361,7 @@ export default function Home({ page }: { page: string }) {
             className="card row"
             onSubmit={(ev) => {
               ev.preventDefault();
-              sessionStorage.setItem(
-                "mailosQuestion",
+              passQuestion(
                 String(new FormData(ev.currentTarget).get("question")),
               );
               location.hash = "AI Assistant";
@@ -470,6 +470,7 @@ export default function Home({ page }: { page: string }) {
               actions to finish.
             </small>
           </section>
+          <OwnerExport />
           {health}
         </>
       )}

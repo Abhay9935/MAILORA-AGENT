@@ -46,3 +46,73 @@ it("shows real threads, pending replies and linked commitments, excluding drafts
     false,
   );
 });
+
+it("groups exact normalized addresses and keeps timeline, opportunity and follow-up signals separate", () => {
+  const base = {
+    from: "Staff <STAFF@example.org>",
+    to: "owner@example.org",
+    labels: ["INBOX"],
+    subject: "Review materials",
+    date: 1,
+    threadId: "t",
+    id: "a",
+  };
+  const sent = {
+    from: base.to,
+    to: "staff@example.org",
+    labels: ["SENT"],
+    date: 2,
+    subject: "Thanks",
+    threadId: "t",
+    id: "b",
+  };
+  const [p] = summarize(
+    [
+      base,
+      sent,
+      { ...sent, date: 3, threadId: "u", id: "c" },
+      { ...base, id: "d", date: 4, threadId: "w" },
+      { ...base, labels: ["SPAM"] },
+    ],
+    [],
+    base.to,
+    [
+      { kind: "opportunity", source: "a", title: "Call", state: "review" },
+      {
+        kind: "opportunity",
+        source: "d",
+        title: "Canceled event",
+        state: "cancelled",
+      },
+    ],
+  );
+  expect(p).toMatchObject({
+    email: "staff@example.org",
+    activity: "Repeated two-way contact",
+    lastSentWithoutReply: { date: 3, id: "c" },
+    opportunities: ["Call"],
+    awaiting: 2,
+  });
+  expect(p.recent.map((r) => r.outgoing)).toEqual([false, true, true, false]);
+});
+it("normalizes tags, limits notes and rejects arbitrary workflow fields", () => {
+  const base = {
+    email: "a@example.org",
+    name: "A",
+    relationship: "",
+    organization: "",
+    preference: "",
+    vip: true,
+    review: false,
+  };
+  expect(
+    profile.parse({ ...base, groups: ["School", " school ", "Club"] }).groups,
+  ).toEqual(["school", "club"]);
+  for (const bad of [
+    { groups: ["one,two"] },
+    { groups: Array(13).fill("a") },
+    { notes: "x".repeat(2001) },
+    { autoReply: true },
+  ])
+    expect(profile.safeParse({ ...base, ...bad }).success).toBe(false);
+});

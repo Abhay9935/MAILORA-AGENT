@@ -9,6 +9,7 @@
   --text: #f5f6fa;
   --muted: #a0a8bb;
   --line: #292e3c;
+  --field-line: #747c92;
   color-scheme: dark;
   font:
     14px/1.55 "Inter Variable",
@@ -25,6 +26,7 @@
   --text: #17182a;
   --muted: #596179;
   --line: #dadce8;
+  --field-line: #818598;
   color-scheme: light;
 }
 button,
@@ -45,6 +47,12 @@ button:disabled {
 }
 a {
   color: var(--accent);
+}
+p a,
+.mx > a,
+[role="status"] a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 :focus-visible {
   outline: 2px solid var(--cyan);
@@ -72,7 +80,7 @@ footer {
   color: var(--muted);
 }
 [role="alert"] {
-  color: #ec757c;
+  color: light-dark(#a72636, #ff969c);
 }
 input:not([type="checkbox"], [type="radio"]),
 select,
@@ -83,6 +91,16 @@ textarea,
   padding: 10px 13px;
   border-radius: 10px;
   min-width: 0;
+}
+input:not([type="checkbox"], [type="radio"]),
+select,
+textarea {
+  border-color: var(--field-line);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 input[type="checkbox"] {
   accent-color: #7764e9;
@@ -188,8 +206,13 @@ dialog {
 }
 .password button {
   position: absolute;
-  right: 15px;
-  top: 16px;
+  right: 3px;
+  top: 3px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
   color: var(--muted);
 }
 .cover .btn,
@@ -198,7 +221,7 @@ dialog {
   height: 50px;
 }
 .password input#password {
-  padding-right: 45px;
+  padding-right: 50px;
 }
 .cover .btn {
   margin: 20px 0;
@@ -214,13 +237,20 @@ footer {
 .cover footer {
   align-self: center;
 }
+.light .cover {
+  background: radial-gradient(ellipse at 28% 46%, #8c7be024, transparent 54%);
+}
 @media (max-width: 760px) {
   .cover section {
     display: block;
     max-width: 420px;
   }
   .art h1 {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .art svg {
     width: 200px;

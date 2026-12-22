@@ -1,3 +1,4 @@
+import { publicPages } from "./scripts/public-pages";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +12,10 @@ function appShell(): Plugin {
   return {
     name: "mailos-app-shell",
     apply: "build",
+    generateBundle() {
+      for (const page of publicPages())
+        this.emitFile({ type: "asset", ...page });
+    },
     writeBundle({ dir }, bundle) {
       if (!dir) throw new Error("MailOS requires a build directory");
       const paths = [

@@ -131,8 +131,15 @@ async function cloudAnswer(env: Env, messages: Prompt) {
     "INSERT INTO ai_budget(day,used) VALUES (?,1) ON CONFLICT(day) DO UPDATE SET used=used+1 WHERE used<? RETURNING used",
   )
     .bind(day(), limit)
-    .first();
+    .first<{ used: number }>();
   if (!reservation) return;
+  const current = await get(env, "settings", "main");
+  if (
+    !current?.cloudAI ||
+    current.paused ||
+    Number(reservation.used) > (current.dailyAI ?? daily)
+  )
+    return;
   try {
     const response: any = await env.AI!.run(
       "@cf/meta/llama-3.1-8b-instruct-fast",

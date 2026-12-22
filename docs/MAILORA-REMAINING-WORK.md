@@ -40,3 +40,9 @@ Added [writing and review tools](ai.md), scoped lexical search, thread review, t
 ## Phase 3 · automation
 
 Added bounded recurring private reviews to [Workflows](engine.md). The SQLite regression advanced a missed schedule under concurrent ticks, checked exactly one review, reached the limit and verified timer cleanup. All ten engine tests passed. Rule-based private tagging and partial provider organization remain distinct. Arbitrary automatic Gmail labeling or sending is outside this planner.
+
+## Separate history
+
+The Mac source arrived at 70bc36a on main after this baseline. Continue the Pages application in [codex/mailora-launch](https://github.com/Abhay9935/MAILORA-AGENT/tree/codex/mailora-launch) and consult its version of this file. Do not merge this single-owner implementation directly into the multi-workspace application. The single-owner code and its measurements are retained separately for review. They are not launch evidence.
+
+For this variant, see [mail and document tests](mail.md), [contacts](people.md), [accessibility](qa-accessibility.md) and [offline drafts](qa-offline.md). The local run found zero automated violations in 90 accessibility scans on the intermediate build. Six controlled mail journeys passed after the label optimization. Encrypted selected text reading and paged private export are isolated from provider credentials. The public information pages here describe only the single-owner variant and must never replace the actual Pages disclosures.

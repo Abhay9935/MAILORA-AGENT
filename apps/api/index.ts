@@ -1,3 +1,4 @@
+import ownerExport from "./ownerExport";
 import offline from "./offline";
 import push, { dispatchPush } from "./push";
 import { services, type Service } from "./schedule";
@@ -28,6 +29,7 @@ app.route("/api", journeys);
 app.route("/api", subscriptions);
 app.route("/api", snooze);
 app.route("/api", offline);
+app.route("/api", ownerExport);
 app.route("/api", push);
 app.notFound((c) => c.json({ error: "Unknown endpoint" }, 404));
 export default {

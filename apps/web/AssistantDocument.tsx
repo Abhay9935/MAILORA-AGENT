@@ -1,3 +1,4 @@
+import { queueDocument } from "./MailDocument";
 import { useState } from "react";
 import { api, useData, client } from "./shared";
 
@@ -57,27 +58,11 @@ function DocumentPicker({ queued }: { queued: () => void }) {
         lock(true);
         report("");
         try {
-          const response = await fetch(
-            "/api/google/attachment/" +
-              encodeURIComponent(m.id) +
-              "/" +
-              encodeURIComponent(f.id),
+          await queueDocument(
+            m.id,
+            f.id,
+            values.get("search")?.toString() || "",
           );
-          if (!response.ok)
-            throw new Error("Gmail could not retrieve the attachment.");
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          if (bytes.length > 256 * 1024 || !bytes.length)
-            throw new Error("File is empty or exceeds 256 KiB.");
-          let raw = "";
-          for (let i = 0; i < bytes.length; i += 8192)
-            raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
-          await api("/ai/document", {
-            id: m.id,
-            attachment: f.id,
-            content: btoa(raw),
-            search: values.get("search"),
-            confirmed: true,
-          });
           report("Queued for the paired computer.");
           queued();
         } catch (error) {

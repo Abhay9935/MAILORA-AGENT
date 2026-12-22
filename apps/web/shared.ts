@@ -5,8 +5,26 @@ export const client = new QueryClient({
   defaultOptions: {
     queries: {
       retry: false,
-      refetchInterval: (q) =>
-        q.queryKey[0] === "/google/labels" ? 900000 : 300000,
+      refetchInterval: (q) => {
+        const path = q.queryKey[0];
+        if (path === "/snooze") {
+          const due = Math.min(
+            ...Object.values((q.state.data ?? {}) as Record<string, number>),
+          );
+          return Math.min(900000, Math.max(1000, due - Date.now() + 500));
+        }
+        // Changes are signalled by the authenticated session heartbeat. This
+        // fallback also catches edits that leave the newest timestamp intact.
+        return [
+          "/settings",
+          "/engine",
+          "/google/status",
+          "/google/messages",
+          "/google/labels",
+        ].includes(String(path))
+          ? 900000
+          : 300000;
+      },
     },
   },
 });
@@ -36,4 +54,17 @@ export function useData<T = any>(path: string, enabled = true) {
 export function refresh() {
   remember("mailos.changed", crypto.randomUUID());
   return client.invalidateQueries();
+}
+
+export function refreshLabels() {
+  remember("mailos.changed", crypto.randomUUID());
+  return client.invalidateQueries({
+    predicate: (q) =>
+      [
+        "/google/messages",
+        "/google/cache",
+        "/google/cached",
+        "/google/thread",
+      ].includes(String(q.queryKey[0])),
+  });
 }

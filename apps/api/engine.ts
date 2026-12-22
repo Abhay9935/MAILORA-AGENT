@@ -393,7 +393,15 @@ async function wake(env: Env, item: Pick<Item, "id">) {
       due: repeat ? next : latest.due,
       state: repeat ? "active" : "completed",
     });
-    const results = await env.DB.batch([
+    const eventId = crypto.randomUUID();
+    const event = {
+      agent: "Scheduler",
+      action: "workflow",
+      reason: item.id,
+      result: "review",
+      at: now,
+    };
+    await env.DB.batch([
       env.DB.prepare(
         "UPDATE records SET value=?,at=? WHERE bucket='items' AND id=? AND value=?",
       ).bind(completed, Date.now(), item.id, old),
@@ -413,17 +421,16 @@ async function wake(env: Env, item: Pick<Item, "id">) {
         : env.DB.prepare(
             "DELETE FROM records WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
           ).bind(item.id, item.id, completed),
+      env.DB.prepare(
+        "INSERT INTO records(bucket,id,value,at) SELECT 'events',?,?,? WHERE EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+      ).bind(
+        eventId,
+        await seal(env, "events", eventId, event),
+        now,
+        item.id,
+        completed,
+      ),
     ]);
-    if (results[0].meta.changes)
-      await (
-        await record(env, {
-          agent: "Scheduler",
-          action: "workflow",
-          reason: item.id,
-          result: "review",
-          at: Date.now(),
-        })
-      ).run();
   }
 }
 

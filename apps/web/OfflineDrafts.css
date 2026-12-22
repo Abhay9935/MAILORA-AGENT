@@ -28,3 +28,13 @@
 .offline-drafts :is(input, textarea) {
   font-size: 16px;
 }
+.offline-drafts details {
+  overflow-wrap: anywhere;
+}
+.offline-drafts select {
+  max-width: 100%;
+}
+.offline-drafts summary {
+  cursor: pointer;
+  padding-block: 12px;
+}

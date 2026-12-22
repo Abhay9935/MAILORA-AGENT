@@ -1,3 +1,4 @@
+import { readableHtml } from "./googleReader";
 import { alternatives } from "./mailFormatting";
 import { z } from "zod";
 
@@ -67,9 +68,7 @@ export function readBody(part: Part) {
   visit(part, 0);
   // Never emit active HTML. Consumers render this value as text.
   return {
-    body: (plain || html.replace(/<[^<>]{0,2000}>/g, " ").replace(/\s+/g, " "))
-      .trim()
-      .slice(0, 50000),
+    body: plain.trim().slice(0, 50000) || readableHtml(html),
     attachments,
   };
 }

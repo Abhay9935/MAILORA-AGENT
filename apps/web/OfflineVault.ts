@@ -5,7 +5,16 @@ export type Draft = {
   subject: string;
   body: string;
 };
+export type ReadingCopy = {
+  id: string;
+  subject: string;
+  from: string;
+  date: number;
+  body: string;
+  saved: number;
+};
 export type Vault = {
+  reading?: ReadingCopy[];
   drafts: Draft[];
   pending: { draft: Draft; base: string | null }[];
   synced: number;
