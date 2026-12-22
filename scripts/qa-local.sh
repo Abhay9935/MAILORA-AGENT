@@ -13,5 +13,7 @@ npm test -- --maxWorkers=2
 npm run build
 node_modules/.bin/wrangler deploy --dry-run
 node scripts/qa-background.mjs 8
+node scripts/qa-background-providers.mjs
+node scripts/qa-companion.mjs
 node scripts/pwa-test.mjs
 npm run e2e
