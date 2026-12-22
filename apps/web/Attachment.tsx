@@ -2,8 +2,7 @@ import { Category } from "./documents/Category";
 import { officeText } from "./documents/read";
 import { useRef, useState, useEffect } from "react";
 import { Paperclip } from "lucide-react";
-import { keyLines } from "../inboxAnswers";
-import { generate } from "./device";
+import { points, facts } from "../decision";
 import { attachmentBytes } from "./shared";
 
 type AttachmentInfo = { id: string; name: string; size?: number };
@@ -66,7 +65,9 @@ async function readPDF(
 export default function Attachment({
   message,
   file,
+  onPreview,
 }: {
+  onPreview?: (text: string) => void;
   message: string;
   file: AttachmentInfo;
 }) {
@@ -127,6 +128,7 @@ export default function Attachment({
                   .slice(0, 30000);
         if (!result.trim() || result.includes("\0")) throw Error();
         setText(result);
+        onPreview?.(result);
         scanned(scan);
         setSummary("");
       }
@@ -145,17 +147,14 @@ export default function Attachment({
   async function summarize() {
     setBusy(true);
     try {
-      const result = await generate(
-        "Summarize the document in three short points. Include requests and deadlines only if stated.",
-        { text: text.slice(0, 6000) },
-      );
       setSummary(
-        result
-          ? "On-device AI · First 6,000 characters · Review before use\n" +
-              result
-          : "Key lines from the preview\n" +
-              (keyLines(text, "What needs my attention?", 4).join("\n") ||
-                text.slice(0, 300)),
+        "Key lines from the preview · " +
+          file.name +
+          "\n" +
+          points(facts(text))
+            .slice(0, 4)
+            .map((x) => x.quote.slice(0, 400))
+            .join("\n"),
       );
     } finally {
       setBusy(false);
@@ -185,6 +184,7 @@ export default function Attachment({
               onClick={() => {
                 setBlob(undefined);
                 setText("");
+                onPreview?.("");
                 setSummary("");
               }}
               disabled={busy}
