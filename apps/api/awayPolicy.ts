@@ -42,7 +42,7 @@ export function exclude(m: Incoming, owner: string, addresses: string[]) {
     return "Excluded · historical, read, bulk or outside inbox";
   const text = m.subject + " " + m.body;
   if (
-    /out of (?:the )?office|vacation reply|automatic (?:response|reply)|auto.?reply|unsubscribe|mailing list|delivery status|automated (?:message|response)/i.test(
+    /out of (?:the )?office|vacation reply|automatic (?:response|reply)|auto.?reply|newsletter|unsubscribe|mailing list|bulk mail|notification|mail delivery|do not reply|no.reply|delivery status|automated (?:message|response)/i.test(
       text,
     )
   )

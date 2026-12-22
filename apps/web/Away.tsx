@@ -17,7 +17,7 @@ type Preview = {
   rule: { addresses: string[]; text: string; days: number };
 };
 export default function Away() {
-  const { data, error } = useData("/away");
+  const { data, error, refetch } = useData("/away");
   const [preview, set] = useState<Preview>();
   const [filter, choose] = useState("All");
   const [status, say] = useState("");
@@ -41,7 +41,9 @@ export default function Away() {
     },
   });
   const log: Log[] = data?.log || [];
-  const last = log.find((l) => l.rule === data?.version);
+  const last = log
+    .filter((l) => l.rule === data?.version)
+    .sort((a, b) => b.at - a.at)[0];
   return (
     <section className="card grid gap-3 break-words">
       <h2>Automatic replies</h2>
@@ -177,6 +179,9 @@ export default function Away() {
       <p role="status">
         {status} {log.filter((x) => x.state === "queued").length} queued
       </p>
+      <button className="btn" onClick={() => void refetch()}>
+        Refresh decisions
+      </button>
       <label>
         Recent decisions (up to 100){" "}
         <select value={filter} onChange={(e) => choose(e.target.value)}>

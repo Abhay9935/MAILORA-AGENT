@@ -117,7 +117,10 @@ export default function Cover({
   google?: boolean;
   selfSignup?: boolean;
 }) {
-  const admin = !google || location.pathname === "/admin";
+  const admin =
+    location.pathname === "/admin" ||
+    (!google &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname));
   const error = new URLSearchParams(location.search).get("signin");
   const [problem, setProblem] = useState(
     error === "retry"
@@ -178,7 +181,10 @@ export default function Cover({
             <LockKeyhole size={23} />
           </div>
           <h2>{!admin ? "Welcome to Mailora" : "Unlock Mailora"}</h2>
-          {!admin && (
+          {!admin && !google && (
+            <p role="alert">Google sign-in is unavailable. Try again later.</p>
+          )}
+          {!admin && google && (
             <>
               <p className="notice">
                 Mailora is a beta for evaluation. Google verification is

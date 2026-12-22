@@ -46,7 +46,7 @@ type Entry = {
 app.get("/away", async (c) => {
   const rule = await get<Rule>(c.env, "google", "away");
   const rows = await c.env.DB.prepare(
-    "SELECT r.id,r.value,j.state,j.due,j.updated FROM records r LEFT JOIN engine_jobs j ON r.id=j.id WHERE r.bucket='awayLog' ORDER BY r.at DESC LIMIT 100",
+    "SELECT r.id,r.value,j.state,j.due,j.updated FROM records r LEFT JOIN engine_jobs j ON r.id=j.id WHERE r.bucket='awayLog' ORDER BY CASE WHEN j.state='queued' THEN 0 ELSE 1 END,r.at DESC LIMIT 100",
   ).all<{
     id: string;
     value: string;

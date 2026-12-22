@@ -100,14 +100,42 @@ export function safeDraft(
       : q.tags.includes("Amount")
         ? "confirm amount"
         : "add answer";
+    const lead =
+      style.tone === "Brief" || hindi || mixed
+        ? ""
+        : q.tags.includes("Amount")
+          ? "Regarding the amount, "
+          : q.tags.includes("Date")
+            ? "Regarding the timing, "
+            : /approv/i.test(q.quote)
+              ? "On approval, "
+              : /meeting|schedule|availability/i.test(q.quote)
+                ? "For the meeting, "
+                : /attach|file|document/i.test(q.quote)
+                  ? "Regarding the document, "
+                  : "";
     return (
-      "[" + (hindi ? "उत्तर" : mixed ? "jawab" : type) + " " + (i + 1) + "]"
+      lead +
+      "[" +
+      (hindi ? "उत्तर" : mixed ? "jawab" : type) +
+      " " +
+      (i + 1) +
+      "]"
     );
   });
   if (!gaps.length)
     gaps.push(hindi ? "[उत्तर]" : mixed ? "[jawab]" : "[add response]");
+  const context = info.history.filter((x) => x.m.id !== info.last.id);
+  const reference =
+    info.unsafe || mixed || hindi || style.tone === "Brief"
+      ? ""
+      : context.some((x) => x.tags.includes("Decision"))
+        ? "Could you confirm whether the earlier decision still applies?"
+        : context.some((x) => x.tags.includes("Promise"))
+          ? "Has anything changed since our earlier exchange?"
+          : "";
   return wrapReply(
-    [opening, ...gaps].join("\n\n"),
+    [opening, ...gaps, reference].filter(Boolean).join("\n\n"),
     {
       ...style,
       greeting: style.greeting || (hindi ? "नमस्ते" : mixed ? "Namaste" : ""),

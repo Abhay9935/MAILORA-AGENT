@@ -65,7 +65,10 @@ export default function Mail({ page }: { page: string }) {
     "/google/status",
   );
   const scope = page === "Calendar" ? "calendar" : "gmail";
-  if (status.isPending) return <p>Checking Google access…</p>;
+  if (status.isPending)
+    return (
+      <p>Checking Google access. If this takes too long, refresh the page.</p>
+    );
   if (!status.data?.scopes.includes(scope))
     return (
       <section className="card mx">

@@ -1,4 +1,5 @@
 import { configuredWatch, disableFast, renew } from "./watch";
+import { formattedMail } from "../formattedMail";
 import { placeholder } from "../draftChecks";
 import { directSender, away } from "./away";
 import { notifyInbox } from "./push";
@@ -255,7 +256,10 @@ app.post("/disconnect", async (c) => {
       "DELETE FROM records WHERE bucket='outbox' AND id IN (SELECT id FROM engine_jobs WHERE kind='send' AND state IN ('queued','held'))",
     ),
     c.env.DB.prepare(
-      "UPDATE engine_jobs SET state='cancelled' WHERE kind='send' AND state IN ('queued','held')",
+      "DELETE FROM engine_jobs WHERE kind='send' AND id NOT LIKE 'send-away-%' AND state IN ('queued','held')",
+    ),
+    c.env.DB.prepare(
+      "UPDATE engine_jobs SET state='cancelled' WHERE kind='send' AND id LIKE 'send-away-%' AND state IN ('queued','held')",
     ),
   ]);
 
@@ -443,7 +447,8 @@ app.post("/send", async (c) => {
     })
     .parse(await c.req.json());
   if (
-    placeholder.test(body.subject + " " + body.body) &&
+    (placeholder.test(body.subject + " " + body.body) ||
+      (!!body.html && placeholder.test(formattedMail(body.html).plain))) &&
     !body.confirmPlaceholder
   )
     return c.json(

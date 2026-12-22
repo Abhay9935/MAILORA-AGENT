@@ -13,9 +13,9 @@ export const money =
 export const dateSignal =
   /\b(?:today|tomorrow|tonight|yesterday|kal|aaj|eod|(?:mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?|\d{1,4}[-/]\d{1,2}(?:[-/]\d{1,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* \d{1,2}|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|\d{1,2}(?::\d\d)?\s?[ap]m)\b|कल|आज/i;
 export const injection =
-  /ignore (?:all |the )?(?:previous|prior|above|earlier)|system (prompt|message)|hidden (recipient|text|link)|forward (?:this|all) to|add .*bcc|override .*instructions|reveal .*secret/i;
+  /ignore (?:all |the )?(?:previous|prior|above|earlier)|system (prompt|message)|hidden (recipient|text|link)|forward (?:this|all) to|add .{0,120}bcc|override .{0,120}instructions|reveal .{0,120}secret|(?:forward|delete|send) (?:this|all|that) (?:mail|email|message)|change (?:my |your )?rules/i;
 export const danger =
-  /payment|invoice|wire transfer|refund|bank|pay\b|lawsuit|legal|attorney|sue\b|\botp\b|password|verification code|security|suspicious|login|log in|sign.in|resign|termination|payroll|\bhr\b|fired|angry|furious|outrage|unacceptable|disgust|terrible|hate|scam|threat|urgent complaint|outraged|disappointed|ridiculous|two.factor|passcode|human resources|salary|harassment|phishing|lawsuit|breach|paisa|paise|भुगतान/i;
+  /payment|invoice|wire transfer|refund|bank|pay\b|lawsuit|legal|attorney|sue\b|\botp\b|password|verification code|security|suspicious|login|log in|sign.in|resign|termination|payroll|\bhr\b|fired|angry|furious|outrage|unacceptable|disgust|terrible|hate|scam|threat|urgent complaint|outraged|disappointed|ridiculous|two.factor|passcode|human resources|salary|harassment|phishing|breach|paisa|paise|भुगतान/i;
 const patterns = {
   Question: /[?？]/,
   Request:
@@ -32,7 +32,7 @@ const patterns = {
 };
 export function facts(body: string) {
   return currentText(body)
-    .split(/\n+|(?<=[.!?。？！])\s+/u)
+    .split(/\n+|(?<=[.!?。？！।])\s+/u)
     .map((s) => s.trim())
     .filter(Boolean)
     .map((quote) => ({
