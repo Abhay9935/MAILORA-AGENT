@@ -1,3 +1,5 @@
+import { signalsFor } from "../attention";
+import { useQuery } from "@tanstack/react-query";
 import { Offline } from "./offline/Offline";
 import Relationships from "./relationships/Relationships";
 import Attachment from "./Attachment";
@@ -350,7 +352,16 @@ function Inbox({
   const cached = useData<Message[]>(
     offset ? "/google/messages?offset=" + offset : "/google/messages",
   );
-  const messages = search || (offset ? cached.data || [] : data);
+  const loaded = search || (offset ? cached.data || [] : data);
+  const missing = id && id === source() && !loaded.some((m) => m.id === id);
+  const original = useQuery({
+    queryKey: ["source", id],
+    enabled: !!missing && !cached.isPending,
+    queryFn: () => api<Message>("/google/cached/" + encodeURIComponent(id)),
+    refetchInterval: false,
+  });
+  const messages =
+    missing && original.data ? [original.data, ...loaded] : loaded;
   function browse(n: number) {
     move(n);
     check([]);
@@ -400,7 +411,12 @@ function Inbox({
               )
             : m.labels.includes(folder)),
   );
-  if (ranked) filtered.sort((a, b) => rank(b) - rank(a));
+  if (!search && folder === "INBOX")
+    filtered.sort(
+      (a, b) =>
+        signalsFor(b).weight - signalsFor(a).weight ||
+        (ranked ? rank(b) - rank(a) : 0),
+    );
   const selected = filtered.find((m) => m.id === id);
   const thread = selected
     ? messages
@@ -646,6 +662,9 @@ function Inbox({
                   </p>
                 )
               )}
+              {missing && original.error && (
+                <p role="alert">{original.error.message}</p>
+              )}
               {filtered.map((m) => (
                 <div key={m.id} className="mx-item">
                   <input
@@ -681,7 +700,9 @@ function Inbox({
                       m.subject || "Untitled"
                     )}
                     <small>
-                      {compact(m.body.slice(0, 1000)).slice(0, 180)}
+                      {folder === "INBOX" && signalsFor(m).reasons.length
+                        ? signalsFor(m).reasons.join(" · ")
+                        : compact(m.body.slice(0, 1000)).slice(0, 180)}
                     </small>
                   </button>
                 </div>
@@ -822,6 +843,9 @@ function Inbox({
                   <small>
                     {date(m.date)} · {classify(m.subject, m.body)}
                   </small>
+                  {signalsFor(m).reasons.length > 0 && (
+                    <p>Inbox signals · {signalsFor(m).reasons.join(" · ")}</p>
+                  )}
                   {m.unsubscribe && <Unsubscribe message={m} />}
                   <MailBody body={m.body} />
                   <MessageHelp

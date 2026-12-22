@@ -289,10 +289,13 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
   );
+  const target = new URLSearchParams(location.hash.split("?")[1]).get("item");
   if (tab === "Open")
     rows.sort(
       (a, b) =>
-        (a.due ?? Infinity) - (b.due ?? Infinity) || b.created - a.created,
+        Number(b.id === target) - Number(a.id === target) ||
+        (a.due ?? Infinity) - (b.due ?? Infinity) ||
+        b.created - a.created,
     );
   const canAdd = ["task", "workflow", "rule"].includes(kind);
   const busy = mutation.isPending;

@@ -1,3 +1,6 @@
+import { link, signalsFor } from "../../attention";
+import { useData } from "../shared";
+import type { EngineSnapshot } from "../../api/enginePolicy";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Mail, Plus, Search, ChevronRight } from "lucide-react";
@@ -95,6 +98,7 @@ export default function Relationships({
   mail,
   write,
 }: Props) {
+  const work = useData<EngineSnapshot>("/engine");
   const [query, search] = useState(""),
     [filter, show] = useState("All"),
     [selected, pick] = useState("");
@@ -288,6 +292,37 @@ export default function Relationships({
             <h2>{current.name}</h2>
             {current.name !== current.email && <p>{current.email}</p>}
             {profile?.organization && <strong>{profile.organization}</strong>}
+            {profile?.source && (
+              <a href={link(profile.source)}>Saved contact source</a>
+            )}
+            {current.messages[0] && (
+              <p>
+                <a href={link(current.messages[0].id)}>
+                  Last cached interaction ·{" "}
+                  {new Date(current.messages[0].date).toLocaleString()}
+                </a>
+              </p>
+            )}
+            {current.messages.map((m) => {
+              const task = work.data?.items.find(
+                (i) => i.source === m.id && i.kind === "task",
+              );
+              const quote = signalsFor({ ...m, body: m.body || "" }).promise;
+              if (task && task.state !== "active") return null;
+              return quote || task ? (
+                <p key={m.id}>
+                  <a href={link(m.id)}>
+                    {task
+                      ? "Pending · " + task.title
+                      : "Possible promise · " + quote}
+                  </a>
+                </p>
+              ) : null;
+            })}
+            <small>
+              Review suggestions against the original. Saved notes and tasks
+              remain after disconnect. Remove them here or erase the workspace.
+            </small>
             {profile?.notes && (
               <p className="whitespace-pre-wrap">{profile.notes}</p>
             )}
@@ -411,6 +446,7 @@ export default function Relationships({
                   name: f.get("name"),
                   organization: f.get("organization"),
                   notes: f.get("notes"),
+                  source: f.get("source") || undefined,
                 },
               });
             }}
@@ -455,6 +491,30 @@ export default function Relationships({
                 }
               />
             </label>
+            {editor !== "new" && (
+              <label>
+                Source for this note
+                <select
+                  name="source"
+                  defaultValue={editor.record?.profile?.source || ""}
+                >
+                  <option value="">My own note</option>
+                  {editor.record?.profile?.source &&
+                    !editor.messages.some(
+                      (m) => m.id === editor.record?.profile?.source,
+                    ) && (
+                      <option value={editor.record.profile.source}>
+                        Saved source
+                      </option>
+                    )}
+                  {editor.messages.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {new Date(m.date).toLocaleDateString()} · {m.subject}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               Private notes
               <textarea

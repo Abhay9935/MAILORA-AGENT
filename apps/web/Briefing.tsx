@@ -22,11 +22,34 @@ export default function Briefing() {
             messages
           </p>
           {latest.subjects.map((s: string, i: number) => (
-            <p key={i}>{s || "Untitled"}</p>
+            <p key={i}>
+              <a
+                href={
+                  latest.sources?.[i]
+                    ? "#Smart%20Inbox?message=" +
+                      encodeURIComponent(latest.sources[i])
+                    : "#Smart%20Inbox"
+                }
+              >
+                {s || "Untitled"}
+              </a>
+            </p>
           ))}
           <h3>Overdue or due within 24 hours</h3>
           {latest.tasks.length ? (
-            latest.tasks.map((s: string, i: number) => <p key={i}>{s}</p>)
+            latest.tasks.map((s: string, i: number) => (
+              <p key={i}>
+                <a
+                  href={
+                    latest.taskIds?.[i]
+                      ? "#Tasks?item=" + encodeURIComponent(latest.taskIds[i])
+                      : "#Tasks"
+                  }
+                >
+                  {s}
+                </a>
+              </p>
+            ))
           ) : (
             <p>No deadlines in recent tasks.</p>
           )}

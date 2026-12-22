@@ -9,6 +9,10 @@ const email = z.email().max(254).toLowerCase();
 const profile = z.object({
   name: z.string().trim().min(1).max(120),
   organization: z.string().trim().max(120),
+  source: z
+    .string()
+    .regex(/^[\w-]{1,1024}$/)
+    .optional(),
   notes: z.string().trim().max(1000),
 });
 const command = z.discriminatedUnion("action", [

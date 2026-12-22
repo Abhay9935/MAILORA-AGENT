@@ -896,6 +896,18 @@ app.post("/sync", async (c) => {
   await sync(c.env, true);
   return c.json({ ok: true });
 });
+app.get("/cached/:key", async (c) => {
+  const m = await get(c.env, "messages", id.parse(c.req.param("key")));
+  return m
+    ? c.json(m)
+    : c.json(
+        {
+          error:
+            "This source is no longer cached. Search Gmail for the original.",
+        },
+        404,
+      );
+});
 app.get("/messages", async (c) => {
   const offset = z.coerce
     .number()

@@ -48,3 +48,53 @@ test("maps every open question and checks changes without copying instructions",
     ]),
   ).toHaveLength(5);
 });
+
+import { answerFrom, signalsFor, dayPlan } from "../apps/attention";
+test("ranks urgent personal evidence above bulk and limits linked actions", () => {
+  const bulk = {
+    ...m,
+    subject: "Newsletter",
+    labels: ["INBOX"],
+    body: "Unsubscribe from this offer",
+  };
+  const risk = { ...bulk, id: "security", subject: "Security alert" };
+  expect(signalsFor(risk).weight).toBeGreaterThan(signalsFor(bulk).weight);
+  const top = dayPlan(
+    [
+      bulk,
+      risk,
+      ...Array.from({ length: 7 }, (_, i) => ({
+        ...m,
+        id: "q" + i,
+        labels: ["INBOX"],
+        body: "Can you send it?",
+      })),
+    ],
+    [],
+    [],
+  );
+  expect(top).toHaveLength(5);
+  expect(top[0].href).toContain("security");
+  expect(top.every((t) => t.href.includes("message="))).toBe(true);
+});
+test("quotes conflicting prices newest first or admits missing evidence", () => {
+  const earlier = {
+    id: "1",
+    n: 1,
+    subject: "Proposal",
+    from: "Team",
+    date: "2026-01-01",
+    excerpt: "Price $42.",
+  };
+  const newer = {
+    ...earlier,
+    id: "2",
+    n: 2,
+    date: "2026-01-02",
+    excerpt: "Price $52.",
+  };
+  expect(answerFrom("How much?", [earlier, newer])).toMatch(
+    /Latest.*\$52[\s\S]*conflict[\s\S]*\$42/,
+  );
+  expect(answerFrom("When?", [earlier])).toMatch(/Not confirmed/);
+});

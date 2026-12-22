@@ -65,9 +65,7 @@ test("on-device answers cite a source without a cloud AI call", async ({
         availability: async () => "available",
         create: async () => ({
           prompt: async (text: string) =>
-            text.includes("Review report")
-              ? "Report due Friday [1]"
-              : "No source",
+            text.includes("Review report") ? "1" : "No source",
           destroy() {},
         }),
       },
@@ -96,7 +94,7 @@ test("on-device answers cite a source without a cloud AI call", async ({
   await page.getByText("Unlock workspace", { exact: true }).click();
   await page.getByRole("button", { name: "Summarize unread messages" }).click();
   await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page.getByText("Report due Friday [1]")).toBeVisible();
+  await expect(page.getByText("“Due Friday” [1]")).toBeVisible();
   await expect(
     page.getByRole("link", { name: "[1] Review report" }),
   ).toHaveAttribute("href", "#Smart%20Inbox?message=fixture");

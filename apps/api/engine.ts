@@ -22,6 +22,12 @@ const due = z
   .positive()
   .max(Date.UTC(2100, 0, 1));
 const create = z.object({
+  source: z
+    .string()
+    .regex(/^[\w-]{1,1024}$/)
+    .optional(),
+  promise: z.boolean().optional(),
+  dismissed: z.boolean().optional(),
   kind: z.enum(["task", "workflow", "rule"]),
   title,
   detail: detail.default(""),
@@ -184,11 +190,15 @@ app.post("/engine", async (c) => {
     return c.json(next);
   }
   if (body.sequence && (body.kind !== "workflow" || !body.due)) conflict();
+  if (body.source && body.kind !== "task") conflict();
+  if ((body.promise && !body.source) || (body.dismissed && !body.promise))
+    conflict();
+  const { dismissed, ...fields } = body;
   const item: Item = {
-    ...body,
+    ...fields,
     id: crypto.randomUUID(),
     created: Date.now(),
-    state: "active",
+    state: dismissed ? "dismissed" : "active",
   };
   await save(c.env, item, "create");
   return c.json(item);

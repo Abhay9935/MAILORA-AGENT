@@ -102,6 +102,7 @@ export default function MessageHelp({
         throw Error("Choose a future time.");
       await api("/engine", {
         kind: "task",
+        source: current.id,
         title: task.trim(),
         detail: subject.slice(0, 200),
         due: time,

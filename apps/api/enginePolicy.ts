@@ -20,6 +20,7 @@ export type Item = {
     | "cancelled"
     | "dismissed"
     | "rejected";
+  promise?: boolean;
   replyThread?: string;
   sequence?: string[];
   step?: number;
