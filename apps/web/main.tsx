@@ -104,6 +104,14 @@ function current() {
     return pages[0];
   }
 }
+function applyTheme(light: boolean) {
+  document.documentElement.classList.toggle("light", light);
+  const color = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (color) color.content = light ? "#F6F7FB" : "#0B0D12";
+}
+
+applyTheme(localStorage.theme !== "dark");
+
 function Shell() {
   const [page, set] = useState(current),
     [fold, toggle] = useState(false),
@@ -198,11 +206,13 @@ function Shell() {
       window.removeEventListener("keydown", shortcut);
     };
   }, []);
-  const [light, theme] = useState(localStorage.theme === "light");
-  useEffect(() => {
-    document.documentElement.classList.toggle("light", light);
-    localStorage.theme = light ? "light" : "dark";
-  }, [light]);
+  const [light, setLight] = useState(() => document.documentElement.classList.contains("light"));
+  function toggleTheme() {
+    const next = !light;
+    setLight(next);
+    applyTheme(next);
+    localStorage.theme = next ? "light" : "dark";
+  }
   function link(p: string) {
     const Icon = icons[pages.indexOf(p)];
     return (
@@ -286,7 +296,7 @@ function Shell() {
             <span>Go to…</span>
             <kbd>⌘ K</kbd>
           </button>
-          <button aria-label="Change theme" onClick={() => theme(!light)}>
+          <button aria-label="Change theme" onClick={toggleTheme}>
             {light ? <Moon /> : <Sun />}
           </button>
           <button
