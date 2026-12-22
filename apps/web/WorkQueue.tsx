@@ -15,7 +15,7 @@ import {
   Workflow,
 } from "lucide-react";
 import type { Item } from "../api/enginePolicy";
-import { api, refresh } from "./shared";
+import { api, client } from "./shared";
 import { Source, when } from "./WorkHistory";
 import { Panel } from "./MailUtils";
 import "./Mail.css";
@@ -89,8 +89,15 @@ function Form({
   const rule = kind === "rule",
     workflow = kind === "workflow",
     snooze = type === "snooze";
+  const [multi, setMulti] = useState(false);
   const [title, setTitle] = useState(item?.title ?? "");
   const [detail, setDetail] = useState(item?.detail ?? "");
+  const steps = multi
+    ? detail
+        .split(/\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : undefined;
   const [date, setDate] = useState(
     snooze
       ? localDate(Date.now() + 3600000)
@@ -108,7 +115,12 @@ function Form({
         i.title.toLowerCase() === title.trim().toLowerCase(),
     );
   const valid =
-    snooze || Boolean(title.trim() && (!rule || detail.trim()) && !duplicate);
+    snooze ||
+    ((!steps ||
+      (steps.length >= 2 &&
+        steps.length <= 10 &&
+        steps.every((s) => s.length <= 200))) &&
+      Boolean(title.trim() && (!rule || detail.trim()) && !duplicate));
   const heading = snooze
     ? "Snooze reminder"
     : (item ? "Edit " : "New ") + (rule ? "automation" : (item?.kind ?? kind));
@@ -133,12 +145,24 @@ function Form({
           save(
             item
               ? { id: item.id, action: "edit", ...fields }
-              : { kind, ...fields },
+              : { kind, ...fields, sequence: steps },
           );
         }}
       >
         {!snooze && (
           <>
+            {workflow && !item && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={multi}
+                  onChange={(e) => setMulti(e.target.checked)}
+                />{" "}
+                Schedule 2–10 steps, up to 200 characters each. The first review
+                starts at the chosen time. Later reviews appear every 24 hours
+                even if a previous review is open.
+              </label>
+            )}
             {rule && (
               <ParseRule
                 apply={(subject, task) => {
@@ -164,7 +188,9 @@ function Form({
               {rule
                 ? "Propose this task"
                 : workflow
-                  ? "Next action"
+                  ? multi
+                    ? "Steps, one per line"
+                    : "Next action"
                   : "Details"}
               <textarea
                 rows={3}
@@ -205,7 +231,7 @@ function Form({
             {Intl.DateTimeFormat().resolvedOptions().timeZone}
             <input
               type="datetime-local"
-              required={workflow || snooze}
+              required={workflow || snooze || !!item?.replyThread}
               min={
                 snooze || workflow ? localDate(Date.now() + 60000) : undefined
               }
@@ -244,7 +270,7 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
     mutationFn: (data: object) => api("/engine", data),
     onSuccess: async () => {
       setDialog(null);
-      await refresh();
+      await client.invalidateQueries({ queryKey: ["/engine"] });
     },
   });
   function edit(editor: Editor) {
@@ -363,11 +389,21 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
             <h2>
               {kind === "rule" ? "Subject contains “" + title + "”" : title}
             </h2>
-            {detail && (
-              <p>
-                {kind === "rule" ? "Propose task · " : ""}
-                {detail}
-              </p>
+            {item.sequence ? (
+              <ol>
+                {item.sequence.map((s, i) => (
+                  <li key={i}>
+                    {i + 1}. {s} {i < (item.step || 0) ? "· proposed" : ""}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              detail && (
+                <p>
+                  {kind === "rule" ? "Propose task · " : ""}
+                  {detail}
+                </p>
+              )
             )}
             {!terminal.has(state) && (
               <fieldset disabled={busy} className="wk-tools">
@@ -403,12 +439,14 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
                   </button>
                 ) : (
                   <>
-                    <button
-                      className="btn"
-                      onClick={() => edit({ type: "edit", item })}
-                    >
-                      <Pencil size={15} /> Edit
-                    </button>
+                    {!item.sequence && (
+                      <button
+                        className="btn"
+                        onClick={() => edit({ type: "edit", item })}
+                      >
+                        <Pencil size={15} /> Edit
+                      </button>
+                    )}
                     {kind !== "rule" && (
                       <button
                         className="btn"

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mailora · Offline reader</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      body {
+        max-width: 42rem;
+        margin: 6vh auto;
+        padding: 1rem;
+        font: 16px/1.6 system-ui;
+        color: #212039;
+        overflow-wrap: anywhere;
+      }
+      button,
+      input {
+        font: inherit;
+        padding: 0.5rem;
+        border-radius: 8px;
+        border: 1px solid #aaa;
+        background: white;
+        margin: 0.2rem;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      details {
+        padding: 1rem;
+        border-bottom: 1px solid #ddd;
+      }
+      p {
+        white-space: pre-wrap;
+      }
+      button:first-of-type {
+        background: #5840ce;
+        color: white;
+      }
+    </style>
+  </head>
+  <body>
+    <a href="/">Return to Mailora</a>
+    <h1>Mailora · Offline reader</h1>
+    <p role="status"></p>
+    <form>
+      <input
+        aria-label="Offline passphrase"
+        type="password"
+        autocomplete="off"
+        required
+      /><button>Unlock copy</button>
+    </form>
+    <button id="lock" hidden>Lock</button
+    ><button id="remove">Remove offline copy</button>
+    <main></main>
+    <script src="/reader.js"></script>
+  </body>
+</html>

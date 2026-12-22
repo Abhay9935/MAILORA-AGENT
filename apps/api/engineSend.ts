@@ -1,3 +1,4 @@
+import { reminderStatements } from "./followUps";
 import { HTTPException } from "hono/http-exception";
 import { audit, get, seal, open, type Env } from "./shared";
 import { mailSchema } from "./googleMime";
@@ -35,6 +36,17 @@ export async function enqueueSend(
     ).bind(id, owner(env), due, now, now),
   ]);
   if (due <= now) await deliver(env, id);
+  if (id.startsWith("send-away-")) {
+    // Never leave automated responses waiting for a later run.
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE engine_jobs SET state='cancelled' WHERE id=? AND state='queued'",
+      ).bind(id),
+      env.DB.prepare(
+        "DELETE FROM records WHERE bucket='outbox' AND id=? AND EXISTS(SELECT 1 FROM engine_jobs WHERE id=? AND state='cancelled')",
+      ).bind(id, id),
+    ]);
+  }
   const state = await env.DB.prepare(
     "SELECT state FROM engine_jobs WHERE id=? AND owner=?",
   )
@@ -56,14 +68,32 @@ async function deliver(env: Env, id: string) {
     .run();
   if (!claimed.meta.changes) return;
   let state = "uncertain";
+  let reminder: D1PreparedStatement[] = [];
   try {
     const mail = await get(env, "outbox", id);
     if ((await get(env, "settings", "main"))?.paused) state = "cancelled";
-    else if (mail && (await send(env, mail)).id) state = "sent";
+    else if (mail) {
+      const sent = id.startsWith("send-away-")
+        ? await send(env, mail, true)
+        : await send(env, mail);
+      if (sent.id) {
+        state = "sent";
+        if (mail.remindDays && sent.threadId)
+          reminder = await reminderStatements(
+            env,
+            sent.threadId,
+            sent.id,
+            mail.subject,
+            mail.remindDays,
+            Date.now(),
+          );
+      }
+    }
   } catch {
     /* May have reached Gmail. Never resend automatically. */
   }
   await env.DB.batch([
+    ...reminder,
     env.DB.prepare(
       "UPDATE engine_jobs SET state=?,updated=?,error=? WHERE id=?",
     ).bind(
@@ -86,7 +116,7 @@ export async function flushOutbox(env: Env) {
     .bind(Date.now())
     .run();
   const jobs = await env.DB.prepare(
-    "SELECT id FROM engine_jobs WHERE owner=? AND kind='send' AND state='queued' AND due<=? ORDER BY due LIMIT 3",
+    "SELECT id FROM engine_jobs WHERE owner=? AND kind='send' AND state='queued' AND id NOT LIKE 'send-away-%' AND due<=? ORDER BY due LIMIT 3",
   )
     .bind(owner(env), Date.now())
     .all<Job>();
@@ -95,7 +125,7 @@ export async function flushOutbox(env: Env) {
 
 export async function outbox(env: Env) {
   const rows = await env.DB.prepare(
-    "SELECT j.id,state,due,value FROM engine_jobs j LEFT JOIN records r ON r.bucket='outbox' AND r.id=j.id WHERE owner=? AND kind='send' AND state IN ('queued','uncertain','sending') ORDER BY due LIMIT 20",
+    "SELECT j.id,state,due,value FROM engine_jobs j LEFT JOIN records r ON r.bucket='outbox' AND r.id=j.id WHERE owner=? AND kind='send' AND state IN ('queued','held','uncertain','sending') ORDER BY due LIMIT 30",
   )
     .bind(owner(env))
     .all<Job>();
@@ -124,4 +154,98 @@ export async function cancel(env: Env, id: string) {
   if (!result.meta.changes)
     throw new HTTPException(409, { message: "No queued delivery to cancel" });
   await audit(env, "Delivery cancelled", id);
+}
+
+// Build a bounded series in one transaction. Reusing the compose key cannot
+// create more deliveries, even after individual occurrences have been sent.
+export async function enqueueSeries(
+  env: Env,
+  input: unknown,
+  key: string,
+  due: number,
+  days: number,
+  count: number,
+) {
+  const mail = mailSchema.parse(input),
+    now = Date.now();
+  if (
+    !Number.isSafeInteger(due) ||
+    due <= now ||
+    ![1, 7, 14].includes(days) ||
+    !Number.isInteger(count) ||
+    count < 2 ||
+    count > 12 ||
+    due + (count - 1) * days * 86400000 > now + 365 * 86400000
+  )
+    throw new HTTPException(400, {
+      message: "Schedule 2–12 deliveries in the next year.",
+    });
+  if (new TextEncoder().encode(JSON.stringify(mail)).length * count > 1000000)
+    throw new HTTPException(413, {
+      message: "Keep all copies together under 1 MB.",
+    });
+  if ((await get(env, "settings", "main"))?.paused)
+    throw new HTTPException(409, { message: "Delivery paused" });
+  const prefix = "series-" + key + "-";
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < count; i++) {
+    const id = prefix + i;
+    statements.push(
+      env.DB.prepare(
+        "INSERT INTO records(bucket,id,value,at) SELECT 'outbox',?,?,? WHERE NOT EXISTS(SELECT 1 FROM engine_jobs WHERE id=?)",
+      ).bind(id, await seal(env, "outbox", id, mail), now, prefix + "0"),
+      env.DB.prepare(
+        "INSERT INTO engine_jobs(id,owner,kind,priority,state,due,created,updated,max_attempts) SELECT ?,?,'send',10,'queued',?,?,?,1 WHERE NOT EXISTS(SELECT 1 FROM engine_jobs WHERE id=?)",
+      ).bind(id, owner(env), due + i * days * 86400000, now, now, prefix + "0"),
+    );
+  }
+  // Insert occurrence zero last so its presence gates every statement on retry.
+  const first = statements.splice(0, 2);
+  const result = await env.DB.batch([...statements, ...first]);
+  if (!result[0].meta.changes)
+    throw new HTTPException(409, {
+      message: "Series already scheduled. Check Outbox.",
+    });
+  return { state: "queued", count };
+}
+export async function seriesAction(
+  env: Env,
+  key: string,
+  action: "pause" | "resume" | "cancel",
+) {
+  const now = Date.now(),
+    pattern = "series-" + key + "-%";
+  const db = env.DB;
+  const updates = [
+    db
+      .prepare(
+        `UPDATE engine_jobs SET state=CASE WHEN ?='resume' AND due<=? THEN 'cancelled' ELSE ? END,updated=?
+ WHERE owner=? AND kind='send' AND id LIKE ? AND state IN ('queued','held') AND (?='cancel' OR state=?)`,
+      )
+      .bind(
+        action,
+        now,
+        action === "resume"
+          ? "queued"
+          : action === "pause"
+            ? "held"
+            : "cancelled",
+        now,
+        owner(env),
+        pattern,
+        action,
+        action === "resume" ? "held" : "queued",
+      ),
+    db
+      .prepare(
+        "DELETE FROM records WHERE bucket='outbox' AND id IN (SELECT id FROM engine_jobs WHERE owner=? AND state='cancelled' AND id LIKE ?)",
+      )
+      .bind(owner(env), pattern),
+  ];
+  const [result] = await db.batch(updates);
+  if (!result.meta.changes)
+    throw new HTTPException(409, {
+      message: "No matching scheduled deliveries.",
+    });
+  await audit(env, "Series " + action, String(result.meta.changes));
 }

@@ -1,3 +1,4 @@
+import Install from "./Install";
 import { motion } from "motion/react";
 import { useForm } from "react-hook-form";
 import {
@@ -8,12 +9,12 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
-import { api, refresh } from "./shared";
+import { api } from "./shared";
 export function Brand() {
   return (
     <strong className="brand">
       <img width="34" src="/mark.svg" alt="" />
-      MailOS
+      Mailora
     </strong>
   );
 }
@@ -109,7 +110,37 @@ export function Orbit() {
     </svg>
   );
 }
-export default function Cover() {
+export default function Cover({
+  google,
+  selfSignup,
+}: {
+  google?: boolean;
+  selfSignup?: boolean;
+}) {
+  const error = new URLSearchParams(location.search).get("signin");
+  const [problem, setProblem] = useState(
+    error === "retry"
+      ? "Account setup is already in progress. Please try signing in again."
+      : error === "invite"
+        ? selfSignup
+          ? "This account cannot sign in. Contact the administrator."
+          : "Ask the admin to add your Google email first."
+        : error
+          ? "Sign-in did not finish. Please try again."
+          : "",
+  );
+  const [starting, start] = useState(false);
+  async function googleLogin(choose = false) {
+    if (starting) return;
+    start(true);
+    try {
+      const { url } = await api("/signin", choose ? { choose: true } : {});
+      location.assign(url);
+    } catch {
+      setProblem("Could not start Google sign-in. Try again.");
+      start(false);
+    }
+  }
   const [visible, toggle] = useState(false);
   const {
     register,
@@ -126,14 +157,15 @@ export default function Cover() {
           <h1>
             Your inbox.
             <br />
-            <span>Managed autonomously.</span>
+            <span>Organized by you.</span>
           </h1>
         </div>
         <form
           onSubmit={handleSubmit(async (data) => {
             try {
               await api("/login", data);
-              await refresh();
+              sessionStorage.clear();
+              location.reload();
             } catch (e) {
               setError("password", { message: (e as Error).message });
             }
@@ -142,41 +174,70 @@ export default function Cover() {
           <div className="seal">
             <LockKeyhole size={23} />
           </div>
-          <h2>Unlock MailOS</h2>
-          <p>Sign in to your private workspace.</p>
-          <label htmlFor="password">Owner password</label>
-          <div className="password">
-            <input
-              id="password"
-              required
-              autoComplete="current-password"
-              placeholder="Enter your password"
-              type={visible ? "text" : "password"}
-              {...register("password")}
-            />
-            <button
-              type="button"
-              aria-label="Toggle password visibility"
-              onClick={() => toggle(!visible)}
-            >
-              {visible ? <EyeOff /> : <Eye />}
-            </button>
+          <h2>{google ? "Welcome to Mailora" : "Unlock Mailora"}</h2>
+          {google && (
+            <>
+              <p>
+                {selfSignup
+                  ? "Sign in with Google to join the beta or return to your account."
+                  : "Use the Google account your admin added."}{" "}
+                Sign-in uses your email address. Gmail access is a separate
+                choice.
+              </p>
+              <button
+                className="btn primary"
+                type="button"
+                disabled={starting}
+                onClick={() => googleLogin()}
+              >
+                {starting ? "Opening Google…" : "Continue with Google"}{" "}
+                <ArrowRight />
+              </button>
+              <button
+                type="button"
+                disabled={starting}
+                onClick={() => googleLogin(true)}
+              >
+                Use another Google account
+              </button>
+              {problem && <p role="alert">{problem}</p>}
+              <a href="/privacy.html">How we use your data</a>
+            </>
+          )}
+          <div className="flex gap-4 text-sm mt-3">
+            <a href="/about">About Mailora</a>
+            <a href="/terms">Terms</a>
           </div>
-          {errors.password && <p role="alert">{errors.password.message}</p>}
-          <button disabled={isSubmitting} className="btn primary">
-            Unlock workspace <ArrowRight />
-          </button>
-          <details>
-            <summary>First time signing in?</summary>
-            <p>
-              Use the ADMIN_PASSWORD set during installation. For local
-              development, find it in your private .dev.vars file.
-            </p>
+          <Install />
+          <details open={!google}>
+            <summary>Admin login</summary>
+            <label htmlFor="password">Owner password</label>
+            <div className="password">
+              <input
+                id="password"
+                required
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                type={visible ? "text" : "password"}
+                {...register("password")}
+              />
+              <button
+                type="button"
+                aria-label="Toggle password visibility"
+                onClick={() => toggle(!visible)}
+              >
+                {visible ? <EyeOff /> : <Eye />}
+              </button>
+            </div>
+            {errors.password && <p role="alert">{errors.password.message}</p>}
+            <button disabled={isSubmitting} className="btn primary">
+              Unlock workspace <ArrowRight />
+            </button>
           </details>
         </form>
       </motion.section>
       <footer>
-        <ShieldCheck size={16} /> Single-owner access · Encrypted storage
+        <ShieldCheck size={16} /> Private workspaces · Encrypted storage
       </footer>
     </main>
   );

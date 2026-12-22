@@ -1,3 +1,5 @@
+import { formattedMail } from "../formattedMail";
+import { Parser } from "htmlparser2";
 import { z } from "zod";
 
 export function base64(data: Uint8Array) {
@@ -34,6 +36,59 @@ export function header(p: Part, name: string) {
       ?.value || ""
   );
 }
+function htmlText(markup: string) {
+  let text = "",
+    hidden = 0;
+  const hiddenTags = new Set([
+    "head",
+    "style",
+    "script",
+    "noscript",
+    "template",
+    "svg",
+  ]);
+  const blocks = new Set([
+    "p",
+    "div",
+    "br",
+    "li",
+    "tr",
+    "h1",
+    "h2",
+    "h3",
+    "section",
+    "blockquote",
+  ]);
+  const links: string[] = [];
+  const parser = new Parser({
+    onopentag(name, attrs) {
+      if (hiddenTags.has(name)) hidden++;
+      if (hidden) return;
+      if (blocks.has(name)) text += "\n";
+      if (name === "li") text += "- ";
+      if (name === "a") links.push(attrs.href || "");
+    },
+    ontext(value) {
+      if (!hidden) text += value.replace(/\s+/g, " ");
+    },
+    onclosetag(name) {
+      if (hiddenTags.has(name)) {
+        hidden--;
+        return;
+      }
+      if (hidden) return;
+      if (name === "a") {
+        const link = links.pop();
+        if (link && /^https?:\/\/[^\s<>]+$/i.test(link) && !text.endsWith(link))
+          text += " <" + link + "> ";
+      }
+      if (name === "td") text += " ";
+      if (blocks.has(name) && name !== "br") text += "\n";
+    },
+  });
+  parser.end(markup);
+  return text.replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n");
+}
 export function readBody(part: Part) {
   const attachments: {
     id: string;
@@ -66,9 +121,7 @@ export function readBody(part: Part) {
   visit(part, 0);
   // Never emit active HTML. Consumers render this value as text.
   return {
-    body: (plain || html.replace(/<[^<>]{0,2000}>/g, " ").replace(/\s+/g, " "))
-      .trim()
-      .slice(0, 50000),
+    body: (plain.trim() || htmlText(html)).trim().slice(0, 50000),
     attachments,
   };
 }
@@ -81,6 +134,7 @@ const recipients = z
   )
   .refine((v) => !/[\r\n]/.test(v));
 export const mailSchema = z.object({
+  remindDays: z.number().int().min(0).max(30).optional(),
   to: recipients.refine((v) => v.length > 0),
   cc: recipients.optional(),
   bcc: recipients.optional(),
@@ -89,6 +143,7 @@ export const mailSchema = z.object({
     .max(180)
     .regex(/^[^\r\n]*$/),
   body: z.string().max(100000),
+  html: z.string().max(200000).optional(),
   threadId: z
     .string()
     .regex(/^[a-zA-Z0-9_-]+$/)
@@ -103,10 +158,20 @@ export const mailSchema = z.object({
     .max(3)
     .optional(),
 });
-export function mime(input: unknown, from: string, replyId?: string) {
+export function mime(
+  input: unknown,
+  from: string,
+  replyId?: string,
+  automatic = false,
+) {
   const m = mailSchema.parse(input);
   const boundary = crypto.randomUUID();
+  const rich = m.html ? formattedMail(m.html) : null;
+  const alternative = crypto.randomUUID();
   const headers = [
+    ...(automatic
+      ? ["Auto-Submitted: auto-replied", "X-Auto-Response-Suppress: All"]
+      : []),
     "From: " + z.email().parse(from),
     "To: " + m.to,
     ...(m.cc ? ["Cc: " + m.cc] : []),
@@ -126,11 +191,28 @@ export function mime(input: unknown, from: string, replyId?: string) {
     'Content-Type: multipart/mixed; boundary="' + boundary + '"',
     "",
     "--" + boundary,
+    ...(rich
+      ? [
+          'Content-Type: multipart/alternative; boundary="' + alternative + '"',
+          "",
+          "--" + alternative,
+        ]
+      : []),
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    encode(m.body).replace(/.{76}/g, "$&\r\n"),
+    encode(rich?.plain ?? m.body).replace(/.{76}/g, "$&\r\n"),
   ];
+  if (rich)
+    headers.push(
+      "--" + alternative,
+      "Content-Type: text/html; charset=UTF-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      encode(rich.html).replace(/.{76}/g, "$&\r\n"),
+      "--" + alternative + "--",
+      "",
+    );
   for (const f of m.attachments || [])
     headers.push(
       "--" + boundary,
@@ -145,4 +227,14 @@ export function mime(input: unknown, from: string, replyId?: string) {
     raw: url64(new TextEncoder().encode(headers.join("\r\n"))),
     threadId: m.threadId,
   };
+}
+
+// Accept only a single, visible list address and a conventional subject.
+// Never execute URLs, additional recipients, or arbitrary sender-provided text.
+export function unsubscribeAddress(p: Part) {
+  const value = header(p, "List-Unsubscribe");
+  const match = /<mailto:([^?<>\s]+)(?:\?subject=unsubscribe)?>/i.exec(value);
+  if (!match || !z.email().safeParse(match[1]).success || match[1].length > 254)
+    return;
+  return match[1];
 }

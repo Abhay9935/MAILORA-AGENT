@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Mailora Reader",
+    "slug": "mailora-reader",
+    "version": "0.1.0",
+    "platforms": ["android", "ios"],
+    "ios": {
+      "bundleIdentifier": "dev.pages.mailoraagent.reader"
+    },
+    "android": {
+      "package": "dev.pages.mailoraagent.reader",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "updates": {
+      "enabled": false
+    },
+    "icon": "./icon.png"
+  }
+}

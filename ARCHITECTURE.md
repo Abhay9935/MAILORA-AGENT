@@ -1,19 +1,19 @@
 # MailOS architecture plan
-A single-owner Cloudflare Worker serves a React SPA and same-origin Hono API. D1 holds encrypted mailbox data and durable jobs. Gmail sync feeds classification, policy, review and audited execution. Cron drives scheduled work independently of browsers. Optional outbound-only Python companion runs Ollama. Default to manual control and no cloud inference.
+The [Mailora Pages project](docs/testers.md) serves a React SPA and same-origin Hono API. D1 holds encrypted mailbox data and durable jobs. Gmail sync feeds classification, policy, review and audited execution. Cron drives scheduled work independently of browsers. Optional outbound-only Python companion runs Ollama. Default to manual control and no cloud inference.
 
 ## Runtime and persistence
 
 The static Vite client sends same-origin JSON to /api. Hono validates the owner session and origin on writes. The Google callback also binds authorization to one browser. Companion endpoints have a separate device credential. No model output is parsed as an executable action.
 
 1. Google history or an initial bounded sync updates the message cache. An expired history cursor restarts a bounded import.
-2. Cron wakes every 15 minutes. It checks the daily meter and pause flag, then syncs and runs a bounded engine pass. Leases and unique keys protect duplicate processing. Cron maintains expiration and heartbeat data even during pauses.
+2. The Pages scheduler checks for a due workspace every minute. It checks the daily meter and pause flag, then syncs and runs a bounded engine pass. Leases and unique keys protect duplicate processing. Cron maintains expiration and heartbeat data even during pauses.
 3. The planner evaluates literal rules and risk signals. Only permitted private task actions proceed automatically. Explicit owner sends use an encrypted outbox. Uncertain delivery requires manual Sent verification.
 4. Assistant questions retrieve a bounded evidence set and saved preferences. The owner selects excerpts, a paired local device, or consent-gated inference. Pairing uses outbound polling. Memory edits clear queued and saved AI jobs.
 5. TanStack Query refreshes views. Command Center counts use recent windows. Local calendar presentation and dashboard priority reminders have separate time zone preferences.
 
 ## D1 schema
 
-See database/migrations for exact indexes and fields. One database and key belong to one owner.
+See database/migrations for exact indexes and fields. A database and key serve the test group. Workspace IDs scope tables and encrypted content.
 
 | Table | Responsibility |
 | --- | --- |

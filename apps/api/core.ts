@@ -1,3 +1,14 @@
+import identity, { ready } from "./identity";
+import {
+  digest,
+  resolveMember,
+  mailboxes,
+  switchMailbox,
+  invite,
+  members,
+  changeAccess,
+  removeWorkspace,
+} from "./workspaces";
 import { usage } from "./budget";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -15,13 +26,6 @@ import {
   type ContextEnv,
 } from "./shared";
 const app = new Hono<ContextEnv>();
-const digest = async (s: string) =>
-  Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)),
-    ),
-    (x) => x.toString(16).padStart(2, "0"),
-  ).join("");
 const defaults = { paused: false, mode: "Manual", cloudAI: false };
 const preferences = z
   .object({
@@ -112,18 +116,89 @@ app.post("/api/login", async (c) => {
   await audit(env, "Login", "Owner session started");
   return c.json({ ok: true });
 });
+app.route("/", identity);
 app.use("*", async (c, next) => {
   if (c.req.path.startsWith("/api/companion/")) return next();
   const token = getCookie(c, "mailos");
-  const authenticated =
+  const member = token?.startsWith("m.")
+    ? await resolveMember(c.env, token)
+    : null;
+  const admin =
     !!token &&
+    !token.startsWith("m.") &&
     (await get(c.env, "session", await digest(token)))?.expires > Date.now();
-  if (c.req.path === "/api/session") return c.json({ authenticated });
+  const authenticated = !!member || !!admin;
+  const workspace = member?.WORKSPACE || (admin ? "admin" : null);
+  if (c.req.path === "/api/session")
+    return c.json({
+      authenticated,
+      admin: !!admin,
+      workspace,
+      email: member?.OWNER_EMAIL,
+      google: ready(c.env),
+      selfSignup:
+        c.env.SELF_SIGNUP === "true" && c.env.GOOGLE_POLICY_REVIEWED === "true",
+    });
   if (!authenticated) return c.json({ error: "Sign in required" }, 401);
+  const expected = c.req.header("X-Workspace");
+  if (expected && expected !== workspace)
+    return c.json({ error: "Account changed. Reload this page." }, 401);
+  if (member) {
+    if (c.req.path === "/api/mailboxes" && c.req.method === "GET") {
+      const accounts = await mailboxes(c.env, await digest(token!));
+      return c.json(accounts.filter((a) => a.id !== workspace));
+    }
+    if (c.req.path === "/api/mailboxes/switch" && c.req.method === "POST") {
+      const { id } = z
+        .object({ id: z.string().regex(/^[a-f0-9]{32}$/) })
+        .parse(await c.req.json());
+      if (
+        expected !== workspace ||
+        !(await switchMailbox(
+          c.env,
+          await digest(token!),
+          member.WORKSPACE!,
+          id,
+        ))
+      )
+        return c.json({ error: "Sign in to that account again." }, 403);
+      return c.json({ ok: true });
+    }
+    c.env = member;
+    if (c.req.path === "/api/ai/pair")
+      return c.json(
+        { error: "Local pairing is available only to the administrator." },
+        403,
+      );
+  }
   await next();
 });
+app.get("/api/members", async (c) => {
+  if (c.env.WORKSPACE) return c.json({ error: "Admin only" }, 403);
+  return c.json(await members(c.env));
+});
+app.post("/api/members", async (c) => {
+  if (c.env.WORKSPACE) return c.json({ error: "Admin only" }, 403);
+  const data = z
+    .union([
+      z.object({ email: z.email().toLowerCase() }),
+      z.object({
+        id: z.string().regex(/^[a-f0-9]{32}$/),
+        enabled: z.boolean(),
+      }),
+    ])
+    .parse(await c.req.json());
+  if ("email" in data) await invite(c.env, data.email);
+  else await changeAccess(c.env, data.id, data.enabled);
+  return c.json({ ok: true });
+});
 app.post("/api/logout", async (c) => {
-  await del(c.env, "session", await digest(getCookie(c, "mailos")!));
+  const id = await digest(getCookie(c, "mailos")!);
+  if (c.env.CONTROL)
+    await c.env.CONTROL.prepare("DELETE FROM member_sessions WHERE digest=?")
+      .bind(id)
+      .run();
+  else await del(c.env, "session", id);
   deleteCookie(c, "mailos", { path: "/" });
   return c.json({ ok: true });
 });
@@ -198,11 +273,13 @@ app.post("/api/erase", async (c) => {
     (await get(c.env, "google", "grant"))
   )
     return c.json({ error: "Pause and disconnect Google first." }, 409);
-  await c.env.DB.batch(
-    ["engine_jobs", "ai_device", "ai_job", "records"].map((table) =>
-      c.env.DB.prepare("DELETE FROM " + table),
-    ),
-  );
+  if (c.env.WORKSPACE) await removeWorkspace(c.env);
+  else
+    await c.env.DB.batch(
+      ["engine_jobs", "ai_device", "ai_job", "records"].map((table) =>
+        c.env.DB.prepare("DELETE FROM " + table),
+      ),
+    );
   deleteCookie(c, "mailos", { path: "/" });
   return c.json({ ok: true });
 });

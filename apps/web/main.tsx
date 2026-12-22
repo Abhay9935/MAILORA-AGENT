@@ -1,3 +1,4 @@
+import { nextMailCheck } from "../inboxCache";
 import "./base.css";
 import "./shell.css";
 import { createRoot } from "react-dom/client";
@@ -35,7 +36,7 @@ import {
   Menu,
 } from "lucide-react";
 import Cover, { Brand } from "./Cover";
-import { client, api, refresh, useData } from "./shared";
+import { verifyIdleSession, client, api, refresh, useData } from "./shared";
 import Home from "./Home";
 const Work = lazy(() => import("./Work")),
   Mail = lazy(() => import("./Mail")),
@@ -110,7 +111,64 @@ function Shell() {
     [query, search] = useState("");
   const palette = useRef<HTMLDialogElement>(null);
   const settings = useData("/settings");
+  const session = useData("/session");
   const paused = settings.data?.paused;
+  const alerts = useData("/google/status").data;
+  const poll = !!(
+    alerts?.push &&
+    alerts.fast &&
+    !paused &&
+    !(alerts.watch > Date.now())
+  );
+  useEffect(() => {
+    if (!poll) return;
+    let busy = false,
+      stopped = false,
+      quiet = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      if (busy || stopped || document.hidden || !navigator.onLine) return;
+      clearTimeout(timer);
+      busy = true;
+      const start = Date.now();
+      let result = { checked: false, changed: false };
+      try {
+        result = await api("/google/check-new", {});
+        if (!stopped && result.changed)
+          await client.invalidateQueries({ queryKey: ["/google/messages"] });
+      } catch {
+        // The next attempt uses the quiet interval.
+      } finally {
+        busy = false;
+        const next = nextMailCheck(quiet, result);
+        quiet = next.quiet;
+        if (!stopped)
+          timer = setTimeout(
+            check,
+            Math.max(1000, next.delay - (Date.now() - start)),
+          );
+      }
+    }
+    void check();
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("online", check);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", check);
+    };
+  }, [poll]);
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const receive = (event: MessageEvent) => {
+      if (event.data === "mailora-refresh")
+        void client.invalidateQueries({ queryKey: ["/google/messages"] });
+    };
+    navigator.serviceWorker.addEventListener("message", receive);
+    return () =>
+      navigator.serviceWorker.removeEventListener("message", receive);
+  }, []);
   const pause = useMutation({
     mutationFn: () => api("/settings", { paused: !paused }),
     onSuccess: () => refresh(),
@@ -175,6 +233,15 @@ function Shell() {
       )}
       <aside className="sidebar">
         <Brand />
+        <small className="px-3 break-all">
+          {session.data?.email ? (
+            <a href="#Integrations" title="Manage Gmail accounts">
+              {session.data.email} · Accounts
+            </a>
+          ) : (
+            "Administrator"
+          )}
+        </small>
         <nav>
           {groups.map(([g, ...links]) => (
             <details key={g} open>
@@ -290,10 +357,14 @@ function Shell() {
   );
 }
 function App() {
+  useEffect(() => {
+    const timer = setInterval(verifyIdleSession, 120000);
+    return () => clearInterval(timer);
+  }, []);
   const session = useData("/session");
   if (session.error)
     return (
-      <p role="alert">Cannot reach MailOS. Check the Worker and reload.</p>
+      <p role="alert">Cannot reach Mailora. Check the Worker and reload.</p>
     );
   if (!session.data)
     return (
@@ -301,7 +372,11 @@ function App() {
         <Brand />
       </div>
     );
-  return session.data.authenticated ? <Shell /> : <Cover />;
+  return session.data.authenticated ? (
+    <Shell />
+  ) : (
+    <Cover google={session.data.google} selfSignup={session.data.selfSignup} />
+  );
 }
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>

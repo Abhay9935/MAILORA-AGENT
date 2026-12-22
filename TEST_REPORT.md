@@ -1,4 +1,20 @@
-# MailOS local validation
+# Mailora testing
+
+The formatted editor passed type checking, 49 unit and integration tests and 12 browser checks. Mobile draft requests used a simulated Gmail endpoint. The MIME tests covered the HTML and plain-text versions, reply headers and file attachments. No live message was sent.
+
+## Previous reply and attachment release
+
+The reply and attachment update passed TypeScript, 47 unit and integration tests, and 11 Chromium tests. The deployed frontend was checked using a sample mailbox, sample PDF and simulated APIs. Google thread status, delivery and reply detection were tested with fixtures. No live mail was sent.
+
+## Previous assistant and scheduler release
+
+The free-plan assistant and scheduler release passed TypeScript, 41 tests across nine Vitest files and nine Chromium tests. Tests cover query isolation, filtering old Gmail results, deadline extraction, no-model templates, concurrent Gmail retrieval, retries, rotation and scheduler limits. The live Pages app has direct signup enabled. Model quality, live Google data transfer rates and sustained throughput under load remain unverified.
+
+## Earlier invite-only beta
+
+The Pages test release passed TypeScript, 35 tests in nine Vitest files and eight Chromium tests. The tests used mock Google responses and local data. Coverage includes separate workspaces, sign-in, consent, revocation, data removal, scheduling, admin controls, formatted mail and simulated browser AI. The deployed inbox, assistant and public information pages matched the build. Live health returned OK and public signup was disabled. The tester screenshots show Gmail messages. Live email delivery and real browser model quality still need confirmation.
+
+## Earlier single-owner release
 
 Node 24, Linux, Chromium and local Wrangler D1. All four migrations applied. TypeScript, production Vite build and Wrangler dry run passed. The Worker bundle includes static assets and DB. Cloud AI was disabled. There was no external deployment, real OAuth grant, mailbox access, actual email delivery or paid activation. Current official policy and pricing pages returned HTTP 403. Wrangler reported an unauthenticated account.
 

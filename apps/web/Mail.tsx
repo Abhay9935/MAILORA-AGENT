@@ -1,4 +1,10 @@
-import { useState, useEffect } from "react";
+import { Offline } from "./offline/Offline";
+import Relationships from "./relationships/Relationships";
+import Attachment from "./Attachment";
+import MailBody from "./MailBody";
+import { compact } from "../mailText";
+import MessageHelp from "./MessageHelp";
+import { useState, useEffect, useMemo } from "react";
 import {
   Archive,
   ArrowLeft,
@@ -6,25 +12,24 @@ import {
   MailOpen,
   Plus,
   RefreshCw,
-  Paperclip,
   Reply,
   ReplyAll,
   Forward,
   Trash2,
   Search,
   Tag,
-  Send,
 } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
-import { api, useData, refresh } from "./shared";
+import { api, client, useData, refresh } from "./shared";
 import { Calendar } from "./MailCalendar";
-import { Compose, empty, type Contact, type Draft } from "./MailCompose";
+import { Compose, empty, type Draft } from "./MailCompose";
 import { addresses } from "./MailUtils";
 import { classify, type EngineSnapshot } from "../api/enginePolicy";
 
 type Message = {
   id: string;
   threadId: string;
+  unsubscribe?: string;
   date: number;
   labels: string[];
   subject: string;
@@ -32,7 +37,7 @@ type Message = {
   to: string;
   cc: string;
   body: string;
-  attachments: { id: string; name: string }[];
+  attachments: { id: string; name: string; size?: number }[];
 };
 const folders = {
   INBOX: "Inbox",
@@ -57,12 +62,7 @@ export default function Mail({ page }: { page: string }) {
   const status = useData<{ email?: string; scopes: string[] }>(
     "/google/status",
   );
-  const scope =
-    page === "Calendar"
-      ? "calendar"
-      : page === "Contacts"
-        ? "contacts"
-        : "gmail";
+  const scope = page === "Calendar" ? "calendar" : "gmail";
   if (status.isPending) return <p>Checking Google access…</p>;
   if (!status.data?.scopes.includes(scope))
     return (
@@ -109,12 +109,21 @@ function Mailbox({
       )}
       {error && <p role="alert">{error.message}</p>}
       {isPending && <p>Loading messages…</p>}
-      {page === "Contacts" ? (
-        <People write={(to) => compose({ ...empty, to })} />
+      {page === "Contacts" || page === "Relationship Graph" ? (
+        <Relationships
+          graph={page === "Relationship Graph"}
+          mail={data}
+          owner={owner}
+          google={contacts}
+          write={(to) => compose({ ...empty, to })}
+        />
       ) : page === "Smart Inbox" ? (
-        <Inbox owner={owner} data={data} compose={compose} />
+        <>
+          <Offline mail={data} />
+          <Inbox owner={owner} data={data} compose={compose} />
+        </>
       ) : (
-        <Groups data={data} subscriptions={page === "Subscription Manager"} />
+        <Groups data={data} />
       )}
       {draft && (
         <Compose
@@ -127,72 +136,31 @@ function Mailbox({
     </section>
   );
 }
-function People({ write }: { write: (to: string) => void }) {
-  const {
-    data = [],
-    error,
-    isPending,
-  } = useData<Contact[]>("/google/contacts");
-  const [q, query] = useState("");
-  const filtered = data.filter((c) =>
-    (c.name + " " + c.email).toLowerCase().includes(q.toLowerCase()),
-  );
-  return (
-    <div className="card">
-      <input
-        type="search"
-        placeholder="Find contacts"
-        aria-label="Find contacts"
-        onChange={(e) => query(e.target.value)}
-      />
-      {error ? (
-        <p role="alert">{error.message}</p>
-      ) : isPending ? (
-        <p>Fetching Google contacts…</p>
-      ) : (
-        !filtered.length && <p>No matching contacts.</p>
-      )}
-      {filtered.map((c) => (
-        <div key={c.email} className="mx-row mx-entry">
-          <strong>{c.name}</strong>
-          {c.email}
-          <button onClick={() => write(c.email)}>
-            <Send />
-            Write
-          </button>
-        </div>
-      ))}
-    </div>
-  );
+function refreshMailbox() {
+  return client.invalidateQueries({
+    predicate: ({ queryKey }) =>
+      ["/google/messages", "/engine"].includes(
+        String(queryKey[0]).split("?")[0],
+      ),
+  });
 }
-function Groups({
-  data,
-  subscriptions,
-}: {
-  data: Message[];
-  subscriptions: boolean;
-}) {
+function Groups({ data }: { data: Message[] }) {
   const groups = new Map<string, Message[]>();
   for (const m of data) {
-    if (subscriptions && classify(m.subject, m.body) !== "subscription")
-      continue;
+    if (classify(m.subject, m.body) !== "subscription") continue;
     for (const key of addresses(m.labels.includes("SENT") ? m.to : m.from))
       groups.set(key, [...(groups.get(key) || []), m]);
   }
   const archive = useMutation({
     mutationFn: (ids: string[]) =>
       api("/google/modify", { ids, remove: ["INBOX"] }),
-    onSuccess: () => {
-      void refresh();
-    },
+    onSuccess: refreshMailbox,
   });
   return (
     <div className="card">
       <p>
-        {subscriptions
-          ? "Possible newsletters detected by keyword"
-          : "Your mailbox → correspondents"}{" "}
-        · based on {data.length} recently cached messages
+        Possible newsletters detected by keyword · based on {data.length}{" "}
+        recently cached messages
       </p>
       {archive.error && <p role="alert">{archive.error.message}</p>}
       {!groups.size && <p>No matches found.</p>}
@@ -215,7 +183,7 @@ function Groups({
                   </a>
                 </p>
               ))}
-              {subscriptions && !!ids.length && (
+              {!!ids.length && (
                 <button
                   disabled={archive.isPending}
                   onClick={() => archive.mutate(ids)}
@@ -238,6 +206,13 @@ function Outbox() {
   } = useData<
     { id: string; due: number; state: string; to: string; subject: string }[]
   >("/outbox");
+  const series = useMutation({
+    mutationFn: ({ key, action }: { key: string; action: string }) =>
+      api("/google/series", { key, action }),
+    onSuccess: async () => {
+      await refresh();
+    },
+  });
   const cancel = useMutation({
     mutationFn: (id: string) => api("/outbox", { id }),
     onSuccess: () => {
@@ -247,6 +222,7 @@ function Outbox() {
   return (
     <div className="mx-reader">
       <h2>Outbox</h2>
+      {series.error && <p role="alert">{series.error.message}</p>}
       {error || cancel.error ? (
         <p role="alert">{(error || cancel.error)?.message}</p>
       ) : isPending ? (
@@ -260,6 +236,38 @@ function Outbox() {
           <p>
             {j.state} · {date(j.due)}
           </p>
+          {j.id.startsWith("series-") &&
+            ["queued", "held"].includes(j.state) && (
+              <div>
+                {[j.state === "queued" ? "pause" : "resume", "cancel"].map(
+                  (action) => (
+                    <button
+                      key={action}
+                      disabled={series.isPending}
+                      onClick={() => {
+                        if (
+                          confirm(
+                            action === "resume"
+                              ? "Resume future sends and skip missed dates?"
+                              : action === "pause"
+                                ? "Pause all pending sends in this series?"
+                                : "Cancel every pending send in this series?",
+                          )
+                        )
+                          series.mutate({ key: j.id.slice(7, 43), action });
+                      }}
+                    >
+                      {action === "resume"
+                        ? "Resume"
+                        : action === "pause"
+                          ? "Pause"
+                          : "Cancel"}{" "}
+                      series
+                    </button>
+                  ),
+                )}
+              </div>
+            )}
           {j.state === "queued" && (
             <button
               disabled={cancel.isPending}
@@ -270,6 +278,41 @@ function Outbox() {
           )}
         </div>
       ))}
+    </div>
+  );
+}
+function Unsubscribe({ message }: { message: Message }) {
+  const request = useMutation({
+    mutationFn: () =>
+      api("/google/unsubscribe", { id: message.id, to: message.unsubscribe }),
+  });
+  return (
+    <div>
+      <button
+        disabled={request.isPending || request.isSuccess}
+        onClick={() => {
+          if (
+            confirm(
+              "Send an Unsubscribe email to " +
+                message.unsubscribe +
+                "? This shares your address. Only continue if you trust this sender.",
+            )
+          )
+            request.mutate();
+        }}
+      >
+        Unsubscribe
+      </button>
+      {request.error && <p role="alert">{request.error.message}</p>}
+      {request.data && (
+        <p role="status">
+          {request.data.state === "sent"
+            ? "Request sent. The sender decides when to stop delivery."
+            : request.data.state === "queued"
+              ? "Request queued. Check Outbox."
+              : "Check Gmail Sent and Outbox before trying again."}
+        </p>
+      )}
     </div>
   );
 }
@@ -302,8 +345,47 @@ function Inbox({
   const [search, results] = useState<Message[]>();
   const [next, page] = useState<string>();
   const [submitted, submit] = useState("");
-  const messages = search || data;
-  const filtered = messages.filter(
+  const [offset, move] = useState(0);
+  const cached = useData<Message[]>(
+    offset ? "/google/messages?offset=" + offset : "/google/messages",
+  );
+  const messages = search || (offset ? cached.data || [] : data);
+  function browse(n: number) {
+    move(n);
+    check([]);
+    select("");
+  }
+  const habits = useData<{
+    enabled: boolean;
+    senders: { sender: string; count: number }[];
+  }>("/priority");
+  const learn = useMutation({
+    mutationFn: (body: object) => api("/priority", body),
+    onSuccess: async () => {
+      await habits.refetch();
+    },
+  });
+  const rank = (m: Message) =>
+    habits.data?.senders?.find((h) => h.sender === m.from?.trim().toLowerCase())
+      ?.count || 0;
+  const ranked = folder === "INBOX" && !search && habits.data?.enabled;
+  // Filter only loaded mail while typing. Gmail handles submitted queries,
+  // including advanced operators and messages outside the loaded page.
+  const term = !search && folder !== "OUTBOX" ? query.trim().toLowerCase() : "";
+  const matches = useMemo(
+    () =>
+      term
+        ? messages.filter(
+            (m) =>
+              [m.subject, m.from, m.to, m.cc, m.body].some((value) =>
+                value?.toLowerCase().includes(term),
+              ) ||
+              m.attachments?.some((a) => a.name?.toLowerCase().includes(term)),
+          )
+        : messages,
+    [term, messages],
+  );
+  const filtered = matches.filter(
     (m) =>
       !!search ||
       folder === "ALL" ||
@@ -317,6 +399,7 @@ function Inbox({
               )
             : m.labels.includes(folder)),
   );
+  if (ranked) filtered.sort((a, b) => rank(b) - rank(a));
   const selected = filtered.find((m) => m.id === id);
   const thread = selected
     ? messages
@@ -339,6 +422,7 @@ function Inbox({
     },
   });
   function navigate(f: string) {
+    move(0);
     open(f);
     select("");
     check([]);
@@ -349,10 +433,15 @@ function Inbox({
   const action = useMutation({
     mutationFn: ([path, body]: [string, object]) =>
       api("/google/" + path, body),
-    onSuccess: async () => {
+    onSuccess: async (_, [path]) => {
       check([]);
+      if (path === "labels") {
+        await labels.refetch();
+        return;
+      }
       if (search) navigate("ALL");
-      await refresh();
+      if (path === "modify") await refreshMailbox();
+      else await refresh();
     },
   });
   function modify(change: object) {
@@ -361,7 +450,7 @@ function Inbox({
       { ids: checked.length ? checked : [id], ...change },
     ]);
   }
-  function reply(m: Message, all = false) {
+  function reply(m: Message, all = false, body = "") {
     const recipients = addresses(m.labels.includes("SENT") ? m.to : m.from);
     compose({
       ...empty,
@@ -375,6 +464,7 @@ function Inbox({
             )
             .join(", ")
         : "",
+      body,
       subject: m.subject.replace(/^(?!Re:)/i, "Re: "),
       threadId: m.threadId,
     });
@@ -426,7 +516,7 @@ function Inbox({
           className="mx-row mx-search"
           onSubmit={(e) => {
             e.preventDefault();
-            find.mutate("");
+            if (query.trim()) find.mutate("");
           }}
         >
           <input
@@ -434,9 +524,20 @@ function Inbox({
             value={query}
             placeholder="Search Gmail · from:, has:attachment…"
             aria-label="Search Gmail"
-            onChange={(e) => setQuery(e.target.value)}
+            disabled={find.isPending}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              check([]);
+              select("");
+              results(undefined);
+              page(undefined);
+            }}
           />
-          <button aria-label="Search" disabled={find.isPending}>
+          <button
+            aria-label="Search"
+            title="Search all Gmail"
+            disabled={find.isPending || !query.trim()}
+          >
             <Search />
           </button>
         </form>
@@ -486,10 +587,56 @@ function Inbox({
           <>
             <div className="mx-list">
               <small>
-                {search ? "Search results" : "Recent mail"} · {filtered.length}
+                {term
+                  ? "On this page · Enter searches all Gmail"
+                  : search
+                    ? "Gmail results"
+                    : offset
+                      ? "Older mail"
+                      : "Recent mail"}{" "}
+                · {filtered.length}
               </small>
-              {!filtered.length && (
-                <p>No messages here. Search Gmail for older mail.</p>
+              {folder === "INBOX" && !search && (
+                <details>
+                  <summary>Sender priority · {ranked ? "On" : "Off"}</summary>
+                  <p>
+                    Rank each page by distinct inbox messages you click per
+                    sender. Store up to 20 message IDs per sender for 40 senders
+                    in your encrypted workspace.
+                  </p>
+                  <button
+                    disabled={learn.isPending}
+                    onClick={() =>
+                      learn.mutate({ action: ranked ? "disable" : "enable" })
+                    }
+                  >
+                    {ranked ? "Turn off and clear" : "Enable sender priority"}
+                  </button>
+                  {ranked && (
+                    <button
+                      disabled={learn.isPending}
+                      onClick={() => learn.mutate({ action: "reset" })}
+                    >
+                      Reset ranking
+                    </button>
+                  )}
+                  {learn.error && <p role="alert">{learn.error.message}</p>}
+                </details>
+              )}
+              {!search && offset > 0 && (
+                <button onClick={() => browse(offset - 150)}>Newer mail</button>
+              )}
+              {cached.error && <p role="alert">{cached.error.message}</p>}
+              {cached.isPending ? (
+                <p>Loading mail…</p>
+              ) : (
+                !filtered.length && (
+                  <p>
+                    {term
+                      ? "No matches on this page. Press Enter to search Gmail."
+                      : "No messages here. Search Gmail for older mail."}
+                  </p>
+                )
               )}
               {filtered.map((m) => (
                 <div key={m.id} className="mx-item">
@@ -507,22 +654,33 @@ function Inbox({
                   />
                   <button
                     aria-current={id === m.id}
-                    onClick={() => select(m.id)}
+                    onClick={() => {
+                      select(m.id);
+                      if (ranked) learn.mutate({ action: "open", id: m.id });
+                    }}
                   >
                     <small>
                       {new Date(m.date).toLocaleDateString()} ·{" "}
                       {m.labels.includes("STARRED") ? "★ " : ""}
                       {m.from}
+                      {ranked && rank(m) > 0 && (
+                        <span> · Opened {rank(m)} from this sender</span>
+                      )}
                     </small>
                     {m.labels.includes("UNREAD") ? (
                       <strong>{m.subject || "Untitled"}</strong>
                     ) : (
                       m.subject || "Untitled"
                     )}
-                    <small>{m.body}</small>
+                    <small>
+                      {compact(m.body.slice(0, 1000)).slice(0, 180)}
+                    </small>
                   </button>
                 </div>
               ))}
+              {!search && messages.length === 150 && (
+                <button onClick={() => browse(offset + 150)}>Older mail</button>
+              )}
               {next && (
                 <button
                   disabled={find.isPending}
@@ -532,7 +690,7 @@ function Inbox({
                 </button>
               )}
             </div>
-            <div className="mx-reader">
+            <div className="mx-reader" key={id}>
               {selected && (
                 <button onClick={() => select("")}>
                   <ArrowLeft />
@@ -565,7 +723,7 @@ function Inbox({
                     ) : (
                       selected.labels.includes("INBOX") && (
                         <select
-                          aria-label="Snooze in MailOS"
+                          aria-label="Snooze in Mailora"
                           value=""
                           disabled={snooze.isPending}
                           onChange={(e) =>
@@ -575,7 +733,7 @@ function Inbox({
                           }
                         >
                           <option value="" disabled>
-                            Snooze in MailOS
+                            Snooze in Mailora
                           </option>
                           <option value="1">1 hour</option>
                           <option value="24">1 day</option>
@@ -651,22 +809,23 @@ function Inbox({
                   <small>
                     {date(m.date)} · {classify(m.subject, m.body)}
                   </small>
-                  <div className="mx-body">{m.body || "No readable text."}</div>
+                  {m.unsubscribe && <Unsubscribe message={m} />}
+                  <MailBody body={m.body} />
+                  {m.body && (
+                    <MessageHelp
+                      sender={m.labels.includes("SENT") ? m.to : m.from}
+                      key={m.id}
+                      body={compact(m.body)}
+                      subject={m.subject}
+                      draft={(text) => reply(m, false, text)}
+                    />
+                  )}
                   {m.attachments.map((a) => (
-                    <p key={a.id}>
-                      <a
-                        download={a.name}
-                        href={
-                          "/api/google/attachment/" +
-                          encodeURIComponent(m.id) +
-                          "/" +
-                          encodeURIComponent(a.id)
-                        }
-                      >
-                        <Paperclip />
-                        {a.name}
-                      </a>
-                    </p>
+                    <Attachment
+                      key={m.id + "-" + a.id}
+                      message={m.id}
+                      file={a}
+                    />
                   ))}
                   <div className="mx-row">
                     <button onClick={() => reply(m)}>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Activity, ArrowUpRight, History } from "lucide-react";
 import type { EngineSnapshot } from "../api/enginePolicy";
 import "./WorkHistory.css";
+import { report, csv, dayKey } from "./reports/report";
 
 export function Source({ id }: { id?: string }) {
   return id ? (
@@ -44,16 +45,77 @@ function Distribution({ title, values }: { title: string; values: string[] }) {
   );
 }
 
-export function Analytics({ data }: { data: EngineSnapshot }) {
+export function Analytics({ data: source }: { data: EngineSnapshot }) {
+  const [start, from] = useState(""),
+    [end, to] = useState("");
+  const invalid = !!start && !!end && start > end;
+  const data = report(source, start, end);
+  function download() {
+    const url = URL.createObjectURL(
+      new Blob([csv(data)], { type: "text/csv;charset=utf-8" }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "mailora-report.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   const inbox = data.activity.filter((e) => e.agent === "Inbox");
   const resolved = data.stats.approvals + data.stats.rejections;
   const workflows = data.items.filter((i) => i.kind === "workflow");
   const tasks = data.items.filter((i) => i.kind === "task");
   return (
     <div className="wk-stack">
+      <section className="card wk-stack">
+        <h2>Activity report</h2>
+        <div className="wk-tools">
+          <label>
+            From{" "}
+            <input
+              type="date"
+              value={start}
+              onChange={(e) => from(e.target.value)}
+            />
+          </label>
+          <label>
+            Through{" "}
+            <input
+              type="date"
+              value={end}
+              onChange={(e) => to(e.target.value)}
+            />
+          </label>
+          <button
+            onClick={() => {
+              from("");
+              to("");
+            }}
+          >
+            Reset dates
+          </button>
+          <button
+            className="btn"
+            disabled={invalid || !(data.items.length + data.activity.length)}
+            onClick={download}
+          >
+            Download CSV
+          </button>
+        </div>
+        {invalid && (
+          <p role="alert">Choose an end date on or after the start date.</p>
+        )}
+        <p>
+          Local dates use event time and record creation time. Export includes
+          categories and outcomes only.{" "}
+          {start || end
+            ? "All-time job totals are hidden while filtering."
+            : "Job counts include all retained jobs."}
+        </p>
+      </section>
       <p>
         Based on {data.items.length} recent records and {data.activity.length}{" "}
-        logged events. Job counts include all retained jobs.
+        logged events.
       </p>
       <div className="wk-totals">
         <div className="card">
@@ -88,6 +150,10 @@ export function Analytics({ data }: { data: EngineSnapshot }) {
         ))}
       </div>
       <div className="wk-charts">
+        <Distribution
+          title="Events by day"
+          values={data.activity.map((e) => dayKey(e.at))}
+        />
         <Distribution
           title="Inbox categories"
           values={inbox.map((e) => e.action)}

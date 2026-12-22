@@ -1,3 +1,4 @@
+import { checkReply } from "./google";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -24,6 +25,7 @@ const create = z.object({
   kind: z.enum(["task", "workflow", "rule"]),
   title,
   detail: detail.default(""),
+  sequence: z.array(title).min(2).max(10).optional(),
   due: due.nullable().default(null),
 });
 const change = z.object({
@@ -60,7 +62,10 @@ export function transition(
       ...item,
       title: input.title ?? item.title,
       detail: input.detail ?? item.detail,
-      due: due === undefined ? item.due : due,
+      due:
+        due === undefined || (item.replyThread && due === null)
+          ? item.due
+          : due,
     };
   if (
     action === "snooze" &&
@@ -70,7 +75,8 @@ export function transition(
   )
     return { ...item, state: "snoozed", due };
   if (item.state === "review") {
-    if (action === "approve") return { ...item, state: "active", kind: "task" };
+    if (action === "approve")
+      return { ...item, replyThread: undefined, state: "active", kind: "task" };
     if (action === "reject" || action === "dismiss")
       return { ...item, state: action === "reject" ? "rejected" : "dismissed" };
   }
@@ -116,7 +122,9 @@ async function save(env: Env, item: Item, action: string, previous?: string) {
   // A secondary index keeps reminders and rules runnable after they leave the recent feed.
   const indexBucket =
     item.state === "snoozed" ||
-    (item.state === "active" && item.kind === "workflow" && item.due)
+    (item.state === "active" &&
+      (item.kind === "workflow" || item.replyThread) &&
+      item.due)
       ? "timers"
       : item.state === "active" && item.kind === "rule"
         ? "rules"
@@ -148,7 +156,10 @@ async function save(env: Env, item: Item, action: string, previous?: string) {
   if (!result.meta.changes) conflict();
   await (
     await record(env, {
-      agent: action === "wake" ? "Scheduler" : "Owner",
+      agent:
+        action === "wake" || action === "reply received"
+          ? "Scheduler"
+          : "Owner",
       action,
       result: item.state,
       reason: item.kind + " • " + item.id,
@@ -172,6 +183,7 @@ app.post("/engine", async (c) => {
     await save(c.env, next, body.action, old);
     return c.json(next);
   }
+  if (body.sequence && (body.kind !== "workflow" || !body.due)) conflict();
   const item: Item = {
     ...body,
     id: crypto.randomUUID(),
@@ -235,6 +247,37 @@ async function wake(env: Env, item: Pick<Item, "id">) {
   if (!old) return;
   const latest = await open<Item>(env, "items", item.id, old);
   if (!latest.due || latest.due > Date.now()) return;
+  if (latest.replyThread && latest.source) {
+    let status;
+    try {
+      status = await checkReply(env, latest.replyThread, latest.source);
+    } catch {
+      // Retry later without blocking other due timers when Google is offline.
+      await env.DB.prepare(
+        "UPDATE records SET at=? WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+      )
+        .bind(Date.now() + 1800000, latest.id, latest.id, old)
+        .run();
+      return;
+    }
+    const answered = status === "answered";
+    await save(
+      env,
+      {
+        ...latest,
+        kind: answered ? "task" : "attention",
+        state: answered ? "completed" : "review",
+        detail: answered
+          ? "Reply received in Gmail."
+          : status === "unknown"
+            ? "Could not verify the sent message. Check Gmail before following up."
+            : "No reply found in this Gmail thread. Review before following up.",
+      },
+      answered ? "reply received" : "wake",
+      old,
+    );
+    return;
+  }
   if (latest.state === "snoozed")
     await save(
       env,
@@ -243,18 +286,26 @@ async function wake(env: Env, item: Pick<Item, "id">) {
       old,
     );
   else if (latest.state === "active" && latest.kind === "workflow") {
+    const step = latest.step || 0,
+      more = !!latest.sequence && step + 1 < latest.sequence.length;
+    const nextDue = Date.now() + 86400000;
     const proposal: Item = {
       ...latest,
-      id: "next-" + item.id,
+      sequence: undefined,
+      step: undefined,
+      id: "next-" + item.id + "-" + step,
       kind: "attention",
       state: "review",
-      title: latest.detail.slice(0, 200) || latest.title,
+      title:
+        latest.sequence?.[step] || latest.detail.slice(0, 200) || latest.title,
       detail: "Workflow due • " + latest.title,
       created: Date.now(),
     };
     const completed = await seal(env, "items", item.id, {
       ...latest,
-      state: "completed",
+      step: step + 1,
+      state: more ? "active" : "completed",
+      due: more ? nextDue : latest.due,
     });
     const results = await env.DB.batch([
       env.DB.prepare(
@@ -269,15 +320,19 @@ async function wake(env: Env, item: Pick<Item, "id">) {
         item.id,
         completed,
       ),
-      env.DB.prepare(
-        "DELETE FROM records WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
-      ).bind(item.id, item.id, completed),
+      more
+        ? env.DB.prepare(
+            "UPDATE records SET at=? WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+          ).bind(nextDue, item.id, item.id, completed)
+        : env.DB.prepare(
+            "DELETE FROM records WHERE bucket='timers' AND id=? AND EXISTS(SELECT 1 FROM records WHERE bucket='items' AND id=? AND value=?)",
+          ).bind(item.id, item.id, completed),
     ]);
     if (results[0].meta.changes)
       await (
         await record(env, {
           agent: "Scheduler",
-          action: "workflow",
+          action: "workflow step " + (step + 1),
           reason: item.id,
           result: "review",
           at: Date.now(),
@@ -297,11 +352,31 @@ export async function tick(env: Env) {
   )
     .bind(now)
     .all<{ id: string }>();
-  for (const item of dueItems.results) await wake(env, item);
+  for (const item of dueItems.results) {
+    try {
+      await wake(env, item);
+    } catch {
+      // The encrypted item remains the source of truth. Only defer a still-due timer.
+      await env.DB.prepare(
+        "UPDATE records SET at=? WHERE bucket='timers' AND id=? AND at<=?",
+      )
+        .bind(now + 900000, item.id, now)
+        .run();
+      await (
+        await record(env, {
+          agent: "Scheduler",
+          action: "Retry in 15 minutes",
+          reason: item.id,
+          result: "deferred",
+          at: now,
+        })
+      ).run();
+    }
+  }
   // Create claims from the cache without decrypting or duplicating the message body.
   await env.DB.prepare(
     `INSERT OR IGNORE INTO engine_jobs(id,owner,kind,priority,state,due,created,updated)
- SELECT 'mail-'||id,?,'triage',5,'queued',?,?,? FROM records WHERE bucket='messages' AND NOT EXISTS
+ SELECT 'mail-'||id,?,'triage',5,'queued',?,?,? FROM records WHERE bucket='messages' AND at>0 AND NOT EXISTS
  (SELECT 1 FROM engine_jobs j WHERE j.id='mail-'||records.id) ORDER BY at DESC LIMIT 10`,
   )
     .bind(owner, now, now, now)

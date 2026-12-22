@@ -1,3 +1,8 @@
+import type { ContactRecord } from "../api/relationships";
+import { useQuery } from "@tanstack/react-query";
+import { FormattedEditor } from "./FormattedEditor";
+import { asHTML } from "../formattedMail";
+import type { ReplyStyle } from "../replyStyle";
 import { useEffect, useState, useRef } from "react";
 import { Send } from "lucide-react";
 import { api, refresh, useData } from "./shared";
@@ -8,15 +13,33 @@ export type Draft = {
   bcc: string;
   subject: string;
   body: string;
+  html?: string;
   threadId?: string;
 };
 export const empty: Draft = { to: "", cc: "", bcc: "", subject: "", body: "" };
 export type Contact = { name: string; email: string };
-function Suggestions() {
-  const contacts = useData<Contact[]>("/google/contacts");
+function Suggestions({ google }: { google: boolean }) {
+  const contacts = useQuery({
+    queryKey: ["/google/contacts"],
+    queryFn: () => api<Contact[]>("/google/contacts"),
+    enabled: google,
+    refetchInterval: false,
+    staleTime: 300000,
+  });
+  const saved = useQuery({
+    queryKey: ["/relationships"],
+    queryFn: () => api<ContactRecord[]>("/relationships"),
+    refetchInterval: false,
+  });
+  const options = new Map(
+    (google ? contacts.data || [] : []).map((c) => [c.email.toLowerCase(), c]),
+  );
+  for (const c of saved.data || [])
+    if (c.profile)
+      options.set(c.email, { name: c.profile.name, email: c.email });
   return (
     <datalist id="recipients">
-      {contacts.data?.map((c) => (
+      {[...options.values()].map((c) => (
         <option key={c.email} value={c.email}>
           {c.name}
         </option>
@@ -46,7 +69,11 @@ export function Compose({
   close: () => void;
   notify: (text: string) => void;
 }) {
+  const account = useData("/session").data;
   const [draft, set] = useState(initial);
+  const style = useData<ReplyStyle>("/reply-style");
+  const [days, chooseDays] = useState<number>();
+  const remindDays = days ?? style.data?.days ?? 0;
   const signature = useData<{ text: string }>("/signature");
   const [editingSignature, editSignature] = useState<string>();
   const [updating, update] = useState(false);
@@ -56,12 +83,16 @@ export function Compose({
   const [error, setError] = useState("");
   const draftId = useRef<string | undefined>(undefined);
   const key = useRef(crypto.randomUUID());
+  const [repeat, interval] = useState(0),
+    [copies, total] = useState(2);
   const [delay, setDelay] = useState("0");
   const [when, schedule] = useState("");
+  const tooLong =
+    draft.body.length > 100000 || (draft.html?.length || 0) > 200000;
   const saving = useRef(false);
   const revision = useRef(0);
   async function save() {
-    if (saving.current) return;
+    if (saving.current || tooLong) return;
     saving.current = true;
     const current = revision.current;
     setStatus("Saving…");
@@ -104,6 +135,7 @@ export function Compose({
         }}
         onSubmit={async (e) => {
           e.preventDefault();
+          if (tooLong) return;
           if (saving.current) {
             setError("Draft save in progress. Try again shortly.");
             return;
@@ -113,7 +145,7 @@ export function Compose({
             : Number(delay)
               ? Date.now() + Number(delay) * 60000
               : undefined;
-          if (due && due <= Date.now()) {
+          if ((repeat && !due) || (due && due <= Date.now())) {
             setError("Select a future time.");
             return;
           }
@@ -123,9 +155,21 @@ export function Compose({
                 due
                   ? "Queue for delivery from " + new Date(due).toLocaleString()
                   : "Send now?",
+                repeat
+                  ? copies +
+                    " sends, every " +
+                    repeat * 24 +
+                    " hours. Last send " +
+                    new Date(
+                      due! + (copies - 1) * repeat * 86400000,
+                    ).toLocaleString()
+                  : "",
                 draft.to,
                 draft.cc,
                 draft.bcc,
+                remindDays
+                  ? "Remind me after " + remindDays + " day(s) without a reply."
+                  : "",
               ]
                 .filter(Boolean)
                 .join("\n"),
@@ -137,6 +181,8 @@ export function Compose({
             const { state } = await api("/google/send", {
               ...draft,
               key: key.current,
+              repeat: repeat ? { days: repeat, count: copies } : undefined,
+              remindDays,
               due,
               attachments: await Promise.all(files.map(encode)),
             });
@@ -163,7 +209,10 @@ export function Compose({
           }
         }}
       >
-        {contacts && <Suggestions />}
+        {account?.email && (
+          <small className="break-all">From {account.email}</small>
+        )}
+        <Suggestions google={contacts} />
         {(["to", "cc", "bcc", "subject"] as const).map((k) => (
           <label key={k}>
             {k === "subject" ? "Subject" : k.toUpperCase()}
@@ -178,14 +227,43 @@ export function Compose({
             />
           </label>
         ))}
-        <textarea
-          aria-label="Message"
-          rows={7}
-          maxLength={100000}
-          value={draft.body}
-          placeholder="Write a message…"
-          onChange={(e) => set({ ...draft, body: e.target.value })}
-        />
+        {draft.html !== undefined ? (
+          <FormattedEditor
+            html={draft.html}
+            update={(body, html) => {
+              set({ ...draft, body, html });
+              revision.current++;
+              setStatus("");
+            }}
+            plain={() => {
+              set({ ...draft, html: undefined });
+              revision.current++;
+              setStatus("");
+            }}
+          />
+        ) : (
+          <>
+            <div className="mx-row">
+              <button
+                type="button"
+                onClick={() => set({ ...draft, html: asHTML(draft.body) })}
+              >
+                Format text
+              </button>
+            </div>
+            <textarea
+              aria-label="Message"
+              rows={7}
+              maxLength={100000}
+              value={draft.body}
+              placeholder="Write a message…"
+              onChange={(e) => set({ ...draft, body: e.target.value })}
+            />
+          </>
+        )}
+        {tooLong && (
+          <p role="alert">Shorten the message before saving or sending.</p>
+        )}
         <details>
           <summary>Signature</summary>
           <label>
@@ -227,6 +305,18 @@ export function Compose({
               onClick={() => {
                 set({
                   ...draft,
+                  html:
+                    draft.html === undefined
+                      ? undefined
+                      : draft.html +
+                        asHTML(
+                          "\n\n-- \n" +
+                            (
+                              editingSignature ??
+                              signature.data?.text ??
+                              ""
+                            ).trim(),
+                        ),
                   body:
                     draft.body +
                     "\n\n-- \n" +
@@ -282,22 +372,74 @@ export function Compose({
             />
           </label>
         </div>
+        <label>
+          Repeat scheduled delivery
+          <select
+            value={repeat}
+            onChange={(e) => interval(Number(e.target.value))}
+          >
+            <option value={0}>Once</option>
+            <option value={1}>Every 24 hours</option>
+            <option value={7}>Every 7 days</option>
+            <option value={14}>Every 14 days</option>
+          </select>
+        </label>
+        {!!repeat && (
+          <label>
+            Total sends including the first (2–12){" "}
+            <input
+              type="number"
+              required
+              min={2}
+              max={12}
+              value={copies || ""}
+              onChange={(e) => total(Number(e.target.value))}
+            />{" "}
+            Choose a future start. Fixed intervals continue even after replies.
+            Pause or cancel in Outbox.
+          </label>
+        )}
+        <label>
+          Remind me if no reply
+          <select
+            disabled={busy}
+            value={remindDays}
+            onChange={(e) => chooseDays(Number(e.target.value))}
+          >
+            {[0, 1, 2, 3, 5, 7, 14].map((n) => (
+              <option key={n} value={n}>
+                {n ? "After " + n + (n === 1 ? " day" : " days") : "Off"}
+              </option>
+            ))}
+          </select>
+        </label>
+        {remindDays > 0 && (
+          <small>
+            After sending, track this thread in Tasks. If nobody replies, look
+            in Attention Center after the next check. Mailora will never send a
+            follow-up for you.
+          </small>
+        )}
         <small>
           {status || "Autosaves to Gmail with a recipient and text."}
         </small>
         {(when || !!Number(delay)) && (
           <small>
-            Cloud dispatch checks every 15 minutes. Delivery can be later than
-            requested. Cancel in Outbox before processing starts.
+            Delivery is checked during background sync. Delivery can be later
+            than requested. Cancel in Outbox before processing starts.
           </small>
         )}
         {error && <p role="alert">{error}</p>}
         <div className="mx-row">
-          <button className="btn primary" disabled={busy}>
+          <button className="btn primary" disabled={busy || tooLong}>
             <Send />
             {when || Number(delay) ? "Queue delivery" : "Send"}
           </button>
-          <button type="button" disabled={busy || !draft.to} onClick={save}>
+          <button
+            type="button"
+            disabled={busy || !draft.to || tooLong}
+            onClick={save}
+          >
             Save draft
           </button>
         </div>

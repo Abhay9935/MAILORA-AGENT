@@ -37,6 +37,13 @@ test("untrusted markup stays inert while viewing and replying to mail", async ({
   await page.getByText("Review fixture", { exact: false }).first().click();
   await expect(page.locator(".mx-body")).toHaveText(unsafe);
   await expect(page.locator(".mx-body img")).toHaveCount(0);
+  await page.getByRole("button", { name: "Summarize", exact: true }).click();
+  await expect(
+    page.getByText(/Key lines from the email|On-device AI ·/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Suggest reply" }).click();
+  await expect(page.getByRole("button", { name: "Edit reply" })).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click();
   await page.getByRole("button", { name: "Reply", exact: true }).click();
   await expect(
     page.getByRole("dialog").locator("input[type=email][required]"),
@@ -45,5 +52,215 @@ test("untrusted markup stays inert while viewing and replying to mail", async ({
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
+  ).toBe(true);
+});
+
+test("formats notification text, hides tracking strings, keeps a source view and saves reminders", async ({
+  page,
+}) => {
+  const long = "https://links.example.org/path?tracking=" + "q".repeat(220);
+  const body =
+    "<!-- internal bot metadata -->\n> ## Draft review\n> - **Check** `tasks`\n\nAccept:" +
+    long +
+    '\n\n<strong title="a">Next</strong>\n\n![pixel](https://example.invalid/pixel)';
+  const msg = {
+    id: "f",
+    threadId: "f",
+    from: "Test <test@example.org>",
+    to: "me@example.org",
+    cc: "",
+    body,
+    subject: "Notification",
+    date: Date.now(),
+    labels: ["INBOX"],
+    attachments: [],
+  };
+  await page.route("**/api/google/**", (r) =>
+    r.fulfill({
+      json: r.request().url().endsWith("status")
+        ? { email: msg.to, scopes: ["gmail"] }
+        : r.request().url().endsWith("messages")
+          ? [msg]
+          : [],
+    }),
+  );
+  await page.goto("/#Smart%20Inbox");
+  await page
+    .getByLabel("Owner password", { exact: true })
+    .fill(process.env.TEST_PASSWORD!);
+  await page.getByText("Unlock workspace", { exact: true }).click();
+  await page.locator(".mx-item button").first().click();
+  const view = page.locator(".mx-body");
+  await expect(view.locator("blockquote h2")).toHaveText("Draft review");
+  await expect(view.locator("code")).toHaveText("tasks");
+  await expect(view.locator("a")).toHaveAttribute("href", long);
+  await expect(view).not.toContainText("tracking=");
+  await expect(view).not.toContainText("internal bot");
+  await expect(view.locator("img")).toHaveCount(0);
+  await page.getByText("Show original text").click();
+  await expect(view).toContainText("internal bot");
+  await page.getByRole("button", { name: "Follow up", exact: true }).click();
+  await page.getByLabel("Remind me on").fill("2090-06-07T14:00");
+  await page.getByText("Save task", { exact: true }).click();
+  await expect(page.getByText("Saved in Tasks.")).toBeVisible();
+});
+
+test("saves reply style, prepares a personalized reply and lets the user override the timer", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "LanguageModel", { value: undefined }),
+  );
+  const msg = {
+    id: "m",
+    threadId: "t",
+    from: "Ravi Shah <ravi@example.org>",
+    to: "me@example.org",
+    cc: "",
+    labels: ["INBOX"],
+    date: Date.now(),
+    subject: "Team meeting",
+    body: "Can we meet tomorrow?",
+    attachments: [],
+  };
+  let send: any = null;
+  await page.route("**/api/google/**", (r) => {
+    const path = new URL(r.request().url()).pathname.split("/").pop();
+    if (path === "send") send = r.request().postDataJSON();
+    return r.fulfill({
+      json:
+        path === "status"
+          ? { email: msg.to, scopes: ["gmail"] }
+          : path === "messages"
+            ? [msg]
+            : path === "send"
+              ? { state: "sent" }
+              : path === "draft"
+                ? { id: "draft" }
+                : [],
+    });
+  });
+  await page.goto("/#AI%20Memory");
+  await page
+    .getByLabel("Owner password", { exact: true })
+    .fill(process.env.TEST_PASSWORD!);
+  await page.getByText("Unlock workspace", { exact: true }).click();
+  await page.getByLabel("Greeting", { exact: true }).fill("Dear");
+  await page.getByLabel("Sign-off", { exact: true }).fill("Regards");
+  await page.getByLabel("Your name", { exact: true }).fill("Alex");
+  await page.getByLabel("Default reminder").selectOption("2");
+  await page.getByText("Save reply preferences").click();
+  await expect(page.getByText("Reply preferences saved.")).toBeVisible();
+  await page.goto("/#Smart%20Inbox");
+  await page.locator(".mx-item button").first().click();
+  await page.getByRole("button", { name: "Suggest reply" }).click();
+  await page.getByRole("button", { name: "Edit reply" }).click();
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
+    /^Dear Ravi,.*Regards,\nAlex$/s,
+  );
+  await expect(page.getByLabel("Remind me if no reply")).toHaveValue("2");
+  expect(send).toBeNull();
+  await page.getByLabel("Remind me if no reply").selectOption("5");
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => send?.remindDays).toBe(5);
+});
+
+test("previews a PDF only on request and extracts key lines on the device", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "LanguageModel", { value: undefined }),
+  );
+  const msg = {
+    id: "attachment",
+    threadId: "t",
+    from: "Demo <test@example.org>",
+    to: "me@example.org",
+    cc: "",
+    labels: ["INBOX"],
+    date: Date.now(),
+    subject: "Agenda",
+    body: "See attached.",
+    attachments: [{ id: "p", name: "agenda.pdf", size: 1500 }],
+  };
+  let reads = 0;
+  await page.route("**/api/google/**", (r) => {
+    const path = new URL(r.request().url()).pathname.split("/").pop();
+    if (path === "p") {
+      reads++;
+      return r.fulfill({
+        path: "tests/fixtures/agenda.pdf",
+        contentType: "application/octet-stream",
+      });
+    }
+    return r.fulfill({
+      json:
+        path === "status"
+          ? { email: msg.to, scopes: ["gmail"] }
+          : path === "messages"
+            ? [msg]
+            : [],
+    });
+  });
+  await page.goto("/#Smart%20Inbox");
+  await page
+    .getByLabel("Owner password", { exact: true })
+    .fill(process.env.TEST_PASSWORD!);
+  await page.getByText("Unlock workspace", { exact: true }).click();
+  await page.locator(".mx-item button").first().click();
+  await expect(page.getByText("agenda.pdf")).toBeVisible();
+  expect(reads).toBe(0);
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.locator("pre")).toContainText("review the outline");
+  await page.getByRole("button", { name: "Summarize attachment" }).click();
+  await expect(page.getByText(/Key lines from the preview/)).toContainText(
+    "Monday",
+  );
+  await page.getByText("Close preview").click();
+  await expect(page.locator("pre")).toHaveCount(0);
+  expect(reads).toBe(1);
+});
+
+test("formats text, previews and saves a formatted draft on mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let saved: any;
+  await page.route("**/api/google/**", (route) => {
+    const path = new URL(route.request().url()).pathname.split("/").pop();
+    if (path === "draft") saved = route.request().postDataJSON();
+    return route.fulfill({
+      json:
+        path === "status"
+          ? { email: "me@example.org", scopes: ["gmail"] }
+          : path === "draft"
+            ? { id: "sample" }
+            : [],
+    });
+  });
+  await page.goto("/#Smart%20Inbox");
+  await page
+    .getByLabel("Owner password", { exact: true })
+    .fill(process.env.TEST_PASSWORD!);
+  await page.getByText("Unlock workspace", { exact: true }).click();
+  await page.getByRole("button", { name: "Compose", exact: true }).click();
+  await page.getByLabel("TO", { exact: true }).fill("test@example.org");
+  await page.getByLabel("Message", { exact: true }).fill("Hello");
+  await page.getByText("Format text", { exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "Formatted message" });
+  await editor.selectText();
+  await page.getByRole("button", { name: "Bold", exact: true }).click();
+  await page.getByText("Preview message").click();
+  await expect(page.locator('[aria-label="Message preview"] b')).toHaveText(
+    "Hello",
+  );
+  await page.getByText("Save draft", { exact: true }).click();
+  await expect.poll(() => saved?.html).toContain("<b>Hello</b>");
+  expect(saved.body).toBe("Hello");
+  expect(
+    await page
+      .getByRole("dialog", { name: "Compose message" })
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
   ).toBe(true);
 });

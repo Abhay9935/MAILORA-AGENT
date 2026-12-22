@@ -2,7 +2,7 @@
 
 **Your inbox. Managed autonomously.**
 
-Single-owner development release for Gmail. The app runs locally with Cloudflare’s Worker runtime and D1. It starts with no messages, manual review and cloud inference disabled. Live deployment, real accounts and AI inference still require validation. See [coverage and gaps](FEATURES.md) before connecting private data.
+Open signup Gmail beta. Start with the [tester guide](docs/testers.md) for login, Gmail and background sync. The app runs locally with Cloudflare’s Worker runtime and D1. It starts with no messages, manual review and cloud inference disabled. Verify each real mailbox after consent. See [coverage and gaps](FEATURES.md) before connecting private data.
 
 ![MailOS command center before connection](docs/screens/dashboard.png)
 

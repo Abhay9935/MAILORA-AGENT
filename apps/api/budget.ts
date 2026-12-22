@@ -31,8 +31,8 @@ export async function usage(env: Env) {
 // D1 first() discards metadata. Use all() to collect the same row and its cost.
 export function meter(env: Env) {
   const db = env.DB;
-  let reads = 0,
-    writes = 0,
+  let reads = env.selectionCost?.reads || 0,
+    writes = env.selectionCost?.writes || 0,
     bytes = 0;
   function count<T extends D1Result>(result: T) {
     reads += result.meta.rows_read || 0;
@@ -81,4 +81,21 @@ export function meter(env: Env) {
         .run();
     },
   };
+}
+
+// Leave room for foreground actions on busy days. The existing scheduler
+// still visits the oldest due mailbox first and always gets its first slot.
+export function backgroundSlots({
+  requests,
+  runs,
+  writes,
+}: {
+  requests: number;
+  runs: number;
+  writes: number;
+}) {
+  const used = writes + requests + runs;
+  if (used >= 48000) return 1;
+  if (requests >= 12000 || used >= 32000) return 2;
+  return 3;
 }

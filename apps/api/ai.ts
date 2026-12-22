@@ -1,12 +1,16 @@
+import { defaults as replyDefaults, tones, inferStyle } from "../replyStyle";
+import { searchMail } from "./google";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import {
+  del,
   type Env,
   type ContextEnv,
   audit,
   open,
   seal,
+  put,
   get,
   list,
 } from "./shared";
@@ -122,6 +126,22 @@ app.get("/ai", async (c) => {
     limit: daily,
     jobs,
   });
+});
+app.post("/ai/context", async (c) => {
+  const { question, gmailQuery } = z
+    .object({
+      question: z.string().trim().min(1).max(1200),
+      gmailQuery: z.string().trim().max(500).optional(),
+    })
+    .parse(await c.req.json());
+  const records = gmailQuery
+    ? (await searchMail(c.env, gmailQuery, undefined, true)).messages
+    : await list<Message>(c.env, "messages", 100);
+  const evidence = retrieve(question, records);
+  const preferences = (await list<{ text: string }>(c.env, "memory", 8)).map(
+    (m) => m.text.slice(0, 180),
+  );
+  return c.json({ evidence, preferences, paused: !!(await paused(c.env)) });
 });
 app.post("/ai/ask", async (c) => {
   const env = c.env;
@@ -294,3 +314,78 @@ app.post("/companion/result", async (c) => {
 });
 export { clean as cleanupAI };
 export default app;
+
+const phrase = z
+  .string()
+  .trim()
+  .max(60)
+  .regex(/^[^\r\n]*$/);
+app.get("/reply-style", async (c) =>
+  c.json((await get(c.env, "settings", "reply-style")) || replyDefaults),
+);
+app.post("/reply-style", async (c) => {
+  const style = z
+    .object({
+      tone: z.enum(tones),
+      greeting: phrase,
+      closing: phrase,
+      name: phrase,
+      days: z
+        .number()
+        .int()
+        .refine((d) => [0, 1, 2, 3, 5, 7, 14].includes(d)),
+    })
+    .parse(await c.req.json());
+  await put(c.env, "settings", "reply-style", style);
+  return c.json(style);
+});
+app.post("/reply-style/suggest", async (c) => {
+  return c.json(await suggestion(c.env));
+});
+async function suggestion(env: Env) {
+  const sent = (await list<Message>(env, "messages", 100))
+    .filter(
+      (m) =>
+        m.labels.includes("SENT") &&
+        !m.labels.some((l) => ["DRAFT", "TRASH", "SPAM"].includes(l)),
+    )
+    .sort((a, b) => b.date - a.date)
+    .slice(0, 20);
+  return inferStyle(sent.map((m) => m.body.slice(0, 5000)));
+}
+app.get("/style-learning", async (c) =>
+  c.json((await get(c.env, "google", "styleLearning")) || {}),
+);
+app.post("/style-learning", async (c) => {
+  const { enabled } = z
+    .object({ enabled: z.boolean() })
+    .parse(await c.req.json());
+  if (enabled)
+    await put(c.env, "google", "styleLearning", { enabled, next: 0 });
+  else await del(c.env, "google", "styleLearning");
+  return c.json({ ok: true });
+});
+export async function learnStyle(env: Env) {
+  const previous = await env.DB.prepare(
+    "SELECT value FROM records WHERE bucket='google' AND id='styleLearning'",
+  ).first<string>("value");
+  if (!previous) return;
+  const state = await open<{ next: number }>(
+    env,
+    "google",
+    "styleLearning",
+    previous,
+  );
+  if (state.next > Date.now()) return;
+  const data = await suggestion(env);
+  const value = await seal(env, "google", "styleLearning", {
+    enabled: true,
+    next: Date.now() + 86400000,
+    suggestion: data,
+  });
+  await env.DB.prepare(
+    "UPDATE records SET value=?,at=? WHERE bucket='google' AND id='styleLearning' AND value=?",
+  )
+    .bind(value, Date.now(), previous)
+    .run();
+}

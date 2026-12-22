@@ -20,6 +20,9 @@ export type Item = {
     | "cancelled"
     | "dismissed"
     | "rejected";
+  replyThread?: string;
+  sequence?: string[];
+  step?: number;
   source?: string;
   created: number;
 };
