@@ -387,7 +387,10 @@ export default function Home({ page }: { page: string }) {
     s = settings.data,
     sys = status.data,
     e = engine.data;
-  if (!g || !e || !a || !s || !sys) return <p>Loading account…</p>;
+  if (!g || !e || !a || !s || !sys)
+    return (
+      <p>Opening your workspace. If this takes too long, refresh the page.</p>
+    );
   const count = (kind: string) =>
     e.items.filter((i) => i.kind === kind && i.state === "active").length;
   const health = (

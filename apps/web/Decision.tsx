@@ -42,6 +42,10 @@ export function Decision({
     name: f.name,
     rows: facts(previews[m.id + ":" + f.id] || ""),
   }));
+  const unreadable =
+    /-----BEGIN PGP MESSAGE-----|^Content-Type: application\/pkcs7-mime/i.test(
+      m.body,
+    );
   const active =
     asks(m).length > 0 ||
     fileRows.some((f) =>
@@ -75,7 +79,7 @@ export function Decision({
         {single ? "Selected message" : "Latest"} · {m.subject || "No subject"}
       </strong>
       <Proof m={m} />
-      {!rows.length ? (
+      {unreadable || !rows.length ? (
         <p>
           No readable message text. Check the original or preview a file, then
           try again.

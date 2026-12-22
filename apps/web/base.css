@@ -300,3 +300,7 @@ footer {
     font-size: 22px;
   }
 }
+
+:root.light [role="alert"] {
+  color: #a42b42;
+}

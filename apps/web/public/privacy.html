@@ -54,10 +54,8 @@
       </p>
       <p>
         During this test, the personal inbox assistant uses rules and optional
-        on-device AI. On-device answers use up to five matching excerpts and
-        saved preferences. Browser model setup may download model files. Cloud
-        AI is disabled. Mailora does not use your email for advertising or to
-        train general AI models. The admin workspace can separately pair a
+        on-device AI. On-device answers can use up to five matching excerpts. The browser keeps extracted lines, priority reasons and thread summaries in memory while you use Mailora. Supported attachment previews contribute only after you open them. A ready language model can select an excerpt or a tone. Otherwise, rules and editable templates are available. We test these features with synthetic examples. Browser model setup may download model files. Cloud
+        AI is disabled. Mailora does not sell your data, display ads or train AI models on your email. The admin workspace can separately pair a
         trusted local companion for its own data.
       </p>
       <p>
@@ -68,6 +66,9 @@
           >Google API Services User Data Policy</a
         >, including the Limited Use requirements.
       </p>
+      <h2>Contact memory and reply style</h2>
+      <p>You can attach a source message to your own contact notes. Recent interactions, possible promises and suggested priorities come from cached messages and tasks. Suggestions can be wrong. Only you save a contact note. Edit or remove it in Contacts. You can track or dismiss a possible promise without changing Gmail. A dismissal saves a closed task.</p>
+      <p>In a reply you can request a style suggestion from your edited text or up to 20 recent cached sent messages to one recipient. Saving stores the address, tone, greeting and sign-off encrypted in your workspace. View, edit or delete them under AI Memory. Disconnecting Google removes these contact styles. General preferences, contact notes, cached messages, decision logs and tasks remain until removed or erased.</p>
       <h2>Optional features</h2>
       <p>
         You can sign in to more than one Google account in the same browser.
@@ -96,7 +97,8 @@
       <p>
         You can enable automatic replies for up to five addresses for up to
         seven days. Mailora uses the exact text you approve once per address.
-        Turn this off in Integrations. A message already sending cannot be
+        Preview the rule before enabling it. A preview saves the proposed text and addresses encrypted for confirmation. Confirmation expires in ten minutes. The last preview may remain until replaced, activated, stopped or disconnected. Matching replies wait at least two minutes in the encrypted outbox. In Integrations, inspect recent decisions, cancel a queued reply or stop the rule. Pause agents also cancels queued automatic replies. Disconnect removes the rule and pending deliveries.
+        The encrypted decision history records message identifiers, sender, subject, rule, time and reason. We also keep delivery states, timestamps and keys for duplicate prevention. Workspace erasure removes these records. A message already sending cannot be
         recalled. Calendar updates can notify participants after you confirm.
       </p>
       <p>

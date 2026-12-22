@@ -1352,3 +1352,64 @@ it("keeps source-linked notes editable, isolated and deletable", async () => {
   });
   expect(await read()).toEqual([]);
 });
+
+it("requires explicit placeholder approval for immediate and scheduled replies including HTML", async () => {
+  const { env, cookie } = await connected();
+  const mock = vi.fn(async () => Response.json({ id: "sent", threadId: "t" }));
+  vi.stubGlobal("fetch", mock);
+  const send = (fields: object) =>
+    call(env, "google/send", cookie, {
+      to: "demo@example.invalid",
+      key: crypto.randomUUID(),
+      subject: "Demo",
+      body: "[confirm date]",
+      ...fields,
+    });
+  expect((await send({})).status).toBe(409);
+  expect((await send({ due: Date.now() + 360000 })).status).toBe(409);
+  expect(
+    (await send({ body: "Hi", html: "<strong>[answer]</strong>" })).status,
+  ).toBe(409);
+  expect(mock).not.toHaveBeenCalled();
+  expect((await send({ confirmPlaceholder: true })).ok).toBe(true);
+  expect(mock).toHaveBeenCalledTimes(1);
+});
+it("learns only on request and clears styles on disconnect while erase removes the decision log", async () => {
+  const { env, cookie, member } = await connected();
+  const email = "sample@example.invalid";
+  for (let i = 0; i < 3; i++)
+    await put(member, "messages", "style" + i, {
+      to: email,
+      labels: ["SENT"],
+      body: "Dear colleague,\n\nThank you.\nRegards,",
+    });
+  const suggestion = await (
+    await call(env, "contact-tones/suggest", cookie, { email })
+  ).json();
+  expect(suggestion.count).toBe(3);
+  const read = async () =>
+    await (await call(env, "contact-tones", cookie)).json();
+  expect(await read()).toEqual([]);
+  const save = async (greeting: string) =>
+    call(env, "contact-tones", cookie, { ...suggestion, email, greeting });
+  await save("Dear");
+  expect((await read())[0].tone).toBe("Formal");
+  await save("Hi");
+  expect((await read())[0].greeting).toBe("Hi");
+  await call(env, "contact-tones", cookie, { email, remove: true });
+  expect(await read()).toEqual([]);
+  await save("Hello");
+  await put(member, "awayLog", "test", { reason: "test" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({})),
+  );
+  await call(env, "settings", cookie, { paused: true });
+  expect((await call(env, "google/disconnect", cookie, {})).ok).toBe(true);
+  expect(await read()).toEqual([]);
+  expect(await get(member, "awayLog", "test")).toBeTruthy();
+  expect((await call(env, "erase", cookie, { confirm: "ERASE" })).ok).toBe(
+    true,
+  );
+  expect(await resolveMember(env, cookie.slice(7))).toBeFalsy();
+});

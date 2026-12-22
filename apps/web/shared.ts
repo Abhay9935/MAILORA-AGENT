@@ -68,6 +68,16 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
       "Mailora could not read the response. Refresh to check the latest status.",
     );
   });
+  if (!response.ok && result.error === "Invalid request")
+    throw Error("Check all required fields and try again.");
+  if (
+    !response.ok &&
+    result.error ===
+      "Operation failed. Check configuration and service availability."
+  )
+    throw Error(
+      "Mailora could not finish that request. Check the latest status before trying again.",
+    );
   if (!response.ok)
     throw new Error(
       result.error || "Request failed. Refresh to check the latest status.",
