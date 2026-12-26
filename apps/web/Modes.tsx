@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Bell, BellOff } from "lucide-react";
 import type { ModesResponse, Profile } from "../api/modes";
-import { api, refresh, useData } from "./shared";
+import { api, refreshPaths, useData } from "./shared";
 
 function Editor({ data }: { data: ModesResponse }) {
   const [p, set] = useState(() =>
@@ -11,7 +11,7 @@ function Editor({ data }: { data: ModesResponse }) {
   const save = useMutation({
     mutationFn: (profile: Profile) => api("/modes", profile),
     onSuccess: async () => {
-      await refresh();
+      await refreshPaths("/modes", "/engine");
     },
   });
   function change(partial: Partial<Profile>) {

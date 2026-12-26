@@ -1,3 +1,4 @@
+import { deviceContext } from "./deviceContext";
 import { answerFrom } from "../attention";
 import { safeDraft, plan } from "../draftChecks";
 import Research from "./Research";
@@ -5,7 +6,7 @@ import LocalSetup from "./LocalSetup";
 import { semantic, loaded } from "./localModels";
 import ReplySettings from "./ReplySettings";
 import { defaults, type ReplyStyle } from "../replyStyle";
-import { intent, mentionsName, type Evidence } from "../inboxAnswers";
+import { intent, mentionsName } from "../inboxAnswers";
 import { availability, generate, installModel } from "./device";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -231,13 +232,10 @@ function Chat() {
       }
       if (action === "ask" && cloud) agree(false);
       if (action === "ask" && mode === "device") {
-        let { evidence, paused } = await api<{
-          evidence: Evidence[];
-          paused: boolean;
-        }>("/ai/context", {
+        let { evidence, paused } = await deviceContext(
           question,
-          gmailQuery: gmailQuery.trim() || undefined,
-        });
+          gmailQuery.trim(),
+        );
         if (meaning && !paused && !gmailQuery.trim()) {
           progress(0);
           scan.current = new AbortController();

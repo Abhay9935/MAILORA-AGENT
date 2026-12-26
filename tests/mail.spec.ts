@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { singleReads } from "./singleReads";
+test.beforeEach(singleReads);
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "wait" }));
 
 test("untrusted markup stays inert while viewing and replying to mail", async ({
   page,
@@ -441,4 +444,73 @@ test("edits during a slow save update the same draft and manual save skips redun
   await page.waitForTimeout(2600);
   expect(drafts.length).toBe(3);
   expect(sends).toBe(0);
+});
+
+test("long inbox rows fit phone and desktop widths and open by keyboard", async ({
+  page,
+}) => {
+  const subject = "Review " + "W".repeat(120);
+  const data: Record<string, unknown> = {
+    session: {
+      authenticated: true,
+      workspace: "abc",
+      email: "test@example.org",
+    },
+    "google/status": {
+      email: "test@example.org",
+      scopes: ["gmail"],
+      configured: true,
+    },
+    "google/messages": [
+      {
+        id: "long",
+        threadId: "long",
+        labels: ["INBOX", "UNREAD"],
+        from: "Long".repeat(40) + "@example.org",
+        to: "test@example.org",
+        cc: "",
+        date: Date.now(),
+        subject,
+        body: "Design review",
+        attachments: [],
+      },
+    ],
+    settings: {},
+    priority: { enabled: false, senders: [] },
+    snooze: {},
+    engine: { items: [], activity: [], stats: {} },
+  };
+  await page.route("**/api/**", (r) =>
+    r.fulfill({
+      json: data[new URL(r.request().url()).pathname.slice(5)] ?? [],
+    }),
+  );
+  await page.goto("/#Smart%20Inbox");
+  const row = page.locator(".mx-item button");
+  await expect(row).toBeVisible();
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(page.locator(".mx-meta time")).toBeInViewport();
+    for (const selector of [
+      "html",
+      ".mx-list",
+      ".mx-toolbar",
+      ".mx-item button",
+    ]) {
+      expect(
+        await page
+          .locator(selector)
+          .evaluate((el) => el.scrollWidth - el.clientWidth),
+        selector + " at " + width,
+      ).toBeLessThanOrEqual(1);
+    }
+  }
+  await page.getByRole("checkbox", { name: "Select " + subject }).focus();
+  await page.keyboard.press("Tab");
+  await expect(row).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".mx-body")).toContainText("Design review");
+  await expect(
+    page.getByRole("button", { name: "Back to list" }),
+  ).toBeVisible();
 });

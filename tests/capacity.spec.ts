@@ -355,3 +355,53 @@ test("a verified quiet inbox reuses mail, then falls back after a failed check",
   await page.clock.fastForward(180000);
   await expect.poll(() => reads).toBe(2);
 });
+
+test("workspace refreshes are grouped on startup and after fifteen minutes", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const groups: string[][] = [];
+  const paths: string[] = [];
+  await page.route("**/api/**", (r) => {
+    const url = new URL(r.request().url());
+    const path = url.pathname.slice(4);
+    paths.push(path);
+    const data: Record<string, unknown> = {
+      "/session": {
+        authenticated: true,
+        batchReads: true,
+        workspace: "abc",
+        email: "test@example.org",
+      },
+      "/settings": {},
+      "/google/status": { email: "test@example.org", scopes: ["gmail"] },
+      "/priority": { enabled: false, senders: [] },
+      "/snooze": {},
+      "/engine": { items: [], activity: [], stats: {} },
+    };
+    if (path === "/reads") {
+      const keys = url.searchParams.getAll("path").sort();
+      groups.push(keys);
+      return r.fulfill({
+        json: Object.fromEntries(keys.map((key) => [key, data[key]])),
+      });
+    }
+    return r.fulfill({ json: data[path] ?? [] });
+  });
+  await page.goto("/#Smart%20Inbox");
+  await expect(page.locator(".mx-list")).toBeVisible();
+  await expect.poll(() => groups.length).toBe(2);
+  expect(groups).toEqual([
+    ["/google/status", "/settings"],
+    ["/engine", "/priority", "/snooze"],
+  ]);
+  for (let i = 0; i < 3; i++) await page.clock.fastForward(300100);
+  await expect.poll(() => groups.length).toBe(3);
+  expect(groups[2]).toEqual([
+    "/engine",
+    "/google/status",
+    "/settings",
+    "/snooze",
+  ]);
+  expect(paths).not.toContain("/settings");
+});

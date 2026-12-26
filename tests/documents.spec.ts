@@ -1,4 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { singleReads } from "./singleReads";
+test.beforeEach(singleReads);
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "wait" }));
 import { zipSync, strToU8 } from "fflate";
 import { readFileSync } from "node:fs";
 test("local document preview, category correction and English OCR", async ({

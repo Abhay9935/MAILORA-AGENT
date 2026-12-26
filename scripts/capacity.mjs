@@ -1,4 +1,5 @@
 // Offline, synthetic, compressed-day API exercise. Node 24. No real D1, OAuth or network.
+import { batchUrl, isBatchPath } from "../apps/readBatch.ts";
 import { build } from "esbuild";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
@@ -24,6 +25,10 @@ assert(
     minutes <= 1440 &&
     Math.max(newMail, tasks) <= minutes * 2,
 );
+const grouped =
+  !baseline &&
+  !process.argv.includes("--unbatched") &&
+  !process.argv.includes("--previous");
 const previous = process.argv.includes("--previous");
 const { refreshPeriod, needsSessionCheck, nextMailCheck, canReuseInbox } =
   await import("../apps/inboxCache.ts");
@@ -274,6 +279,7 @@ console.log(
     tasks,
     baseline,
     previous,
+    grouped,
     seedSeconds: (performance.now() - seed) / 1000,
     bytes: size(),
   }),
@@ -320,11 +326,30 @@ const lastReads = new Array(count).fill(0);
 const evidence = Array.from({ length: count }, () => ({}));
 let reused = 0;
 const visit = async (i, paths) => {
-  for (const p of paths) await call(i, p);
+  const batch = grouped
+    ? paths.map((path) => "/" + path).filter(isBatchPath)
+    : [];
+  if (batch.length < 2) {
+    for (const p of paths) await call(i, p);
+    return;
+  }
+  const rest = paths.filter((p) => !batch.includes("/" + p));
+  const [result] = await Promise.all([
+    call(i, batchUrl(batch).slice(1)),
+    ...rest.map((p) => call(i, p)),
+  ]);
+  for (const path of batch)
+    assert(Object.hasOwn(result, path), "Missing " + path);
+  if (result["/google/status"])
+    assert.equal(result["/google/status"].email, users[i].email);
 };
 await pool(async (i) => {
   await call(i, "session");
-  await Promise.all(reads.slice(1).map((p) => call(i, p)));
+  // The shell mounts first. Inbox queries mount once Google status is known.
+  if (grouped) {
+    await visit(i, reads.slice(1, 3));
+    await visit(i, reads.slice(3));
+  } else await Promise.all(reads.slice(1).map((p) => call(i, p)));
 });
 const initialMs = performance.now() - start;
 await drain();

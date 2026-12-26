@@ -128,6 +128,19 @@ app.get("/ai", async (c) => {
     jobs,
   });
 });
+// Match the context window used by list() without decrypting message bodies.
+// A device with a recent inbox can rank these messages privately.
+app.get("/ai/context-index", async (c) => {
+  const rows = await c.env.DB.prepare(
+    "SELECT id FROM records WHERE bucket=? ORDER BY at DESC LIMIT 100",
+  )
+    .bind("messages")
+    .all<{ id: string }>();
+  return c.json({
+    ids: rows.results.map((row) => row.id),
+    paused: !!(await paused(c.env)),
+  });
+});
 app.post("/ai/context", async (c) => {
   const { question, gmailQuery } = z
     .object({
@@ -329,9 +342,10 @@ const phrase = z
   .trim()
   .max(60)
   .regex(/^[^\r\n]*$/);
-app.get("/reply-style", async (c) =>
-  c.json((await get(c.env, "settings", "reply-style")) || replyDefaults),
-);
+export async function readStyle(env: Env) {
+  return (await get(env, "settings", "reply-style")) || replyDefaults;
+}
+app.get("/reply-style", async (c) => c.json(await readStyle(c.env)));
 app.post("/reply-style", async (c) => {
   const style = z
     .object({
@@ -406,7 +420,8 @@ const personTone = z.object({
   closing: phrase,
   tone: z.enum(tones),
 });
-app.get("/contact-tones", async (c) => c.json(await list(c.env, "tones", 100)));
+export const readTones = (env: Env) => list(env, "tones", 100);
+app.get("/contact-tones", async (c) => c.json(await readTones(c.env)));
 app.post("/contact-tones", async (c) => {
   const data = await c.req.json<{ email: unknown; remove?: boolean }>();
   const email = z.email().toLowerCase().parse(data.email);

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { type ContextEnv, audit, put, get, del } from "./shared";
+import { type Env, type ContextEnv, audit, put, get, del } from "./shared";
 
 const app = new Hono<ContextEnv>();
 export default app;
@@ -20,16 +20,15 @@ app.post("/signature", async (c) => {
 
 // Only metadata lives here. records.at holds a deadline instead of creation time.
 // No body, subject, email address, or authentication data is copied.
-app.get("/snooze", async (c) => {
-  const rows = await c.env.DB.prepare(
+export async function readSnoozes(env: Env) {
+  const rows = await env.DB.prepare(
     "SELECT id,at FROM records WHERE bucket='snooze' AND at>?",
   )
     .bind(Date.now())
     .all<{ id: string; at: number }>();
-  return c.json(
-    Object.fromEntries(rows.results.map((row) => [row.id, row.at])),
-  );
-});
+  return Object.fromEntries(rows.results.map((row) => [row.id, row.at]));
+}
+app.get("/snooze", async (c) => c.json(await readSnoozes(c.env)));
 export function parseSnooze(input: unknown, now: number) {
   return z
     .object({

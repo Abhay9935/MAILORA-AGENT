@@ -1,10 +1,16 @@
 import { inboxRank, signalsFor } from "../attention";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Offline } from "./offline/Offline";
 import Relationships from "./relationships/Relationships";
 import Attachment from "./Attachment";
 import MailBody from "./MailBody";
-import { compact } from "../mailText";
+import { MessageRow } from "./MessageRow";
+import {
+  inFolder,
+  matchesTerm,
+  type Message,
+  type SenderHabit,
+} from "./mailList";
 import MessageHelp from "./MessageHelp";
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
@@ -21,26 +27,12 @@ import {
   Search,
   Tag,
 } from "lucide-react";
-import { useMutation } from "@tanstack/react-query";
 import { api, useData, refreshPaths } from "./shared";
 import { Calendar } from "./MailCalendar";
 import { Compose, empty, type Draft } from "./MailCompose";
 import { addresses } from "./MailUtils";
 import { classify, type EngineSnapshot } from "../api/enginePolicy";
 
-type Message = {
-  id: string;
-  threadId: string;
-  unsubscribe?: string;
-  date: number;
-  labels: string[];
-  subject: string;
-  from: string;
-  to: string;
-  cc: string;
-  body: string;
-  attachments: { id: string; name: string; size?: number }[];
-};
 const folders = {
   INBOX: "Inbox",
   SNOOZED: "Snoozed",
@@ -370,11 +362,7 @@ function Inbox({
   }
   const habits = useData<{
     enabled: boolean;
-    senders: {
-      sender: string;
-      count: number;
-      preference?: "higher" | "lower";
-    }[];
+    senders: SenderHabit[];
   }>("/priority");
   const learn = useMutation({
     mutationFn: (body: object) => api("/priority", body),
@@ -393,34 +381,15 @@ function Inbox({
   // including advanced operators and messages outside the loaded page.
   const term = !search && folder !== "OUTBOX" ? query.trim().toLowerCase() : "";
   const matches = useMemo(
-    () =>
-      term
-        ? messages.filter(
-            (m) =>
-              [m.subject, m.from, m.to, m.cc, m.body].some((value) =>
-                value?.toLowerCase().includes(term),
-              ) ||
-              m.attachments?.some((a) => a.name?.toLowerCase().includes(term)),
-          )
-        : messages,
+    () => (term ? messages.filter((m) => matchesTerm(m, term)) : messages),
     [term, messages],
   );
   const filtered = useMemo(() => {
-    const visible = matches.filter(
-      (m) =>
-        !!search ||
-        folder === "ALL" ||
-        (folder === "SNOOZED"
-          ? !!snoozes.data?.[m.id]
-          : folder === "INBOX"
-            ? m.labels.includes(folder) && !snoozes.data?.[m.id]
-            : folder === "ARCHIVE"
-              ? !m.labels.some((v) =>
-                  ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
-                )
-              : m.labels.includes(folder)),
+    if (search) return matches;
+    const visible = matches.filter((m) =>
+      inFolder(m.labels, folder, !!snoozes.data?.[m.id]),
     );
-    if (search || folder !== "INBOX") return visible;
+    if (folder !== "INBOX") return visible;
     // Compute each score once per inbox change, never inside the comparator.
     return visible
       .map((message) => ({
@@ -595,7 +564,7 @@ function Inbox({
     snooze.error || snoozes.error || action.error || find.error || labels.error;
   return (
     <>
-      <div className="mx-row">
+      <div className="mx-row mx-toolbar">
         <button className="btn primary" onClick={() => compose(empty)}>
           <Plus />
           Compose
@@ -610,7 +579,8 @@ function Inbox({
           <input
             type="search"
             value={query}
-            placeholder="Search Gmail · from:, has:attachment…"
+            placeholder="Search Gmail"
+            title="Search Gmail with from: or has:attachment"
             aria-label="Search Gmail"
             disabled={find.isPending}
             onChange={(e) => {
@@ -731,52 +701,23 @@ function Inbox({
                 <p role="alert">{original.error.message}</p>
               )}
               {filtered.map((m) => (
-                <div key={m.id} className="mx-item">
-                  <input
-                    type="checkbox"
-                    aria-label={"Select " + m.subject}
-                    checked={checked.includes(m.id)}
-                    onChange={(e) =>
-                      check(
-                        e.target.checked
-                          ? [...checked, m.id]
-                          : checked.filter((v) => v !== m.id),
-                      )
-                    }
-                  />
-                  <button
-                    aria-current={id === m.id}
-                    onClick={() => {
-                      select(m.id);
-                      if (ranked) learn.mutate({ action: "open", id: m.id });
-                    }}
-                  >
-                    <small>
-                      {new Date(m.date).toLocaleDateString()} ·{" "}
-                      {m.labels.includes("STARRED") ? "★ " : ""}
-                      {m.from}
-                      {ranked && habit(m)?.preference && (
-                        <span> · Your priority: {habit(m)?.preference}</span>
-                      )}
-                      {ranked && !!habit(m)?.count && (
-                        <span>
-                          {" "}
-                          · Opened {habit(m)?.count} from this sender
-                        </span>
-                      )}
-                    </small>
-                    {m.labels.includes("UNREAD") ? (
-                      <strong>{m.subject || "Untitled"}</strong>
-                    ) : (
-                      m.subject || "Untitled"
-                    )}
-                    <small>
-                      {folder === "INBOX" && signalsFor(m).reasons.length
-                        ? signalsFor(m).reasons.join(" · ")
-                        : compact(m.body.slice(0, 1000)).slice(0, 180)}
-                    </small>
-                  </button>
-                </div>
+                <MessageRow
+                  key={m.id}
+                  message={m}
+                  current={id === m.id}
+                  checked={checked.includes(m.id)}
+                  inbox={folder === "INBOX"}
+                  habit={ranked ? habit(m) : undefined}
+                  onCheck={(enabled) =>
+                    check((ids) =>
+                      enabled ? [...ids, m.id] : ids.filter((v) => v !== m.id),
+                    )
+                  }
+                  onOpen={() => {
+                    select(m.id);
+                    if (ranked) learn.mutate({ action: "open", id: m.id });
+                  }}
+                />
               ))}
               {!search && messages.length === 150 && (
                 <button onClick={() => browse(offset + 150)}>Older mail</button>
