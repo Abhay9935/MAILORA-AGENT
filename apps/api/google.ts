@@ -96,27 +96,28 @@ async function exchange(env: Env, params: Record<string, string>) {
     })
     .parse(await res.json());
 }
-app.get("/status", async (c) => {
-  const g = await grant(c.env);
-  const progress = await get<Progress>(c.env, "google", "importProgress");
-  return c.json({
-    fast: !!(await get(c.env, "google", "fast")),
-    watch: configuredWatch(c.env)
-      ? (await get(c.env, "google", "watch"))?.expiration || 0
+export async function readGoogleStatus(env: Env) {
+  const g = await grant(env);
+  const progress = await get<Progress>(env, "google", "importProgress");
+  return {
+    fast: !!(await get(env, "google", "fast")),
+    watch: configuredWatch(env)
+      ? (await get(env, "google", "watch"))?.expiration || 0
       : 0,
-    push: !!(await get(c.env, "google", "push")),
-    importing: !!(await get(c.env, "google", "importEnabled")),
+    push: !!(await get(env, "google", "push")),
+    importing: !!(await get(env, "google", "importEnabled")),
     checked: progress?.checked || 0,
     complete: !!progress?.done,
     restarted: !!progress?.restarted,
-    policyReviewed: c.env.GOOGLE_POLICY_REVIEWED === "true",
-    configured: configured(c.env),
+    policyReviewed: env.GOOGLE_POLICY_REVIEWED === "true",
+    configured: configured(env),
     email: g?.email,
     scopes: g?.scopes || [],
-    error: await get(c.env, "google", "error"),
-    lastSync: await get(c.env, "google", "lastSync"),
-  });
-});
+    error: await get(env, "google", "error"),
+    lastSync: await get(env, "google", "lastSync"),
+  };
+}
+app.get("/status", async (c) => c.json(await readGoogleStatus(c.env)));
 app.post("/connect", async (c) => {
   if (c.env.GOOGLE_POLICY_REVIEWED !== "true")
     return fail(

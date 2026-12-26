@@ -1,18 +1,20 @@
+import { batchPaths, type BatchPath } from "../readBatch";
+import { z } from "zod";
 import personal from "./integrations/personal";
 import integrations from "./integrations";
 import documents from "./documents";
 import relationships from "./relationships";
 import away from "./away";
-import routine, { briefing } from "./routine";
+import routine, { briefing, readPriority } from "./routine";
 import cleanup, { dailyCleanup } from "./cleanup";
 import push from "./push";
 import modes from "./modes";
-import snooze from "./snooze";
+import snooze, { readSnoozes } from "./snooze";
 import { meter, usage } from "./budget";
-import app from "./core";
-import google, { sync } from "./google";
-import ai, { cleanupAI, learnStyle } from "./ai";
-import engine, { tick } from "./engine";
+import app, { readSettings } from "./core";
+import google, { sync, readGoogleStatus } from "./google";
+import ai, { cleanupAI, learnStyle, readStyle, readTones } from "./ai";
+import engine, { tick, readEngine } from "./engine";
 import { put, get, type Env } from "./shared";
 app.route("/api", relationships);
 app.route("/api", documents);
@@ -27,6 +29,32 @@ app.route("/api", ai);
 app.route("/api", engine);
 app.route("/api", modes);
 app.route("/api", snooze);
+const readers = {
+  "/settings": readSettings,
+  "/google/status": readGoogleStatus,
+  "/engine": readEngine,
+  "/priority": readPriority,
+  "/snooze": readSnoozes,
+  "/reply-style": readStyle,
+  "/contact-tones": readTones,
+} satisfies Record<BatchPath, (env: Env) => Promise<unknown>>;
+const batch = z.array(z.enum(batchPaths)).min(1).max(batchPaths.length);
+app.get("/api/reads", async (c) => {
+  if (!c.req.header("X-Workspace"))
+    return c.json({ error: "Workspace required" }, 400);
+  const paths = batch.parse(c.req.queries("path"));
+  // A failed read must not replace other valid cached values.
+  const entries = await Promise.all(
+    [...new Set(paths)].map(async (path) => {
+      try {
+        return [path, await readers[path](c.env)] as const;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return c.json(Object.fromEntries(entries.filter((entry) => entry !== null)));
+});
 app.notFound((c) => c.json({ error: "Unknown endpoint" }, 404));
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {

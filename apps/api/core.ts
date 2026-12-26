@@ -24,6 +24,7 @@ import {
   seal,
   open,
   type ContextEnv,
+  type Env,
 } from "./shared";
 const app = new Hono<ContextEnv>();
 const defaults = { paused: false, mode: "Manual", cloudAI: false };
@@ -132,6 +133,7 @@ app.use("*", async (c, next) => {
   if (c.req.path === "/api/session")
     return c.json({
       authenticated,
+      batchReads: authenticated,
       admin: !!admin,
       workspace,
       email: member?.OWNER_EMAIL,
@@ -202,9 +204,10 @@ app.post("/api/logout", async (c) => {
   deleteCookie(c, "mailos", { path: "/" });
   return c.json({ ok: true });
 });
-app.get("/api/settings", async (c) =>
-  c.json({ ...defaults, ...(await get(c.env, "settings", "main")) }),
-);
+export async function readSettings(env: Env) {
+  return { ...defaults, ...(await get(env, "settings", "main")) };
+}
+app.get("/api/settings", async (c) => c.json(await readSettings(c.env)));
 app.post("/api/settings", async (c) => {
   const change = preferences.parse(await c.req.json());
   // Compare encrypted versions to avoid overwriting a concurrent emergency pause.

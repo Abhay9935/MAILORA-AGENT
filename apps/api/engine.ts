@@ -203,8 +203,7 @@ app.post("/engine", async (c) => {
   await save(c.env, item, "create");
   return c.json(item);
 });
-app.get("/engine", async (c) => {
-  const env = c.env;
+export async function readEngine(env: Env) {
   const [items, events, logs, counts] = await Promise.all([
     list<Item>(env, "items", 200),
     list<Event>(env, "events", 150),
@@ -233,8 +232,9 @@ app.get("/engine", async (c) => {
     rejections: activity.filter((e) => e.action === "reject").length,
     decisions: items.filter((i) => i.state === "review").length,
   };
-  return c.json({ items, activity, stats } satisfies EngineSnapshot);
-});
+  return { items, activity, stats } satisfies EngineSnapshot;
+}
+app.get("/engine", async (c) => c.json(await readEngine(c.env)));
 app.post("/engine/tick", async (c) => {
   await tick(c.env);
   return c.json({ ok: true });

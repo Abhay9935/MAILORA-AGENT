@@ -1,5 +1,31 @@
 # Mailora · 300 users for one hour
 
+## Device processing and grouped reads
+
+This comparison uses 300 simultaneous synthetic sessions for 60 simulated minutes. Each account starts with 20 short cached messages and receives one new message and one task. The main comparison runs the scheduler after the foreground workload. The second workload runs it during the hour.
+
+| Workload | Foreground requests | Gmail checks | Cache reuses | Missing messages | API errors | Deferred checks |
+|---|---:|---:|---:|---:|---:|---:|
+| Separate reads | 18,600 | 10,200 | 2,400 | 0 of 300 | 0 | 0 |
+| Grouped reads | 14,700 | 10,200 | 2,400 | 0 of 300 | 0 | 0 |
+| Grouped reads, three messages and three tasks per person, with scheduler | 21,046 | 12,592 | 2,330 | 0 of 900 | 0 | 0 |
+
+Grouping saved 13 calls per person, or 21% of the original 62. The busier run also made 151 scheduler calls. The storage check counts messages saved in each workspace. It cannot verify notification delivery. Gmail polling intervals stayed the same.
+
+The browser requests settings and Google status together. Once connected, the inbox groups tasks, snoozes and priority preferences. Active queries due together share an authenticated request. Each retains its own cache key. Grouping saves network calls and repeated authentication work. Individual reads still use the database.
+
+For device AI, a fresh in-memory inbox can supply the messages for local ranking. The server confirms the current message IDs and pause state. An incomplete match can cost an extra request before falling back to the original retrieval path. An explicit Gmail search uses the original path directly. The simulation measures inbox traffic and task creation. It does not measure AI use, battery drain, the fraction of computation performed locally or real Cloudflare throughput.
+
+Run from the project root with Node 24.
+
+```sh
+ACTIVE_MINUTES=60 node scripts/capacity.mjs 300 300 --unbatched --verify-mail
+ACTIVE_MINUTES=60 node scripts/capacity.mjs 300 300 --verify-mail
+ACTIVE_MINUTES=60 NEW_MAIL=3 TASKS=3 node scripts/capacity.mjs 300 300 --scheduler --verify-mail
+```
+
+## Earlier measurements before grouped reads
+
 Both local runs completed 60 simulated minutes with 300 accounts starting together. Each user had one connected mailbox, 20 small cached messages and faster checks enabled. Gmail and the clock were simulated. The load generator ran Mailora's API and scheduler with SQLite. It sent no load to production or real inboxes.
 
 | Per account during the hour | Browser requests | Gmail checks | Scheduler calls | API errors | Checks deferred by the budget |

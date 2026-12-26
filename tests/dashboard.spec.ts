@@ -27,6 +27,30 @@ test("private workspace, keyboard navigation, emergency pause and erasure", asyn
     .fill(process.env.TEST_PASSWORD!);
   await page.keyboard.press("Enter");
   await expect(page.getByText("Welcome to Mailora")).toBeVisible();
+  const route = "/api/reads?path=/settings&path=/priority";
+  const workspace = { "X-Workspace": "admin" };
+  expect((await request.get(route, { headers: workspace })).status()).toBe(401);
+  expect((await page.request.get(route)).status()).toBe(400);
+  expect(
+    (
+      await page.request.get(route, { headers: { "X-Workspace": "other" } })
+    ).status(),
+  ).toBe(401);
+  expect(
+    (
+      await page.request.get(route + "&path=/members", { headers: workspace })
+    ).status(),
+  ).toBe(400);
+  const grouped = await page.request.get(route, { headers: workspace });
+  expect(grouped.headers()["cache-control"]).toBe("no-store");
+  expect(await grouped.json()).toEqual({
+    "/settings": await (await page.request.get("/api/settings")).json(),
+    "/priority": await (await page.request.get("/api/priority")).json(),
+  });
+  const index = await page.request.get("/api/ai/context-index", {
+    headers: workspace,
+  });
+  expect(await index.json()).toEqual({ ids: [], paused: false });
   const usage = await (await page.request.get("/api/status")).json();
   expect(usage.budget.counters.requests).toBeGreaterThan(0);
   expect(usage.budget.counters.reads).toBeGreaterThan(0);

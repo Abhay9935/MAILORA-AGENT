@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { api, refresh } from "./shared";
+import { api, refreshPaths } from "./shared";
 export default function Push({
   enabled,
   fast,
@@ -11,7 +11,7 @@ export default function Push({
 }) {
   const change = useMutation({
     mutationFn: () => api("/google/fast", { enabled: !fast }),
-    onSuccess: refresh,
+    onSuccess: () => refreshPaths("/google/status"),
   });
   const supported =
     "PushManager" in window &&
@@ -52,7 +52,7 @@ export default function Push({
       await api("/push", { endpoint: sub.endpoint, publicKey });
     },
     onSuccess: async () => {
-      await refresh();
+      await refreshPaths("/google/status");
     },
   });
   return (

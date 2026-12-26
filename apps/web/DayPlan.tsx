@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { dayPlan, link, signalsFor } from "../attention";
-import { api, useData, refresh } from "./shared";
+import { api, useData, refreshPaths } from "./shared";
 import type { Item } from "../api/enginePolicy";
 import type { Source } from "../decision";
 export default function DayPlan({ items }: { items: Item[] }) {
@@ -36,7 +36,7 @@ export default function DayPlan({ items }: { items: Item[] }) {
     fail("");
     try {
       await api("/engine", body);
-      await refresh();
+      await refreshPaths("/engine", "/modes");
     } catch (e) {
       fail((e as Error).message);
     } finally {

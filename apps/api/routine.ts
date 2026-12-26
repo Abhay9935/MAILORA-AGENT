@@ -82,9 +82,9 @@ export async function briefing(env: Env, now = Date.now()) {
   });
 }
 type Habit = { sender: string; ids: string[]; preference?: "higher" | "lower" };
-app.get("/priority", async (c) => {
-  const habits = await get<Habit[]>(c.env, "google", "priority");
-  return c.json({
+export async function readPriority(env: Env) {
+  const habits = await get<Habit[]>(env, "google", "priority");
+  return {
     enabled: !!habits,
     senders:
       habits?.map((h) => ({
@@ -92,8 +92,9 @@ app.get("/priority", async (c) => {
         count: h.ids.length,
         preference: h.preference,
       })) || [],
-  });
-});
+  };
+}
+app.get("/priority", async (c) => c.json(await readPriority(c.env)));
 app.post("/priority", async (c) => {
   const action = z
     .discriminatedUnion("action", [

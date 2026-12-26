@@ -1,12 +1,12 @@
 import { useMutation } from "@tanstack/react-query";
-import { api, useData, refresh } from "./shared";
+import { api, useData, refreshPaths } from "./shared";
 export default function Briefing() {
   const { data, error } = useData("/briefing");
   const save = useMutation({
     mutationFn: (schedule: null | { zone: string; time: string }) =>
       api("/briefing", { schedule }),
     onSuccess: async () => {
-      await refresh();
+      await refreshPaths("/briefing");
     },
   });
   if (error) return <p role="alert">{error.message}</p>;

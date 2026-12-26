@@ -1,4 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { singleReads } from "./singleReads";
+test.beforeEach(singleReads);
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "wait" }));
 test("faster alerts require explicit opt in and show the active delivery path", async ({
   page,
 }) => {

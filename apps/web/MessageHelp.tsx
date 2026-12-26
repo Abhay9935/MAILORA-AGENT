@@ -1,14 +1,13 @@
 import { safeDraft, plan, type ToneProfile } from "../draftChecks";
 import { addresses } from "./MailUtils";
-import { Proof } from "./Decision";
-import { Decision } from "./Decision";
+import { Proof, Decision } from "./Decision";
 import { lines, type Source } from "../decision";
 import Negotiation from "./Negotiation";
 import { defaults, tones, type ReplyStyle } from "../replyStyle";
 import { keyLines } from "../inboxAnswers";
 import { generate } from "./device";
-import { api, refresh, useData } from "./shared";
-import { useState } from "react";
+import { api, refreshPaths, useData } from "./shared";
+import { useState, useMemo } from "react";
 
 // No remote model or tools. Show drafts only in the normal review flow.
 export function highlights(body: string) {
@@ -39,10 +38,14 @@ export default function MessageHelp({
   const style = useData<ReplyStyle>("/reply-style").data || defaults;
   const [override, setTone] = useState<ReplyStyle["tone"]>();
   const profiles = useData<ToneProfile[]>("/contact-tones");
-  const profile = profiles.data?.find(
-    (x) => x.email === addresses(sender)[0]?.toLowerCase(),
-  );
-  const info = reply ? plan(thread, current) : undefined;
+  const address = addresses(sender)[0]?.toLowerCase();
+  const profile = profiles.data?.find((x) => x.email === address);
+  // Keep analysis local to this thread and only compute it on demand.
+  const analyze = useMemo(() => {
+    let cached: ReturnType<typeof plan> | undefined;
+    return () => (cached ??= plan(thread, current));
+  }, [thread, current]);
+  const info = reply ? analyze() : undefined;
   const tone =
     override ||
     profile?.tone ||
@@ -73,7 +76,7 @@ export default function MessageHelp({
         }
         return;
       }
-      const context = plan(thread, current);
+      const context = analyze();
       const choice = paused
         ? null
         : await generate(
@@ -112,7 +115,7 @@ export default function MessageHelp({
       });
       setTask("");
       status("Saved in Tasks.");
-      await refresh();
+      await refreshPaths("/engine", "/modes");
     } catch (e) {
       status((e as Error).message);
     } finally {

@@ -1,3 +1,5 @@
+import { isBatchPath } from "../readBatch";
+import { readQueue } from "./readQueue";
 import {
   refreshPeriod,
   needsSessionCheck,
@@ -10,6 +12,11 @@ export const client = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchInterval: 30000 } },
 });
 let workspace: string | undefined;
+let batchReads = false;
+const queuedRead = readQueue(
+  (path, signal) => api(path, undefined, signal),
+  () => workspace,
+);
 let lastCheck = 0;
 let evidence: MailCheck = {};
 let inboxReadStarted = 0;
@@ -21,6 +28,23 @@ export function watchInbox() {
   const timer = setInterval(() => {
     round++;
     if (document.hidden || !navigator.onLine || !workspace) return;
+    // Align periodic workspace reads so single queries do not drift apart.
+    const elapsed = round * refreshPeriod("/google/messages");
+    if (batchReads && elapsed % 900000 === 0)
+      void client.refetchQueries(
+        {
+          type: "active",
+          predicate: (query) => {
+            const path = query.queryKey[0];
+            return (
+              typeof path === "string" &&
+              isBatchPath(path) &&
+              elapsed % refreshPeriod(path) === 0
+            );
+          },
+        },
+        { cancelRefetch: false },
+      );
     const key = ["/google/messages"];
     const state = client.getQueryState(key);
     if (!state || state.fetchStatus !== "idle") return;
@@ -150,6 +174,7 @@ export async function api<T = any>(
       throw Error("Account changed");
     }
     workspace = result.workspace || undefined;
+    batchReads = !!workspace && result.batchReads === true;
     if (sessionStorage.getItem("currentWorkspace") !== workspace) {
       if (sessionStorage.getItem("currentWorkspace")) eraseOffline();
       sessionStorage.clear();
@@ -162,7 +187,10 @@ export function useData<T = any>(path: string) {
   const period = refreshPeriod(path);
   return useQuery({
     queryKey: [path],
-    queryFn: ({ signal }) => api<T>(path, undefined, signal),
+    queryFn: ({ signal }) =>
+      batchReads && isBatchPath(path)
+        ? (queuedRead(path, signal) as Promise<T>)
+        : api<T>(path, undefined, signal),
     ...(path === "/session"
       ? {
           refetchInterval: false as const,
@@ -172,7 +200,9 @@ export function useData<T = any>(path: string) {
       : period > 30000
         ? {
             refetchInterval:
-              path === "/google/messages" ? (false as const) : period,
+              path === "/google/messages" || (batchReads && isBatchPath(path))
+                ? (false as const)
+                : period,
             staleTime:
               period === 1800000 ? 300000 : period === 900000 ? 120000 : 60000,
           }

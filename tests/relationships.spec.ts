@@ -1,4 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { singleReads } from "./singleReads";
+test.beforeEach(singleReads);
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "wait" }));
 test("mobile graph, contact review and suggestion controls work without Google Contacts", async ({
   page,
 }) => {
