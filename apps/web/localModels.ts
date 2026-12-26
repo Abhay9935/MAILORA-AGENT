@@ -1,5 +1,5 @@
 import type { Wllama } from "@wllama/wllama";
-import type { Evidence } from "../inboxAnswers";
+import { currentText, eligibleMail, type Evidence } from "../inboxAnswers";
 import { api } from "./shared";
 import { compact } from "../mailText";
 let chat: Wllama | undefined, vector: Wllama | undefined;
@@ -111,14 +111,11 @@ export async function semantic(
         body: string;
         labels: string[];
       }[]
-    >("/google/messages?offset=" + offset);
+    >("/google/messages?offset=" + offset, undefined, signal);
     for (const m of mail) {
-      if (
-        !m.labels.includes("INBOX") ||
-        m.labels.some((l) => ["TRASH", "SPAM"].includes(l))
-      )
+      if (!m.labels.includes("INBOX") || !eligibleMail(query, m.labels, m.from))
         continue;
-      const excerpt = compact(m.body.slice(0, 1500)).slice(0, 500);
+      const excerpt = compact(currentText(m.body.slice(0, 1500))).slice(0, 500);
       const score = similarity(q, await encode(m.subject + " " + excerpt));
       if (score > 0 && !best.some((s) => s.id === m.id)) {
         best.push({

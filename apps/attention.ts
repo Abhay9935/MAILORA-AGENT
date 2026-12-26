@@ -6,7 +6,12 @@ import {
   money,
   type Source,
 } from "./decision";
-import { questionTerms, type Evidence } from "./inboxAnswers";
+import {
+  currentText,
+  topicTerms,
+  wordPositions,
+  type Evidence,
+} from "./inboxAnswers";
 import type { Item } from "./api/enginePolicy";
 type Mail = Source & { threadId?: string; to?: string };
 type Signals = {
@@ -22,20 +27,21 @@ export function signalsFor(m: Mail) {
   const known = cache.get(m);
   if (known) return known;
   const text = m.subject + "\n" + (m.body || "").slice(0, 5000);
-  const rows = facts(text),
+  const active = currentText(text);
+  const rows = facts(active),
     reasons: string[] = [];
   const bulk =
     m.labels.some((x) =>
       ["CATEGORY_PROMOTIONS", "CATEGORY_FORUMS"].includes(x),
-    ) || /newsletter|unsubscribe|mailing list/i.test(text);
+    ) || /newsletter|unsubscribe|mailing list/i.test(active);
   const ask = rows.find(
     (x) => x.tags.includes("Question") || x.tags.includes("Request"),
   )?.quote;
   const promise = rows.find((x) => x.tags.includes("Promise"))?.quote;
   const date = rows.find((x) => x.tags.includes("Date"))?.quote;
   if (danger.test(text)) reasons.push("Sensitive wording");
-  if (money.test(text)) reasons.push("Amount mentioned");
-  if (date || /deadline|due/i.test(text))
+  if (money.test(active)) reasons.push("Amount mentioned");
+  if (date || /\b(?:deadlines?|due)\b/i.test(active))
     reasons.push("Date or deadline mentioned");
   if (injection.test(text)) reasons.push("Check suspicious instructions");
   const risk =
@@ -126,18 +132,13 @@ export function dayPlan(
 export function answerFrom(q: string, items: Evidence[], pick?: number) {
   if (!items.length)
     return "No matching messages. Try a Gmail filter or another name.";
-  const amount = /amount|price|cost|how much|total|invoice/i.test(q),
-    date = /date|deadline|when|due/i.test(q);
-  const terms = questionTerms(q).filter(
-    (t) =>
-      !/^(how|much|amount|price|cost|total|deadline[s]?|when|due|date|say|said|pending|still|starred|was|does|did|any|reply|owe|needs|attention)$/.test(
-        t,
-      ),
-  );
+  const amount = /\b(?:amount|price|cost|how much|total|invoice)\b/i.test(q),
+    date = /\b(?:dates?|deadlines?|when|due)\b/i.test(q);
+  const terms = topicTerms(q);
   const matches = items
     .flatMap((e) => {
-      const corpus = [e.from, e.subject, e.excerpt].join(" ").toLowerCase();
-      if (!terms.every((t) => corpus.includes(t))) return [];
+      const corpus = wordPositions([e.from, e.subject, e.excerpt].join(" "));
+      if (!terms.every((t) => corpus.has(t))) return [];
       const rows = facts(e.excerpt + "\n" + e.subject).filter(
         (x) => !x.tags.includes("Untrusted instruction"),
       );
@@ -153,15 +154,22 @@ export function answerFrom(q: string, items: Evidence[], pick?: number) {
               : true,
       );
       const row =
-        suitable.find((x) =>
-          terms.some((t) => x.quote.toLowerCase().includes(t)),
-        ) || suitable[0];
+        suitable.find((x) => {
+          const words = wordPositions(x.quote);
+          return terms.some((t) => words.has(t));
+        }) || suitable[0];
       return row ? [{ e, quote: row.quote }] : [];
     })
     .sort((a, b) => Date.parse(b.e.date) - Date.parse(a.e.date));
   if (!matches.length)
     return "Not confirmed in the matched mail. Check the closest sources below.";
-  const different = new Set(matches.map((x) => x.quote)).size > 1;
+  const quotes = new Set<string>();
+  const distinct = matches.filter(({ quote }) => {
+    if (quotes.has(quote)) return false;
+    quotes.add(quote);
+    return true;
+  });
+  const different = distinct.length > 1;
   const top = different
     ? matches[0]
     : matches.find((x) => x.e.n === pick) || matches[0];
@@ -177,7 +185,7 @@ export function answerFrom(q: string, items: Evidence[], pick?: number) {
     cite(top) +
     (different
       ? "\nPossible conflict or update. Compare earlier wording.\n" +
-        matches.slice(1).map(cite).join("\n")
+        distinct.slice(1).map(cite).join("\n")
       : "")
   );
 }

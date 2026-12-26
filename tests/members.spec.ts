@@ -173,3 +173,43 @@ test("switches accounts and displays the new sender after reload", async ({
   await page.getByRole("button", { name: "Compose", exact: true }).click();
   await expect(page.getByText("From two@example.org")).toBeVisible();
 });
+
+test("changing a question or retrying a failed AI request needs fresh consent", async ({
+  page,
+}) => {
+  let requests = 0;
+  await page.route("**/api/**", (r) => {
+    const path = new URL(r.request().url()).pathname.slice(5);
+    if (path === "ai/ask") {
+      requests++;
+      return r.fulfill({ status: 503, json: { error: "Temporary problem" } });
+    }
+    const data: Record<string, unknown> = {
+      session: {
+        authenticated: true,
+        workspace: "synthetic",
+        email: "me@example.org",
+      },
+      settings: { cloudAI: true },
+      ai: { jobs: [], cloud: true, paired: false, used: 0, limit: 20 },
+      "google/status": { scopes: ["gmail"] },
+    };
+    return r.fulfill({ json: data[path] ?? {} });
+  });
+  await page.goto("/#AI%20Assistant");
+  await page.getByLabel("Processing mode").selectOption("cloud");
+  const question = page.getByLabel("Question", { exact: true });
+  const consent = page.getByLabel(/Allow Workers AI/);
+  const ask = page.getByRole("button", { name: "Ask", exact: true });
+  await question.fill("First question");
+  await consent.check();
+  await question.fill("Different question");
+  await expect(consent).not.toBeChecked();
+  await expect(ask).toBeDisabled();
+  await consent.check();
+  await ask.click();
+  await expect(page.getByText("Temporary problem")).toBeVisible();
+  await expect(consent).not.toBeChecked();
+  await expect(ask).toBeDisabled();
+  expect(requests).toBe(1);
+});
