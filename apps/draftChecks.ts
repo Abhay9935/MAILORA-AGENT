@@ -6,6 +6,7 @@ import {
   dateSignal,
   type Source,
 } from "./decision";
+import { currentText } from "./inboxAnswers";
 import { wrapReply, type ReplyStyle } from "./replyStyle";
 export type ToneProfile = Pick<ReplyStyle, "greeting" | "tone" | "closing"> & {
   email: string;
@@ -80,7 +81,7 @@ export function safeDraft(
   sender: string,
   variant = 0,
 ) {
-  const body = info.last.body;
+  const body = currentText(info.last.body);
   const hindi = /[\u0900-\u097f]/.test(body),
     mixed = /\b(kal|aaj|bhej\w*|karo|hai|kya)\b/i.test(body);
   const opening = hindi

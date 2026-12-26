@@ -4,7 +4,7 @@ export function currentText(text: string) {
   const lines: string[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (
-      /^\s*(?:on .{1,400} wrote:|--+\s*original message\s*--+|--\s*$)/i.test(
+      /^\s*(?:on .{1,400} wrote:|--+\s*(?:original|forwarded) message\s*--+|begin forwarded message:|--\s*$)/i.test(
         line,
       )
     )
@@ -32,14 +32,41 @@ const dates =
 const tasks =
   /\b(please|could you|can you|would you|need you|action required|confirm|review|submit|complete|respond|request|approve|send|sign|follow up)\b|\?$/i;
 const skip = new Set(
-  "find the what when who which from about all unread summarize show please draft reply response messages message email emails latest inbox recent received this should need respond action summary follow next tasks with for and did have any are that tell write give does must answer required can you which needs mine was how newest last one create help suggest".split(
+  "find the what when who which from about all unread summarize show please draft reply response messages message email emails latest inbox recent received this should need respond action summary follow next tasks with for and did have any are that tell write give does must answer required can you which needs mine was how newest last one create help suggest regarding could would".split(
     " ",
   ),
 );
 export function questionTerms(question: string) {
-  return [...new Set(question.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])]
+  return [
+    ...new Set(
+      question
+        .normalize("NFC")
+        .toLowerCase()
+        .match(/[\p{L}\p{M}\p{N}]{3,}/gu) || [],
+    ),
+  ]
     .filter((w) => !skip.has(w))
     .slice(0, 24);
+}
+// Match complete words, including combining marks in names and Hindi text.
+// Keep offsets into the original string for selecting the evidence window.
+export function wordPositions(text: string) {
+  const positions = new Map<string, number>();
+  for (const match of text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+    const word = match[0].normalize("NFC").toLowerCase();
+    if (!positions.has(word)) positions.set(word, match.index);
+  }
+  return positions;
+}
+export function mentionsName(question: string, name: string) {
+  const words = (s: string) =>
+    s
+      .normalize("NFC")
+      .toLowerCase()
+      .match(/[\p{L}\p{N}\p{M}]+/gu)
+      ?.join(" ");
+  const target = words(name);
+  return !!target && (" " + words(question) + " ").includes(" " + target + " ");
 }
 export function intent(q: string) {
   return /\b(draft|write|suggest)\b.*\b(reply|response)\b/i.test(q)
@@ -51,6 +78,17 @@ export function intent(q: string) {
           )
         ? "tasks"
         : "summary";
+}
+export function topicTerms(question: string) {
+  const kind = intent(question);
+  return questionTerms(question).filter(
+    (w) =>
+      !/^(starred|still|pending|say|said|much|how|amount|price|cost|total|date|owe|open|attention)$/.test(
+        w,
+      ) &&
+      !(kind === "dates" && /^(deadlines?|due)$/.test(w)) &&
+      !(kind === "tasks" && /^(needs?|tasks?)$/.test(w)),
+  );
 }
 export function signals(kind: ReturnType<typeof intent>, line: string) {
   return kind === "dates"
@@ -71,16 +109,19 @@ export function keyLines(body: string, question: string, limit = 2) {
         !/^(>|unsubscribe|view in browser|on .* wrote:)/i.test(s),
     )
     .slice(0, 150)
-    .map((s, i) => ({
-      s,
-      i,
-      weight:
-        (signals(kind, s) ? 10 : 0) +
-        terms.filter((w) => s.toLowerCase().includes(w)).length * 3 +
-        Number(tasks.test(s)) +
-        Number(signals("dates", s)) +
-        Number(i === 0),
-    }))
+    .map((s, i) => {
+      const words = wordPositions(s);
+      return {
+        s,
+        i,
+        weight:
+          (signals(kind, s) ? 10 : 0) +
+          terms.filter((w) => words.has(w)).length * 3 +
+          Number(tasks.test(s)) +
+          Number(signals("dates", s)) +
+          Number(i === 0),
+      };
+    })
     .sort((a, b) => b.weight - a.weight)
     .slice(0, limit)
     .sort((a, b) => a.i - b.i)
@@ -144,4 +185,16 @@ export function extractAnswer(q: string, items: Evidence[]) {
       " in the matched excerpts. Check the original messages."
     );
   return lines.join("\n\n");
+}
+export function eligibleMail(question: string, labels: string[], from: string) {
+  const sender = /\bfrom\s+([\p{L}\p{M}\p{N}]+)/iu.exec(question)?.[1];
+  if (sender && !skip.has(sender.toLowerCase()) && !mentionsName(from, sender))
+    return false;
+  return (
+    !labels.some((l) => ["TRASH", "SPAM", "DRAFT"].includes(l)) &&
+    !(intent(question) === "draft" && labels.includes("SENT")) &&
+    (!/\bstarred\b/i.test(question) || labels.includes("STARRED")) &&
+    (!/\binbox\b/i.test(question) || labels.includes("INBOX")) &&
+    (!/\bunread\b/i.test(question) || labels.includes("UNREAD"))
+  );
 }

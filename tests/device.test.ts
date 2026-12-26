@@ -104,3 +104,77 @@ it("keeps old deadlines out of the current message and filters starred mail", ()
   expect(extractAnswer("Show deadlines", matches)).toContain("15 May");
   expect(matches[0].excerpt).not.toMatch(/Friday|Tuesday/);
 });
+
+import { answerFrom, signalsFor } from "../apps/attention";
+import { currentText, mentionsName, eligibleMail } from "../apps/inboxAnswers";
+import { plan, safeDraft } from "../apps/draftChecks";
+
+it("ignores forwarded deadlines, language and signoffs in current replies", () => {
+  const body =
+    "Can you review the brief?\n---------- Forwarded message ---------\nDear Alex,\nकल deadline Friday.\nSincerely,";
+  const m = {
+    id: "one",
+    from: "Sam <sam@example.org>",
+    subject: "Brief",
+    date: 1,
+    labels: ["INBOX"],
+    body,
+  };
+  expect(currentText(body)).toBe("Can you review the brief?");
+  expect(signalsFor(m).reasons).not.toContain("Date or deadline mentioned");
+  expect(safeDraft(plan([m], m), defaults, m.from)).toContain("Hi Sam,");
+  expect(inferStyle([body, body]).closing).toBe("");
+});
+it("centres evidence on the requested deadline even after earlier dates", () => {
+  const messages = retrieve("When is the launch due?", [
+    {
+      id: "1",
+      date: 1,
+      from: "Lee",
+      labels: ["INBOX"],
+      subject: "Updates",
+      body:
+        "Sales meet Monday. " +
+        "Other details. ".repeat(70) +
+        "Launch is due Friday.",
+    },
+  ]);
+  expect(answerFrom("When is the launch due?", messages)).toContain(
+    "Launch is due Friday.",
+  );
+});
+it("keeps names and labels separate in semantic search and private notes", () => {
+  expect(mentionsName("Anything pending for Joanne?", "Ann")).toBe(false);
+  expect(mentionsName("What is pending for Riya Sharma?", "Riya Sharma")).toBe(
+    true,
+  );
+  expect(mentionsName("pending", "")).toBe(false);
+  expect(
+    eligibleMail("Summarize unread", ["INBOX", "DRAFT", "UNREAD"], "Sam"),
+  ).toBe(false);
+  expect(eligibleMail("Show starred deadlines", ["INBOX"], "Sam")).toBe(false);
+  expect(eligibleMail("Draft a reply", ["INBOX", "SENT"], "Sam")).toBe(false);
+  expect(eligibleMail("Summarize unread", ["INBOX", "UNREAD"], "Sam")).toBe(
+    true,
+  );
+});
+it("does not mistake update for a date request or repeat the same quote", () => {
+  const e = {
+    id: "1",
+    n: 1,
+    from: "Riya",
+    date: "2026-01-03",
+    subject: "Team update",
+    excerpt: "The update is ready.",
+  };
+  expect(answerFrom("What is the update?", [e])).toContain(
+    "The update is ready.",
+  );
+  const result = answerFrom("When?", [
+    e,
+    { ...e, n: 2, excerpt: "Due Friday." },
+    { ...e, n: 3, excerpt: "Due Monday." },
+    { ...e, n: 4, excerpt: "Due Monday." },
+  ]);
+  expect(result.match(/Due Monday/g)).toHaveLength(1);
+});

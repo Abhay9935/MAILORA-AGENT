@@ -1,4 +1,5 @@
 import { defaults as replyDefaults, tones, inferStyle } from "../replyStyle";
+import { intent } from "../inboxAnswers";
 import { searchMail } from "./google";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -138,10 +139,7 @@ app.post("/ai/context", async (c) => {
     ? (await searchMail(c.env, gmailQuery, undefined, true)).messages
     : await list<Message>(c.env, "messages", 100);
   const evidence = retrieve(question, records);
-  const preferences = (await list<{ text: string }>(c.env, "memory", 8)).map(
-    (m) => m.text.slice(0, 180),
-  );
-  return c.json({ evidence, preferences, paused: !!(await paused(c.env)) });
+  return c.json({ evidence, paused: !!(await paused(c.env)) });
 });
 app.post("/ai/ask", async (c) => {
   const env = c.env;
@@ -163,11 +161,12 @@ app.post("/ai/ask", async (c) => {
     question,
     sources: evidence.map(({ id, subject }) => ({ id, subject })),
   };
-  const preferences = (await list<{ text: string }>(env, "memory", 8)).map(
-    (m) => m.text.slice(0, 180),
-  );
+  const memory =
+    mode === "rules" ? [] : await list<{ text: string }>(env, "memory", 8);
+  const preferences = memory.map((m) => m.text.slice(0, 180));
   const restricted =
-    sensitive([question, ...preferences].join(" ")) ||
+    sensitive(question) ||
+    memory.some((m) => sensitive(m.text)) ||
     records.some(
       (m) =>
         selected.has(m.id) && sensitive([m.subject, m.from, m.body].join(" ")),
@@ -192,6 +191,16 @@ app.post("/ai/ask", async (c) => {
   if (!evidence.length || settings?.paused) path = "rules";
   if (path === "cloud") {
     job.answer = await cloudAnswer(env, messages);
+    // A generated summary must cite an available source. Draft text may
+    // omit citations, but it must never point at a nonexistent source.
+    if (job.answer) {
+      const refs = [...job.answer.matchAll(/\[(\d+)\]/g)];
+      if (
+        (!refs.length && intent(question) !== "draft") ||
+        refs.some(([, n]) => !evidence.some((e) => String(e.n) === n))
+      )
+        job.answer = undefined;
+    }
     if (!job.answer) path = mode === "hybrid" ? "local" : "rules";
   }
   if (path === "local" && !status.paired) path = "rules";
