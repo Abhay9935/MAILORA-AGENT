@@ -39,6 +39,7 @@ import {
 import { Brand } from "./Brand";
 import {
   verifyIdleSession,
+  watchInbox,
   client,
   api,
   refreshPaths,
@@ -123,6 +124,7 @@ function applyTheme(light: boolean) {
 applyTheme(localStorage.theme !== "dark");
 
 function Shell() {
+  useEffect(watchInbox, []);
   const [page, set] = useState(current),
     [fold, toggle] = useState(false),
     [mobile, show] = useState(false),

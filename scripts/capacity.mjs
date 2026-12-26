@@ -25,7 +25,7 @@ assert(
     Math.max(newMail, tasks) <= minutes * 2,
 );
 const previous = process.argv.includes("--previous");
-const { refreshPeriod, needsSessionCheck, nextMailCheck } =
+const { refreshPeriod, needsSessionCheck, nextMailCheck, canReuseInbox } =
   await import("../apps/inboxCache.ts");
 const bundle = await build({
   stdin: {
@@ -213,8 +213,10 @@ async function call(i, path, body) {
   }
   const result = await res.json();
   if (path === "session") assert.equal(result.email, u.email);
-  if (path === "google/messages")
+  if (path === "google/messages") {
     assert(result.some((row) => row.subject === u.email));
+    lastReads[i] = now;
+  }
   samples.push(performance.now() - start);
   return result;
 }
@@ -314,6 +316,9 @@ async function schedule() {
   }
 }
 const lastChecks = new Array(count).fill(0);
+const lastReads = new Array(count).fill(0);
+const evidence = Array.from({ length: count }, () => ({}));
+let reused = 0;
 const visit = async (i, paths) => {
   for (const p of paths) await call(i, p);
 };
@@ -345,7 +350,23 @@ for (let tick = 0; tick < minutes * 2; tick++) {
             elapsed % 120000 === 0 &&
             (previous || needsSessionCheck(now, lastChecks[i]))
           );
-        return elapsed % (previous ? 300000 : refreshPeriod("/" + path)) === 0;
+        const period = previous ? 300000 : refreshPeriod("/" + path);
+        if (elapsed % period !== 0) return false;
+        if (
+          !previous &&
+          path === "google/messages" &&
+          canReuseInbox(
+            now,
+            lastReads[i],
+            lastChecks[i],
+            evidence[i],
+            elapsed / period,
+          )
+        ) {
+          reused++;
+          return false;
+        }
+        return true;
       });
       await visit(i, due);
     }
@@ -356,6 +377,7 @@ for (let tick = 0; tick < minutes * 2; tick++) {
     nextDue[i] = now + next.delay;
     quiet[i] = next.quiet;
     lastChecks[i] = now;
+    evidence[i] = r;
     if (!r.checked) stats.deferred++;
     if (r.changed) stats.changed++;
     if (r.changed) await call(i, "google/messages");
@@ -369,6 +391,7 @@ console.log(
     initialMs,
     slowestRoundMs: Math.max(...rounds),
     checks,
+    reused,
     scheduledCalls,
   }),
 );

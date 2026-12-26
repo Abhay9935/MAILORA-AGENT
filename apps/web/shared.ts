@@ -1,4 +1,9 @@
-import { refreshPeriod, needsSessionCheck } from "../inboxCache";
+import {
+  refreshPeriod,
+  needsSessionCheck,
+  canReuseInbox,
+  type MailCheck,
+} from "../inboxCache";
 import { eraseOffline } from "./offline/store";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 export const client = new QueryClient({
@@ -6,6 +11,32 @@ export const client = new QueryClient({
 });
 let workspace: string | undefined;
 let lastCheck = 0;
+let evidence: MailCheck = {};
+let inboxReadStarted = 0;
+
+// One timer for the first page even when several panels use the same query.
+// Manual refresh, invalidation, focus and older pages still use React Query.
+export function watchInbox() {
+  let round = 0;
+  const timer = setInterval(() => {
+    round++;
+    if (document.hidden || !navigator.onLine || !workspace) return;
+    const key = ["/google/messages"];
+    const state = client.getQueryState(key);
+    if (!state || state.fetchStatus !== "idle") return;
+    if (
+      state.status === "success" &&
+      !state.isInvalidated &&
+      canReuseInbox(Date.now(), inboxReadStarted, lastCheck, evidence, round)
+    )
+      return;
+    void client.refetchQueries(
+      { queryKey: key, exact: true, type: "active" },
+      { cancelRefetch: false },
+    );
+  }, refreshPeriod("/google/messages"));
+  return () => clearInterval(timer);
+}
 export function verifyIdleSession() {
   if (
     !document.hidden &&
@@ -46,6 +77,7 @@ export async function api<T = any>(
   const headers: Record<string, string> = {};
   if (workspace) headers["X-Workspace"] = workspace;
   const started = Date.now();
+  if (path === "/google/check-new") evidence = {};
   const response = await fetch(
     "/api" + path,
     body === undefined
@@ -89,6 +121,8 @@ export async function api<T = any>(
     );
   if (boundary || path === "/login") {
     lastCheck = 0;
+    inboxReadStarted = 0;
+    evidence = {};
     changes?.postMessage("reset");
     if (boundary && path !== "/google/disconnect") client.clear();
   }
@@ -96,8 +130,17 @@ export async function api<T = any>(
     path === "/google/check-new" &&
     headers["X-Workspace"] &&
     headers["X-Workspace"] === workspace
-  )
+  ) {
     lastCheck = started;
+    evidence = result;
+  }
+  if (
+    path === "/google/messages" &&
+    workspace &&
+    headers["X-Workspace"] === workspace &&
+    !signal?.aborted
+  )
+    inboxReadStarted = started;
   if (path === "/session") {
     if (workspace && workspace !== result.workspace) {
       eraseOffline();
@@ -128,8 +171,10 @@ export function useData<T = any>(path: string) {
         }
       : period > 30000
         ? {
-            refetchInterval: period,
-            staleTime: period === 900000 ? 120000 : 60000,
+            refetchInterval:
+              path === "/google/messages" ? (false as const) : period,
+            staleTime:
+              period === 1800000 ? 300000 : period === 900000 ? 120000 : 60000,
           }
         : {}),
   });
