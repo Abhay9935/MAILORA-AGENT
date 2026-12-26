@@ -119,7 +119,7 @@ export function useData<T = any>(path: string) {
   const period = refreshPeriod(path);
   return useQuery({
     queryKey: [path],
-    queryFn: () => api<T>(path),
+    queryFn: ({ signal }) => api<T>(path, undefined, signal),
     ...(path === "/session"
       ? {
           refetchInterval: false as const,
@@ -132,6 +132,13 @@ export function useData<T = any>(path: string) {
             staleTime: period === 900000 ? 120000 : 60000,
           }
         : {}),
+  });
+}
+// Include paginated query keys for the affected resource only.
+export function refreshPaths(...paths: string[]) {
+  return client.invalidateQueries({
+    predicate: ({ queryKey }) =>
+      paths.includes(String(queryKey[0]).split("?")[0]),
   });
 }
 export function refresh() {

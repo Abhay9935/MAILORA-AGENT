@@ -1,5 +1,5 @@
 import Chime from "./Chime";
-import { nextMailCheck } from "../inboxCache";
+import { startMailChecks } from "./mailChecks";
 import "./base.css";
 import "./shell.css";
 import { createRoot } from "react-dom/client";
@@ -36,9 +36,16 @@ import {
   ChevronDown,
   Menu,
 } from "lucide-react";
-import Cover, { Brand } from "./Cover";
-import { verifyIdleSession, client, api, refresh, useData } from "./shared";
-import Home from "./Home";
+import { Brand } from "./Brand";
+import {
+  verifyIdleSession,
+  client,
+  api,
+  refreshPaths,
+  useData,
+} from "./shared";
+const Cover = lazy(() => import("./Cover"));
+const Home = lazy(() => import("./Home"));
 const Work = lazy(() => import("./Work")),
   Mail = lazy(() => import("./Mail")),
   Assistant = lazy(() => import("./Assistant"));
@@ -132,48 +139,9 @@ function Shell() {
     !(alerts.watch > Date.now())
   );
   useEffect(() => {
-    if (!poll) return;
-    let busy = false,
-      stopped = false,
-      quiet = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    async function check() {
-      if (busy || stopped || document.hidden || !navigator.onLine) return;
-      clearTimeout(timer);
-      busy = true;
-      const start = Date.now();
-      let result = { checked: false, changed: false };
-      try {
-        result = await api("/google/check-new", {});
-        if (!stopped && result.changed)
-          await Promise.all(
-            ["/google/messages", "/away"].map((key) =>
-              client.invalidateQueries({ queryKey: [key] }),
-            ),
-          );
-      } catch {
-        // The next attempt uses the quiet interval.
-      } finally {
-        busy = false;
-        const next = nextMailCheck(quiet, result);
-        quiet = next.quiet;
-        if (!stopped)
-          timer = setTimeout(
-            check,
-            Math.max(1000, next.delay - (Date.now() - start)),
-          );
-      }
-    }
-    void check();
-    document.addEventListener("visibilitychange", check);
-    window.addEventListener("online", check);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", check);
-      window.removeEventListener("online", check);
-    };
-  }, [poll]);
+    if (poll && session.data?.workspace)
+      return startMailChecks(session.data.workspace);
+  }, [poll, session.data?.workspace]);
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
     const receive = (event: MessageEvent) => {
@@ -186,7 +154,7 @@ function Shell() {
   }, []);
   const pause = useMutation({
     mutationFn: () => api("/settings", { paused: !paused }),
-    onSuccess: () => refresh(),
+    onSuccess: () => refreshPaths("/settings", "/engine"),
   });
   function command() {
     search("");
@@ -400,7 +368,18 @@ function App() {
   return session.data.authenticated ? (
     <Shell />
   ) : (
-    <Cover google={session.data.google} selfSignup={session.data.selfSignup} />
+    <Suspense
+      fallback={
+        <div className="cover">
+          <Brand />
+        </div>
+      }
+    >
+      <Cover
+        google={session.data.google}
+        selfSignup={session.data.selfSignup}
+      />
+    </Suspense>
   );
 }
 createRoot(document.getElementById("root")!).render(
