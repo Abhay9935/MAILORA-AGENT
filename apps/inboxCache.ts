@@ -6,6 +6,9 @@ export function needsSessionCheck(now: number, lastCheck: number) {
 
 export function refreshPeriod(path: string) {
   switch (path.split("?")[0]) {
+    case "/google/labels":
+    case "/priority":
+      return 1800000;
     case "/contact-tones":
     case "/reply-style":
     case "/signature":
@@ -16,8 +19,6 @@ export function refreshPeriod(path: string) {
     case "/cleanup":
     case "/briefing":
     case "/style-learning":
-    case "/google/labels":
-    case "/priority":
     case "/settings":
     case "/google/status":
     case "/engine":
@@ -47,4 +48,33 @@ export function nextMailCheck(
       ? Math.min(5, quiet + 1)
       : 5;
   return { quiet: count, delay: count >= 5 ? 120000 : 30000 };
+}
+
+export type MailCheck = {
+  checked?: boolean;
+  changed?: boolean;
+  unchangedMs?: number;
+};
+
+// Only reuse an inbox snapshot that covers the last server sync. Use the
+// start of the read, not its completion. Force every third scheduled read.
+export function canReuseInbox(
+  now: number,
+  loaded: number,
+  checkedAt: number,
+  check: MailCheck,
+  round: number,
+) {
+  return (
+    round % 3 !== 0 &&
+    loaded > 0 &&
+    checkedAt >= loaded &&
+    now >= checkedAt &&
+    now - checkedAt <= 130000 &&
+    check.checked === true &&
+    check.changed === false &&
+    typeof check.unchangedMs === "number" &&
+    Number.isFinite(check.unchangedMs) &&
+    check.unchangedMs >= checkedAt - loaded
+  );
 }

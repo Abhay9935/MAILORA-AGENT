@@ -298,3 +298,60 @@ test("visible tabs share Gmail checks and take over when the first closes", asyn
   await expect.poll(() => checks).toBe(2);
   await expect.poll(() => reads).toBe(3);
 });
+
+test("a verified quiet inbox reuses mail, then falls back after a failed check", async ({
+  page,
+}) => {
+  await page.clock.install();
+  let checks = 0,
+    reads = 0,
+    failed = false;
+  await page.route("**/api/**", (r) => {
+    const path = new URL(r.request().url()).pathname.slice(5);
+    if (path === "google/messages") reads++;
+    if (path === "google/check-new") {
+      checks++;
+      if (failed) return r.fulfill({ status: 503, json: { error: "busy" } });
+    }
+    const data: Record<string, unknown> = {
+      session: {
+        authenticated: true,
+        workspace: "abc",
+        email: "test@example.org",
+      },
+      "google/status": {
+        scopes: ["gmail"],
+        configured: true,
+        push: true,
+        fast: true,
+      },
+      "google/check-new": {
+        checked: true,
+        changed: false,
+        unchangedMs: 3600000,
+      },
+      settings: {},
+      priority: { enabled: false, senders: [] },
+      snooze: {},
+      engine: { items: [], activity: [], stats: {} },
+    };
+    return r.fulfill({ json: data[path] ?? [] });
+  });
+  await page.goto("/#Smart%20Inbox");
+  await expect.poll(() => reads).toBe(1);
+  await expect.poll(() => checks).toBe(1);
+  for (let i = 2; i <= 5; i++) {
+    await page.clock.fastForward(30100);
+    await expect.poll(() => checks).toBe(i);
+  }
+  await page.clock.fastForward(121000);
+  await expect.poll(() => checks).toBe(6);
+  await page.clock.fastForward(65000);
+  await page.waitForTimeout(150);
+  expect(reads).toBe(1);
+  failed = true;
+  await page.clock.fastForward(121000);
+  await expect.poll(() => checks).toBe(7);
+  await page.clock.fastForward(180000);
+  await expect.poll(() => reads).toBe(2);
+});

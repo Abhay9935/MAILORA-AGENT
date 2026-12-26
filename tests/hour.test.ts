@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   nextMailCheck,
+  canReuseInbox,
   needsSessionCheck,
   refreshPeriod,
 } from "../apps/inboxCache";
@@ -30,4 +31,19 @@ it("reduces optional work without starving the oldest mailbox", () => {
   expect(slots(12000, 0)).toBe(2);
   expect(slots(10000, 20000, 2000)).toBe(2);
   expect(slots(20000, 26000, 2000)).toBe(1);
+});
+
+it("requires recent sync evidence for the exact inbox snapshot and forces periodic reads", () => {
+  const proof = { checked: true, changed: false, unchangedMs: 300000 };
+  const can = (check: Parameters<typeof canReuseInbox>[3], round = 1) =>
+    canReuseInbox(400000, 1000, 301000, check, round);
+  expect(can(proof)).toBe(true);
+  expect(can(proof, 2)).toBe(true);
+  expect(can(proof, 3)).toBe(false);
+  expect(can({ ...proof, unchangedMs: 299999 })).toBe(false);
+  expect(can({ ...proof, changed: true })).toBe(false);
+  expect(can({ ...proof, checked: false })).toBe(false);
+  expect(can({})).toBe(false);
+  expect(canReuseInbox(450000, 1000, 301000, proof, 1)).toBe(false);
+  expect(canReuseInbox(400000, 302000, 301000, proof, 1)).toBe(false);
 });

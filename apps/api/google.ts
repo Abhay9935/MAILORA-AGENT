@@ -782,6 +782,10 @@ async function pull(env: Env, token: string, snapshot?: HistorySnapshot) {
 // A quick check already holds the browser rate claim. Only take the
 // mailbox write lease when there is work. pull rereads the current cursor.
 export async function sync(env: Env, manual = false, quick = false) {
+  await syncMailbox(env, manual, quick);
+}
+
+async function syncMailbox(env: Env, manual: boolean, quick: boolean) {
   let held = false;
   let nonce = "";
   async function acquire() {
@@ -835,7 +839,7 @@ export async function sync(env: Env, manual = false, quick = false) {
       if (!cursor?.history) return;
       if (!cursor.page && !cursor.offset) {
         const profile = await request(g.token, base + "profile");
-        if (profile.historyId === cursor.history) return;
+        if (profile.historyId === cursor.history) return "unchanged";
       }
     }
     if (!(await acquire())) return;
@@ -911,11 +915,15 @@ app.post("/check-new", async (c) => {
     .run();
   if (!claim.meta.changes) return c.json({ checked: false });
   const last = await get(env, "google", "lastSync");
-  await sync(env, false, true);
-  return c.json({
-    checked: true,
-    changed: last !== (await get(env, "google", "lastSync")),
-  });
+  const verified = await syncMailbox(env, false, true);
+  const changed = last !== (await get(env, "google", "lastSync"));
+  // A deferred check (backoff, lost lease, missing grant) cannot validate cache.
+  // Send a duration to avoid relying on the browser and server clocks matching.
+  const unchangedMs =
+    verified === "unchanged" && !changed && typeof last === "number" && last > 0
+      ? Math.max(0, now - last)
+      : undefined;
+  return c.json({ checked: true, changed, unchangedMs });
 });
 app.post("/sync", async (c) => {
   await sync(c.env, true);
