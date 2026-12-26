@@ -55,8 +55,10 @@ test("local document preview, category correction and English OCR", async ({
       }),
     ),
   };
+  let downloads = 0;
   await page.route("**/api/google/**", (r) => {
     const path = new URL(r.request().url()).pathname.split("/").pop()!;
+    if (path === msg.attachments[3].id) downloads++;
     if (/^\d$/.test(path))
       return r.fulfill({
         body: files[Number(path)],
@@ -92,10 +94,13 @@ test("local document preview, category correction and English OCR", async ({
   await expect(page.locator("pre").first()).toContainText("Meeting Monday", {
     timeout: 15000,
   });
+  await preview.last().click();
+  await expect(page.getByAltText("meeting.png")).toBeVisible();
   await page.getByText("Scan image · English").click();
   await expect(page.locator("pre").last()).toContainText("Monday meeting", {
     timeout: 10000,
   });
+  expect(downloads).toBe(1);
   await page.reload();
   await page.locator(".mx-item button").first().click();
   await expect(category).toHaveValue("Legal");

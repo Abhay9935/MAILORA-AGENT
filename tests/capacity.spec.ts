@@ -97,6 +97,74 @@ test("type to filter memory, submit to search Gmail and only reload labels after
   await expect.poll(() => paths).toEqual(["google/labels", "google/labels"]);
 });
 
+test("switching folders cancels a slow search and overlapping pages show each message once", async ({
+  page,
+}) => {
+  const message = {
+    id: "one",
+    subject: "First match",
+    from: "A",
+    to: "B",
+    date: 1,
+    labels: ["INBOX"],
+    body: "sample",
+    attachments: [],
+  };
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/**", async (r) => {
+    const url = new URL(r.request().url());
+    const path = url.pathname.slice(5);
+    if (path === "google/search") {
+      if (url.searchParams.get("q") === "slow") await waiting;
+      return r.fulfill({
+        json: url.searchParams.get("page")
+          ? {
+              messages: [
+                message,
+                { ...message, id: "two", subject: "Second match" },
+              ],
+            }
+          : { messages: [message], nextPageToken: "next" },
+      });
+    }
+    const payload: Record<string, unknown> = {
+      session: {
+        authenticated: true,
+        workspace: "abc",
+        email: "test@example.invalid",
+      },
+      "google/status": { scopes: ["gmail"], configured: true },
+      "google/messages": [message],
+      settings: {},
+      snooze: {},
+      engine: { items: [], activity: [], stats: {} },
+    };
+    return r.fulfill({ json: payload[path] ?? [] });
+  });
+  await page.goto("/#Smart%20Inbox");
+  const input = page.getByLabel("Search Gmail", { exact: true });
+  await input.fill("slow");
+  const start = page.waitForRequest((r) => r.url().includes("/google/search?"));
+  const cancelled = page.waitForEvent("requestfailed", (r) =>
+    r.url().includes("/google/search?"),
+  );
+  await input.press("Enter");
+  await start;
+  const sent = page.getByRole("button", { name: "Sent", exact: true });
+  await sent.click();
+  release();
+  await cancelled;
+  await expect(sent).toHaveAttribute("aria-current", "true");
+  await expect(input).toBeEnabled();
+  await input.fill("match");
+  await input.press("Enter");
+  await page.getByText("Load more", { exact: true }).click();
+  await expect(page.getByLabel("Select Second match")).toBeVisible();
+  await expect(page.getByLabel("Select First match")).toHaveCount(1);
+});
 test("a recent fast check replaces a timer check and failed checks restore it", async ({
   page,
 }) => {
