@@ -22,6 +22,7 @@ async function readPDF(
   pdf.GlobalWorkerOptions.workerSrc = (
     await import("pdfjs-dist/build/pdf.worker.min.mjs?url")
   ).default;
+  signal.throwIfAborted();
   const loading = pdf.getDocument({
     data,
     useWasm: false,
@@ -111,15 +112,23 @@ export default function Attachment({
     fail("");
     setBusy(true);
     try {
-      const data = await attachmentBytes(href);
-      op.signal.throwIfAborted();
-      if (data.byteLength > maxSize) throw Error();
-      if (image && !scan) setBlob(new Blob([data], { type: image }));
-      else {
-        const result = image
-          ? await (
-              await import("./documents/scan")
-            ).scan(new Blob([data], { type: image }), show, op.signal)
+      async function download() {
+        const data = await attachmentBytes(href, op.signal);
+        op.signal.throwIfAborted();
+        if (data.byteLength > maxSize) throw Error();
+        return data;
+      }
+      // Reuse only the image already displayed in this open preview.
+      const data = image
+        ? (blob ?? new Blob([await download()], { type: image }))
+        : await download();
+      if (data instanceof Blob && !scan) {
+        setBlob(data);
+        return;
+      }
+      const result =
+        data instanceof Blob
+          ? await (await import("./documents/scan")).scan(data, show, op.signal)
           : ext === "pdf"
             ? await readPDF(data, op.signal, scan ? show : undefined)
             : ext === "docx" || ext === "xlsx"
@@ -129,13 +138,12 @@ export default function Attachment({
                     stream: data.byteLength > 30004,
                   })
                   .slice(0, 30000);
-        op.signal.throwIfAborted();
-        if (!result.trim() || result.includes("\0")) throw Error();
-        setText(result);
-        onPreview?.(result);
-        scanned(scan);
-        setSummary("");
-      }
+      op.signal.throwIfAborted();
+      if (!result.trim() || result.includes("\0")) throw Error();
+      setText(result);
+      onPreview?.(result);
+      scanned(scan);
+      setSummary("");
     } catch {
       if (!op.signal.aborted)
         fail(

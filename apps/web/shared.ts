@@ -31,7 +31,11 @@ if (changes)
     eraseOffline();
     location.reload();
   };
-export async function api<T = any>(path: string, body?: unknown): Promise<T> {
+export async function api<T = any>(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const boundary = [
     "/logout",
     "/erase",
@@ -45,9 +49,10 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(
     "/api" + path,
     body === undefined
-      ? { headers }
+      ? { headers, signal }
       : {
           method: "POST",
+          signal,
           headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify(body),
         },
@@ -133,8 +138,9 @@ export function refresh() {
   return client.invalidateQueries();
 }
 
-export async function attachmentBytes(path: string) {
+export async function attachmentBytes(path: string, signal?: AbortSignal) {
   const res = await fetch(path, {
+    signal,
     headers: workspace ? { "X-Workspace": workspace } : {},
     cache: "no-store",
   });

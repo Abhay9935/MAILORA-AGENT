@@ -1,5 +1,4 @@
-import { inboxRank } from "../attention";
-import { signalsFor } from "../attention";
+import { inboxRank, signalsFor } from "../attention";
 import { useQuery } from "@tanstack/react-query";
 import { Offline } from "./offline/Offline";
 import Relationships from "./relationships/Relationships";
@@ -7,7 +6,7 @@ import Attachment from "./Attachment";
 import MailBody from "./MailBody";
 import { compact } from "../mailText";
 import MessageHelp from "./MessageHelp";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   Archive,
   ArrowLeft,
@@ -364,9 +363,12 @@ function Inbox({
     queryFn: () => api<Message>("/google/cached/" + encodeURIComponent(id)),
     refetchInterval: false,
   });
-  const messages =
-    missing && original.data ? [original.data, ...loaded] : loaded;
+  const messages = useMemo(
+    () => (missing && original.data ? [original.data, ...loaded] : loaded),
+    [missing, original.data, loaded],
+  );
   function browse(n: number) {
+    cancelSearch();
     move(n);
     check([]);
     select("");
@@ -385,12 +387,12 @@ function Inbox({
       await habits.refetch();
     },
   });
+  const habitsBySender = useMemo(
+    () => new Map(habits.data?.senders?.map((h) => [h.sender, h])),
+    [habits.data?.senders],
+  );
   const habit = (m: Message) =>
-    habits.data?.senders?.find(
-      (h) => h.sender === m.from?.trim().toLowerCase(),
-    );
-  const rank = (m: Message) =>
-    inboxRank(signalsFor(m).weight, ranked ? habit(m) : undefined);
+    habitsBySender.get(m.from?.trim().toLowerCase());
   const ranked = folder === "INBOX" && !search && habits.data?.enabled;
   // Filter only loaded mail while typing. Gmail handles submitted queries,
   // including advanced operators and messages outside the loaded page.
@@ -408,49 +410,101 @@ function Inbox({
         : messages,
     [term, messages],
   );
-  const filtered = matches.filter(
-    (m) =>
-      !!search ||
-      folder === "ALL" ||
-      (folder === "SNOOZED"
-        ? !!snoozes.data?.[m.id]
-        : folder === "INBOX"
-          ? m.labels.includes(folder) && !snoozes.data?.[m.id]
-          : folder === "ARCHIVE"
-            ? !m.labels.some((v) =>
-                ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
-              )
-            : m.labels.includes(folder)),
-  );
-  if (!search && folder === "INBOX") filtered.sort((a, b) => rank(b) - rank(a));
+  const filtered = useMemo(() => {
+    const visible = matches.filter(
+      (m) =>
+        !!search ||
+        folder === "ALL" ||
+        (folder === "SNOOZED"
+          ? !!snoozes.data?.[m.id]
+          : folder === "INBOX"
+            ? m.labels.includes(folder) && !snoozes.data?.[m.id]
+            : folder === "ARCHIVE"
+              ? !m.labels.some((v) =>
+                  ["INBOX", "SPAM", "TRASH", "SENT", "DRAFT"].includes(v),
+                )
+              : m.labels.includes(folder)),
+    );
+    if (search || folder !== "INBOX") return visible;
+    // Compute each score once per inbox change, never inside the comparator.
+    return visible
+      .map((message) => ({
+        message,
+        score: inboxRank(
+          signalsFor(message).weight,
+          ranked
+            ? habitsBySender.get(message.from?.trim().toLowerCase())
+            : undefined,
+        ),
+      }))
+      .sort((a, b) => b.score - a.score)
+      .map((row) => row.message);
+  }, [matches, folder, search, snoozes.data, ranked, habitsBySender]);
   const selected = filtered.find((m) => m.id === id);
-  const thread = selected
-    ? messages
-        .filter(
-          (m) =>
-            m.id === selected.id ||
-            (m.threadId && m.threadId === selected.threadId),
-        )
-        .sort((a, b) => a.date - b.date)
-    : [];
+  const thread = useMemo(
+    () =>
+      selected
+        ? messages
+            .filter(
+              (m) =>
+                m.id === selected.id ||
+                (m.threadId && m.threadId === selected.threadId),
+            )
+            .sort((a, b) => a.date - b.date)
+        : [],
+    [selected, messages],
+  );
   const version = thread.map((x) => x.id + "-" + x.date).join(",");
   useEffect(() => preview({}), [selected?.threadId]);
+  const pendingSearch = useRef<AbortController | null>(null);
+  useEffect(() => () => pendingSearch.current?.abort(), []);
   const find = useMutation({
-    mutationFn: (token: string) =>
+    mutationFn: ({
+      token,
+      q,
+      signal,
+    }: {
+      token: string;
+      q: string;
+      signal: AbortSignal;
+    }) =>
       api<{ messages: Message[]; nextPageToken?: string }>(
-        "/google/search?" +
-          new URLSearchParams({ q: token ? submitted : query, page: token }),
+        "/google/search?" + new URLSearchParams({ q, page: token }),
+        undefined,
+        signal,
       ),
-    onSuccess: (r, token) => {
-      results([...(token ? search || [] : []), ...r.messages]);
+    onSuccess: (r, { token, q, signal }) => {
+      if (signal.aborted) return;
+      results((previous) => {
+        const byId = new Map(
+          (token ? previous || [] : []).map((m) => [m.id, m]),
+        );
+        for (const message of r.messages) byId.set(message.id, message);
+        return [...byId.values()];
+      });
       page(r.nextPageToken);
       select("");
       check([]);
       open("ALL");
-      if (!token) submit(query);
+      if (!token) submit(q);
     },
   });
+  function searchGmail(token: string) {
+    pendingSearch.current?.abort();
+    pendingSearch.current = new AbortController();
+    find.mutate({
+      token,
+      q: token ? submitted : query,
+      signal: pendingSearch.current.signal,
+    });
+  }
+  function cancelSearch() {
+    pendingSearch.current?.abort();
+    pendingSearch.current = null;
+    find.reset();
+  }
   function navigate(f: string) {
+    cancelSearch();
     move(0);
     open(f);
     select("");
@@ -546,7 +600,7 @@ function Inbox({
           className="mx-row mx-search"
           onSubmit={(e) => {
             e.preventDefault();
-            if (query.trim()) find.mutate("");
+            if (query.trim()) searchGmail("");
           }}
         >
           <input
@@ -726,7 +780,7 @@ function Inbox({
               {next && (
                 <button
                   disabled={find.isPending}
-                  onClick={() => find.mutate(next)}
+                  onClick={() => searchGmail(next)}
                 >
                   Load more
                 </button>
