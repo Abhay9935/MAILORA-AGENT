@@ -22,7 +22,7 @@ import {
   Tag,
 } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
-import { api, client, useData, refresh } from "./shared";
+import { api, useData, refreshPaths } from "./shared";
 import { Calendar } from "./MailCalendar";
 import { Compose, empty, type Draft } from "./MailCompose";
 import { addresses } from "./MailUtils";
@@ -142,12 +142,7 @@ function Mailbox({
   );
 }
 function refreshMailbox() {
-  return client.invalidateQueries({
-    predicate: ({ queryKey }) =>
-      ["/google/messages", "/engine"].includes(
-        String(queryKey[0]).split("?")[0],
-      ),
-  });
+  return refreshPaths("/google/messages", "/engine");
 }
 function Groups({ data }: { data: Message[] }) {
   const groups = new Map<string, Message[]>();
@@ -215,13 +210,13 @@ function Outbox() {
     mutationFn: ({ key, action }: { key: string; action: string }) =>
       api("/google/series", { key, action }),
     onSuccess: async () => {
-      await refresh();
+      await refreshPaths("/outbox", "/engine");
     },
   });
   const cancel = useMutation({
     mutationFn: (id: string) => api("/outbox", { id }),
     onSuccess: () => {
-      void refresh();
+      void refreshPaths("/outbox", "/engine");
     },
   });
   return (
@@ -524,7 +519,16 @@ function Inbox({
       }
       if (search) navigate("ALL");
       if (path === "modify") await refreshMailbox();
-      else await refresh();
+      else
+        await refreshPaths(
+          "/google/messages",
+          "/google/status",
+          "/engine",
+          "/away",
+          "/snooze",
+          "/priority",
+          "/outbox",
+        );
     },
   });
   function modify(change: object) {

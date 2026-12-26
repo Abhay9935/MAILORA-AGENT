@@ -390,3 +390,55 @@ test("local multilingual writing previews and appends only on request", async ({
   await expect(page.getByText(/Template only/)).toBeVisible();
   await expect(page.getByText("Invented $400")).toHaveCount(0);
 });
+
+test("edits during a slow save update the same draft and manual save skips redundant autosave", async ({
+  page,
+}) => {
+  const drafts: { body: string; draftId?: string }[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let sends = 0;
+  await page.route("**/api/google/**", async (r) => {
+    const path = new URL(r.request().url()).pathname.split("/").pop();
+    if (path === "send") sends++;
+    if (path === "draft") {
+      drafts.push(r.request().postDataJSON());
+      if (drafts.length === 1) await pending;
+      return r.fulfill({ json: { id: "draft-one" } });
+    }
+    return r.fulfill({
+      json:
+        path === "status" ? { email: "me@example.org", scopes: ["gmail"] } : [],
+    });
+  });
+  await page.goto("/#Smart%20Inbox");
+  await page
+    .getByLabel("Owner password", { exact: true })
+    .fill(process.env.TEST_PASSWORD!);
+  await page.getByText("Unlock workspace", { exact: true }).click();
+  await page.getByRole("button", { name: "Compose", exact: true }).click();
+  await page.getByLabel("TO", { exact: true }).fill("test@example.org");
+  const body = page.getByLabel("Message", { exact: true });
+  const save = page.getByText("Save draft", { exact: true });
+  await body.fill("First");
+  await save.click();
+  await expect.poll(() => drafts.length).toBe(1);
+  await body.fill("Second");
+  await body.fill("Latest edit");
+  await page.waitForTimeout(2600);
+  expect(drafts.length).toBe(1);
+  release();
+  await expect(page.getByText("Saved in Gmail drafts")).toBeVisible();
+  expect(drafts[1]).toMatchObject({
+    body: "Latest edit",
+    draftId: "draft-one",
+  });
+  await body.fill("Manual");
+  await save.click();
+  await expect.poll(() => drafts.length).toBe(3);
+  await page.waitForTimeout(2600);
+  expect(drafts.length).toBe(3);
+  expect(sends).toBe(0);
+});

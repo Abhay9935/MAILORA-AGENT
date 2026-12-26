@@ -320,6 +320,9 @@ async function request(
 ): Promise<any> {
   const response = await fetch(url, {
     method,
+    // Bound stalled reads so a sync can release its lease and back off.
+    // Delivery and other mutations keep their existing handling.
+    signal: method === "GET" ? AbortSignal.timeout(15000) : undefined,
     headers: {
       Authorization: "Bearer " + token,
       "Content-Type": "application/json",
@@ -677,9 +680,22 @@ async function pull(env: Env, token: string, snapshot?: HistorySnapshot) {
     if (data) {
       const fresh = new Set<string>(),
         keys = new Set<string>();
-      for (const h of data.history || []) {
-        for (const m of h.messagesAdded || []) fresh.add(m.message.id);
+      // Preserve the existing order for partially processed pages. Gmail
+      // may describe a change only in a typed list, or in both lists.
+      const removed = new Set<string>();
+      for (const h of data.history || [])
         for (const m of h.messages || []) keys.add(m.id);
+      for (const h of data.history || []) {
+        for (const { message } of h.messagesAdded || []) {
+          fresh.add(message.id);
+          keys.add(message.id);
+        }
+        for (const { message } of h.labelsAdded || []) keys.add(message.id);
+        for (const { message } of h.labelsRemoved || []) keys.add(message.id);
+        for (const { message } of h.messagesDeleted || []) {
+          keys.add(message.id);
+          removed.add(message.id);
+        }
       }
       if (
         !keys.size &&
@@ -693,10 +709,14 @@ async function pull(env: Env, token: string, snapshot?: HistorySnapshot) {
       }
       // Each bounded chunk resumes at the previous successful offset.
       const offset = cursor.offset || 0;
+      const batch = [...keys].slice(offset, offset + 10);
+      // messagesDeleted means permanently gone. Trash is a label change.
+      for (const key of batch)
+        if (removed.has(key)) await del(env, "messages", id.parse(key));
       const received = await fetchGroup(
         env,
         token,
-        [...keys].slice(offset, offset + 10),
+        batch.filter((key) => !removed.has(key)),
         fresh,
       );
       if (fresh.size) await away(env, received);

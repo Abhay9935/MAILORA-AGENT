@@ -7,9 +7,9 @@ import { useQuery } from "@tanstack/react-query";
 import { FormattedEditor } from "./FormattedEditor";
 import { asHTML } from "../formattedMail";
 import type { ReplyStyle } from "../replyStyle";
-import { useEffect, useState, useRef } from "react";
+import { memo, useEffect, useState, useRef } from "react";
 import { Send } from "lucide-react";
-import { api, refresh, useData } from "./shared";
+import { api, refreshPaths, useData } from "./shared";
 import { Panel } from "./MailUtils";
 export type Draft = {
   to: string;
@@ -23,7 +23,7 @@ export type Draft = {
 };
 export const empty: Draft = { to: "", cc: "", bcc: "", subject: "", body: "" };
 export type Contact = { name: string; email: string };
-function Suggestions({ google }: { google: boolean }) {
+const Suggestions = memo(function Suggestions({ google }: { google: boolean }) {
   const contacts = useQuery({
     queryKey: ["/google/contacts"],
     queryFn: () => api<Contact[]>("/google/contacts"),
@@ -51,7 +51,7 @@ function Suggestions({ google }: { google: boolean }) {
       ))}
     </datalist>
   );
-}
+});
 async function encode(file: File) {
   if (file.size > 975000 || !/^[a-zA-Z0-9 _.-]{1,100}$/.test(file.name))
     throw Error(
@@ -76,7 +76,15 @@ export function Compose({
 }) {
   const account = useData("/session").data;
   const { context, ...mail } = initial;
-  const [draft, set] = useState(mail);
+  const [draft, setDraft] = useState(mail);
+  function edited() {
+    revision.current++;
+    setStatus("");
+  }
+  function set(next: typeof mail) {
+    edited();
+    setDraft(next);
+  }
   const known = new Set(
     context?.flatMap((m) =>
       addresses([m.from, m.to, m.cc].join(", ")).map((x) => x.toLowerCase()),
@@ -113,11 +121,15 @@ export function Compose({
   const [when, schedule] = useState("");
   const tooLong =
     draft.body.length > 100000 || (draft.html?.length || 0) > 200000;
-  const saving = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const writing = useRef(false);
+  const attempted = useRef(-1);
   const revision = useRef(0);
   async function save() {
-    if (saving.current || tooLong) return;
-    saving.current = true;
+    if (writing.current || tooLong || busy) return;
+    writing.current = true;
+    setSaving(true);
+    attempted.current = revision.current;
     const current = revision.current;
     setStatus("Saving…");
     try {
@@ -129,16 +141,27 @@ export function Compose({
       draftId.current = result.id;
       if (current === revision.current) setStatus("Saved in Gmail drafts");
     } catch (err) {
-      setStatus("Draft not saved · " + (err as Error).message);
+      if (current === revision.current)
+        setStatus("Draft not saved · " + (err as Error).message);
     } finally {
-      saving.current = false;
+      writing.current = false;
+      setSaving(false);
     }
   }
   useEffect(() => {
-    if (busy || !draft.to || (!draft.subject && !draft.body)) return;
+    // Recheck edits after a slow write. Never replay the same revision on
+    // a timer, even if Gmail lost the response to a draft creation.
+    if (
+      busy ||
+      saving ||
+      attempted.current === revision.current ||
+      !draft.to ||
+      (!draft.subject && !draft.body)
+    )
+      return;
     const timer = setTimeout(() => void save(), 2400);
     return () => clearTimeout(timer);
-  }, [draft, busy, files]);
+  }, [draft, busy, files, saving]);
   return (
     <Panel
       title="Compose message"
@@ -153,14 +176,10 @@ export function Compose({
       }}
     >
       <form
-        onChange={() => {
-          revision.current++;
-          setStatus("");
-        }}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (tooLong) return;
-          if (saving.current) {
+          if (tooLong || busy) return;
+          if (writing.current) {
             setError("Draft save in progress. Try again shortly.");
             return;
           }
@@ -232,7 +251,13 @@ export function Compose({
                   ? " Gmail keeps a separate autosaved draft."
                   : ""),
             );
-            refresh();
+            void refreshPaths(
+              "/google/messages",
+              "/outbox",
+              "/engine",
+              "/away",
+              "/priority",
+            );
             close();
           } catch (err) {
             setError(
@@ -280,13 +305,9 @@ export function Compose({
             html={draft.html}
             update={(body, html) => {
               set({ ...draft, body, html });
-              revision.current++;
-              setStatus("");
             }}
             plain={() => {
               set({ ...draft, html: undefined });
-              revision.current++;
-              setStatus("");
             }}
           />
         ) : (
@@ -339,7 +360,7 @@ export function Compose({
                 update(true);
                 try {
                   await api("/signature", { text: editingSignature });
-                  await refresh();
+                  await signature.refetch();
                   editSignature(undefined);
                   setError("");
                 } catch (err) {
@@ -378,8 +399,6 @@ export function Compose({
                     "\n\n-- \n" +
                     (editingSignature ?? signature.data?.text)?.trim(),
                 });
-                revision.current++;
-                setStatus("");
               }}
             >
               Insert signature
@@ -393,6 +412,7 @@ export function Compose({
             type="file"
             multiple
             onChange={(e) => {
+              edited();
               const selected = Array.from(e.target.files || []);
               if (selected.length > 3) {
                 e.target.value = "";
@@ -493,7 +513,7 @@ export function Compose({
           </button>
           <button
             type="button"
-            disabled={busy || !draft.to || tooLong}
+            disabled={busy || saving || !draft.to || tooLong}
             onClick={save}
           >
             Save draft

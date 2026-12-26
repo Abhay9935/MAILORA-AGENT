@@ -256,3 +256,45 @@ test("signing out clears the other tab's in-memory inbox", async ({
     await expect(tab.getByText("Sample private message")).toHaveCount(0);
   }
 });
+
+test("visible tabs share Gmail checks and take over when the first closes", async ({
+  page,
+  context,
+}) => {
+  let checks = 0,
+    reads = 0;
+  await context.route("**/api/**", (r) => {
+    const path = new URL(r.request().url()).pathname.slice(5);
+    if (path === "google/check-new") checks++;
+    if (path === "google/messages") reads++;
+    const data: Record<string, unknown> = {
+      session: {
+        authenticated: true,
+        workspace: "abc",
+        email: "test@example.org",
+      },
+      "google/status": {
+        scopes: ["gmail"],
+        configured: true,
+        push: true,
+        fast: true,
+      },
+      "google/check-new": { checked: true, changed: checks === 2 },
+      settings: {},
+      priority: { enabled: false, senders: [] },
+      snooze: {},
+      engine: { items: [], activity: [], stats: {} },
+    };
+    return r.fulfill({ json: data[path] ?? [] });
+  });
+  await page.goto("/#Smart%20Inbox");
+  await expect.poll(() => checks).toBe(1);
+  const second = await context.newPage();
+  await second.goto("/#Smart%20Inbox");
+  await expect.poll(() => reads).toBe(2);
+  await second.waitForTimeout(350);
+  expect(checks).toBe(1);
+  await page.close();
+  await expect.poll(() => checks).toBe(2);
+  await expect.poll(() => reads).toBe(3);
+});

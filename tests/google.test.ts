@@ -239,3 +239,34 @@ it("checks only messages after the original sent message for a reply", async () 
     expect(await checkReply(env, "t", "sent")).toBe(expected);
   }
 });
+
+it("syncs typed Gmail changes once and skips downloads for permanent deletions", async () => {
+  grant();
+  records.set("google/cursor", { history: "5" });
+  records.set("messages/old", { id: "old" });
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.includes("history?"))
+      return Response.json({
+        historyId: "6",
+        history: [
+          {
+            messages: [{ id: "old" }, { id: "a" }],
+            messagesDeleted: [{ message: { id: "old" } }],
+            labelsRemoved: [{ message: { id: "a" } }],
+          },
+          { labelsAdded: [{ message: { id: "a" } }, { message: { id: "b" } }] },
+        ],
+      });
+    return Response.json({
+      internalDate: "1",
+      labelIds: ["TRASH"],
+      payload: { mimeType: "text/plain", body: { data: encode("hello") } },
+    });
+  });
+  await sync(env);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(records.has("messages/old")).toBe(false);
+  for (const key of ["a", "b"])
+    expect(records.get("messages/" + key).labels).toEqual(["TRASH"]);
+  expect(records.get("google/cursor")).toEqual({ history: "6" });
+});

@@ -59,7 +59,7 @@ import {
   ShieldCheck,
   Server,
 } from "lucide-react";
-import { Orbit } from "./Cover";
+import { Orbit } from "./Brand";
 import { api, refresh, useData } from "./shared";
 import Drive from "./Drive";
 import type { EngineSnapshot } from "../api/enginePolicy";
