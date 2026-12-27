@@ -2,6 +2,8 @@
 
 Use Linux or macOS with Node 24 and npm. Work from the repository root. Install Python 3.10+ and Ollama separately for local inference. Use the [tester guide](docs/testers.md) for Pages. The standalone Worker instructions below cover the original administrator deployment.
 
+For the separate private EdgeOne and Turso test project, see [secondary deployment](edgeone/README.md). Its bootstrap is for a new empty Turso database only. Keep it away from D1.
+
 ## Local development
 
 ```sh
