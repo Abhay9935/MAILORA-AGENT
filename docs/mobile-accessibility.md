@@ -27,6 +27,15 @@ The folder picker keeps every folder and custom label reachable without a horizo
 | --- | --- | --- |
 | ![Navigation dialog with close control](screens/mobile/drawer.png) | ![Reader with Back to list above message actions](screens/mobile/reading.png) | ![Scrollable compose dialog with labeled fields](screens/mobile/compose.png) |
 
+## Local results
+
+| Main revision with the UI patch | Checks passed |
+| --- | --- |
+| `787978f` | 180 unit tests and the full 37-test Chromium suite |
+| `56616a3` | Fresh install, TypeScript, Pages build, 184 unit tests and all four accessibility browser tests |
+
+The second run used a separate local port and a fresh database. The 80 workspace page states had no document-level horizontal overflow or axe violations under the selected rules. Keyboard testing also caught a menu focus restoration issue that the scanner missed. The regression test passed after explicitly returning focus to the opener.
+
 ## Repeatable checks
 
 Run from the repository root with Node 24. The browser suite uses a disposable local Worker and D1 store. It uses a local admin account and intercepts Google requests for connected-mail tests.
