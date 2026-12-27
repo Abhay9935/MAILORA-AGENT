@@ -1,6 +1,4 @@
-# Mailora handoff for the next Mac
-
-Start from the latest GitHub main branch. The remote work branch has separate development history. Preserve any local work and compare changes before merging across branches.
+# Mailora release checklist
 
 ## Local checks
 

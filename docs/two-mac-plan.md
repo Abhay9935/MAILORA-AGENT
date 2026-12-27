@@ -1,13 +1,13 @@
-# MAILORA development split
+# Mailora implementation checklist
 
-Use Node 24 and the free plan on both machines. This is a split by feature count. The work varies in size. The last two items require outside decisions.
+This development record tracks implementation work. Check [feature availability](../FEATURES.md) for deployment limits.
 
-## Part A · This chat · 19 items
+## A · Mail, assistant and automation
 
-Own the mail composer, Gmail account handling, sync, automation engine and assistant. Keep the current Gmail login and existing workspace data working.
+Changes in this area must preserve sign-in and existing workspace data.
 
 - [x] A01 Rich-text composing, preview, Gmail drafts, HTML and plain-text delivery
-- [x] A02 Multiple Gmail mailboxes under one login, with explicit account selection and isolated tokens, sync and outbox
+- [x] A02 Switch between separately authorized Google accounts with isolated workspaces, sync and outbox
 - [x] A03 Complete mailbox sync with resumable backfill within storage limits
 - [ ] A04 Real-time push notifications with explicit opt-in
 - [x] A05 Automatic inbox cleanup with preview and reversible actions
@@ -46,7 +46,7 @@ Own the mail composer, Gmail account handling, sync, automation engine and assis
 - Normal sign-in lets Google choose whether to show the account picker. Returning connected accounts open Smart Inbox. Use another Google account explicitly requests the picker. Google controls security warnings, consent and verification.
 - Checked items indicate implemented beta functionality within the limits above. External delivery, device compatibility and live Google grants still need user testing.
 
-## Part B · This chat · 20 items
+## B · Relationships, documents and integrations
 
 Open Contacts to review names from mail, save a profile, add private notes or write a message. Google Contacts is optional. Each workspace can store 500 addresses with saved details or dismissed suggestions.
 
@@ -77,14 +77,6 @@ See [beta usage, limits and audit evidence](release-review.md). B08–B14 have o
 
 For each integration, start with a read-only use case, minimum permissions, connect, disconnect, failure handling and mock tests. Keep it disabled until the owner configures the provider and validates live access. If free access is unavailable, record the blocker. Do not activate a trial, pay for APIs or mark a mock as live.
 
-## Working together
-
-- Part A owns apps/api/google*.ts, identity.ts, workspaces.ts, engine*.ts, ai*.ts, apps/web/Mail*.tsx, Assistant.tsx and MessageHelp.tsx.
-- Part B can use apps/web/relationships, apps/web/documents, apps/web/reports, apps/api/integrations, apps/web/integrations and mobile. Part B owns Attachment.tsx. Keep new tests in distinct files.
-- Coordinate changes to navigation, API routing, shared schemas, package files, database migrations, privacy pages and service workers. Part A handles final integration and Cloudflare deployment. Keep the current live site and HeyTavo untouched on the Mac.
-- Each feature should include tests, mobile checks, empty and error states, a short usage note and any outstanding restrictions. Sync small reviewed changes regularly. Never share passwords, personal mail, Google tokens or production environment files between machines.
-- Separate Google approval, provider credentials, store access and independent review from code completion. Keep cloud AI disabled and stay on free plans.
-
-### Connection update
+## Connection update
 
 All seven local export previews and task review are available. Personal authorization code for five providers is tested with synthetic responses and disabled pending registrations. See personal-connections.md for supported formats. Android and iOS project files and JavaScript bundles have been generated. Physical device testing and installers are pending. Pub/Sub remains off.

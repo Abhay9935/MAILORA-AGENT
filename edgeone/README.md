@@ -2,7 +2,7 @@
 
 See the [dual-backend readiness report](INTEGRATION.md) for the new branch, migration, quota gates, candidate build and rollout restrictions.
 
-The test project is [mailora-secondary](https://mailora-secondary.edgeone.dev). It serves a private test notice and an independent API. It has no production frontend, Cloudflare relay, active cron, OAuth, payments, public signup or traffic assignment. Only synthetic data belongs here. Read [release and privacy review](REVIEW.md) before any rollout.
+This isolated project serves a private test notice and an independent API. It has no production frontend, Cloudflare relay, active cron, OAuth, payments, public signup or traffic assignment. Only synthetic data belongs here. Read [release and privacy review](REVIEW.md) before any rollout.
 
 ## Build and verify
 
@@ -23,7 +23,7 @@ Playwright requires its Chromium browser. The browser suite creates isolated loc
 
 ## Database
 
-Use Turso Free, overages off and no payment method. Choose mailora-secondary in Mumbai (aws-ap-south-1). Confirm the account, name, region, empty catalog and database hostname in the Turso console. Use an expiring database-specific read/write credential. No organization or account token belongs in an application.
+Use Turso Free, overages off and no payment method. Use a dedicated, empty pilot database in the reviewed region. Confirm the account, name, region, empty catalog and database hostname in the Turso console. Use an expiring database-specific read/write credential. No organization or account token belongs in an application.
 
 The build replays migrations 0001 through 0009 in memory. Review edgeone/dist/bootstrap.sql and its final 11 tables, nine named indexes and expire_check_usage trigger. The earlier tester limit was removed by migration 0006. The generated file contains no users or mailbox rows. Never execute it against D1. For a **new empty database only**, supply TURSO_DATABASE_URL, TURSO_AUTH_TOKEN and independently confirmed CONFIRMED_EMPTY_TURSO_HOST to a protected local process. Run the following from the repository root.
 
@@ -37,11 +37,11 @@ The initializer checks the reviewed file, rejects nonempty catalogs inside a wri
 
 The operator can run `swift edgeone/prepare-keychain.swift` on macOS to create separate random 32-byte KEY, ADMIN_PASSWORD, TEST_ACCESS_TOKEN and SCHEDULE_TOKEN items. Existing entries are preserved. Use a dedicated Keychain item for the database URL and another for its token. Do not print values or pass secrets on command lines. Never use a primary credential.
 
-Use [Makers Free](https://pages.edgeone.ai/document/billing-free-plan). Verify the active workspace reports plan-free, target project mailora-secondary, direct upload, overseas. No add-ons. Use the [official Makers CLI](https://pages.edgeone.ai/document/overview) with a workspace-scoped login. Configure only these project variables in the secondary production environment, which is gated for testing.
+Use [Makers Free](https://pages.edgeone.ai/document/billing-free-plan). Verify the active workspace reports plan-free, your intended private test project, direct upload, overseas. No add-ons. Use the [official Makers CLI](https://pages.edgeone.ai/document/overview) with a workspace-scoped login. Configure only these project variables in the secondary production environment, which is gated for testing.
 
 | Name | Setting |
 | --- | --- |
-| ORIGIN | https://mailora-secondary.edgeone.dev |
+| ORIGIN | The exact HTTPS origin of the assigned project |
 | SELF_SIGNUP, GOOGLE_POLICY_REVIEWED | false |
 | GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET | absent |
 | MAILORA_SECONDARY_ENABLED | true for private testing, false to disable |
@@ -52,13 +52,13 @@ The CLI can retrieve standard environment values and may embed them in generated
 From edgeone/dist/deploy, verify the selected free workspace and link the existing project. Use a clean process environment. No .env file should contain plaintext secrets.
 
 ```sh
-makers link --name mailora-secondary --mode link_existing --skip-env-sync
+makers link --name "${SECONDARY_PROJECT:?Set the private test project name}" --mode link_existing --skip-env-sync
 makers validate
 makers build
-makers deploy --name mailora-secondary --env production --skip-ai-gateway-sync
+makers deploy --name "${SECONDARY_PROJECT:?Set the private test project name}" --env production --skip-ai-gateway-sync
 ```
 
-Inspect .edgeone/edge-functions/config.json for the API wildcard and check that the assets folder contains no private files. Confirm the exact project and deployment status again. Test only the project domain with redirects disabled. Anonymous API calls should get 403 while enabled. Use X-Mailora-Test for private tests, Origin matching ORIGIN for mutations, JSON bodies and a stable UUID Idempotency-Key on engine writes. POST /api/internal/sync uses the separate Authorization bearer and X-Mailora-Slot 0 through 2. No timer is registered. A duplicate minute/slot claim or engine key returns 409. Keep ambiguous claims for operator reconciliation. Never replay uncertain sends. Review claim retention before enabling persistent workloads.
+Inspect .edgeone/edge-functions/config.json for the API wildcard and check that the assets folder contains no private files. Confirm the exact project and deployment status again. Test only the project domain with redirects disabled. Anonymous API calls should get 403 while enabled. Run the authenticated smoke checks only against the assigned test project. No timer is registered. A duplicate minute/slot claim or engine key returns 409. Keep ambiguous claims for operator reconciliation. Never replay uncertain sends. Review claim retention before enabling persistent workloads.
 
 ## Rollback
 

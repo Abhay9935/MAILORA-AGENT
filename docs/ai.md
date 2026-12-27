@@ -38,7 +38,7 @@ python3 ~/.mailos/mailos.py --pair https://your-worker.workers.dev
 python3 ~/.mailos/mailos.py
 ```
 
-Generate a pairing code in MailOS immediately before pairing. Paste the code into the hidden terminal prompt only. Codes expire after five minutes, work once, and replace any existing device on successful pairing. The device receives any pending requests, so clear assistant history before replacing a device. For development only, use the loopback Worker origin. To use another installed local model supply MODEL to the installer and the same explicit model tag via --model during pairing.
+Generate a pairing code in Mailora immediately before pairing. Paste the code into the hidden terminal prompt only. Codes expire after five minutes, work once, and replace any existing device on successful pairing. The device receives any pending requests, so clear assistant history before replacing a device. For development only, use the loopback Worker origin. To use another installed local model supply MODEL to the installer and the same explicit model tag via --model during pairing.
 
 The companion uses Python's standard library and stores its bearer credential in SQLite at ~/.mailos/device.db, protected by file permissions. It never opens a listening socket. Revoke through the app before removing that directory. Revocation prevents further access and removes pending jobs. A computer already processing a request may still see that input.
 
@@ -62,14 +62,9 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/app.mailos.compan
 
 Run only one process. Stop with `launchctl bootout "gui/$(id -u)/app.mailos.companion"` and remove the plist to disable future startup.
 
-## API and retention
+## Retention and recovery
 
-Owner requests use the application session and same-origin protection.
-
-- GET /api/ai reports presence, configured cloud eligibility, daily reservations and latest 20 jobs from the last 24 hours.
-- POST /api/ai/ask takes question, mode (rules, cloud, hybrid, local), and optional boolean consent. Returns a job with state, sources and answer when available. Query GET /api/ai for updates.
-- POST /api/ai/clear deletes all requests and responses. POST /api/ai/pair issues a code. POST /api/ai/revoke removes pairing and queued or running jobs.
-- POST /api/companion/pair consumes a code and returns a bearer credential. POST /api/companion/claim uses that bearer to heartbeat and lease a request. POST /api/companion/result takes id, lease and a nonempty answer of up to 6000 characters with the same authentication.
+Pair only a trusted device. Revoke its access if it is lost.
 
 D1 ai_device stores only hashes, expiry and heartbeat. ai_budget stores daily counts. ai_job holds encrypted questions, sources, pending prompts and answers alongside clear scheduling metadata. Jobs expire after 24 hours and are removed by scheduled cleanup or the next question. A three-minute lease permits recovery after disconnect. After three unsuccessful attempts, cleanup marks the request failed. The companion polls every 30 seconds idle, backs off after errors and only reports presence if its local model is listed. A heartbeat older than 90 seconds appears offline even during long generations.
 

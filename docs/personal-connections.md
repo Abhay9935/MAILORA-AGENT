@@ -14,7 +14,7 @@ Open Integrations → Preview an export. Unzip archives first. Select one servic
 
 ## Staging checklist
 
-Each personal provider needs its own developer registration. Use only a free eligible account. Keep disabled when payment or a paid trial is requested. Set the redirect to the exact site origin followed by /api/services/callback/ and the case-sensitive service name in the table. For example, the GitHub path on the beta would be https://mailora-agent.pages.dev/api/services/callback/GitHub.
+Each personal provider needs its own developer registration. Use only a free eligible account. Keep disabled when payment or a paid trial is requested. Set the redirect to the exact site origin followed by /api/services/callback/ and the case-sensitive service name in the table.
 
 Use the server-only MAILORA_OAUTH_CLIENTS secret, a JSON object keyed by service name. Each entry has clientId, clientSecret and an enabled boolean. Validate one service at a time in a separate staging project. Never put secrets in chat or web client settings. Keep public connections disabled until validated.
 
