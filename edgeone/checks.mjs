@@ -6,7 +6,7 @@ import { fixture, app, fresh } from "./fixture.mjs";
 import { schema, initialize, bootstrap } from "./schema.mjs";
 import { databaseOrigin, database } from "./database.mjs";
 const { registrySQL, resolveOwner, destination } = app;
-import { sealConfig, unlock } from "./vault.mjs";
+import { sealConfig, unlock, splitEnvelope } from "./vault.mjs";
 import { onRequest as handler } from "./dist/deploy/edge-functions/api/[[default]].js";
 
 test("DDL only, matching schema, cascade enabled, no reinitialization", async (t) => {
@@ -670,4 +670,41 @@ test("the reviewed primary migration matches the tested ownership constraints", 
     0,
   );
   db.close();
+});
+
+test("long sealed settings fit Makers limits and fail closed on truncation or role swaps", async (t) => {
+  const { env } = await fixture(t);
+  const input = {
+    ...env,
+    ORIGIN: "https://fixture.edgeone.dev",
+    TURSO_AUTH_TOKEN: fresh().repeat(24),
+  };
+  const settings = {
+    ORIGIN: input.ORIGIN,
+    MAILORA_SECONDARY_ENABLED: "true",
+    ...splitEnvelope("TEST_CONFIG", await sealConfig(input, "test")),
+    ...splitEnvelope("SCHEDULE_CONFIG", await sealConfig(input, "schedule")),
+  };
+  for (const value of Object.values(settings)) assert(value.length <= 1000);
+  const req = new Request(input.ORIGIN + "/api/health", {
+    headers: { "X-Mailora-Test": input.TEST_ACCESS_TOKEN },
+  });
+  const cron = new Request(input.ORIGIN + "/api/internal/sync", {
+    headers: { Authorization: "Bearer " + input.SCHEDULE_TOKEN },
+  });
+  for (const request of [req, cron])
+    assert(
+      (await unlock(request, settings)).TURSO_AUTH_TOKEN ===
+        input.TURSO_AUTH_TOKEN,
+    );
+  await assert.rejects(
+    unlock(req, { ...settings, TEST_CONFIG_TAIL: undefined }),
+  );
+  await assert.rejects(
+    unlock(req, {
+      ...settings,
+      TEST_CONFIG_TAIL: settings.SCHEDULE_CONFIG_TAIL,
+    }),
+  );
+  assert.throws(() => splitEnvelope("TEST_CONFIG", "iv." + "a".repeat(2000)));
 });
