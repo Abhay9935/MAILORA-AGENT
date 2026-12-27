@@ -1,4 +1,4 @@
-name: MailOS checks
+name: Mailora checks
 on:
   workflow_dispatch:
   pull_request:

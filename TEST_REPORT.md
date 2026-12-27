@@ -1,5 +1,23 @@
 # Mailora testing
 
+## Run checks locally
+
+Follow the [local setup](README.md#quick-start) with Node 24. Stop the development server and use a disposable workspace. Browser tests can change or erase local test records.
+
+```sh
+npm run check
+npm test
+npm run build
+npx playwright install chromium
+npm run e2e
+```
+
+For companion changes, run `python3 -m pytest -q local-companion` with pytest installed. For the secondary backend, follow the [isolated test instructions](edgeone/README.md#build-and-verify).
+
+Browser tests use local fixtures. The [load studies](docs/hour-capacity.md) describe simulated workloads. Neither verifies Google approval or live capacity.
+
+## Historical editor release
+
 The formatted editor passed type checking, 49 unit and integration tests and 12 browser checks. Mobile draft requests used a simulated Gmail endpoint. The MIME tests covered the HTML and plain-text versions, reply headers and file attachments. No live message was sent.
 
 ## Previous reply and attachment release

@@ -1,5 +1,7 @@
 # Mailora capacity with a second backend
 
+This historical simulation predates the [isolated pilot](../edgeone/README.md). It measures local behavior only.
+
 ## Decision
 
 Keep the current deployment. Forwarding to Cloudflare saves zero origin calls. An independent service would need its own secure account, storage, scheduling and Gmail integration. The simulation uses a second local Mailora process with SQLite in place of that service. It does not establish that EdgeOne can run this code or replace Cloudflare D1.

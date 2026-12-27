@@ -1,7 +1,8 @@
 {
   "name": "mailora-agent",
   "version": "1.0.0",
-  "description": "Mailora private Google workspaces and inbox automation",
+  "private": true,
+  "description": "A Gmail workspace for organizing conversations, drafting replies and tracking follow-ups.",
   "scripts": {
     "test": "vitest run --root . --exclude \"**/*.spec.ts\"",
     "build": "vite build",
@@ -13,8 +14,7 @@
     "type": "git",
     "url": "git+https://github.com/Abhay9935/MAILORA-AGENT.git"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": ["gmail", "email-client", "productivity", "on-device-ai", "typescript", "react", "pwa"],
   "type": "module",
   "bugs": {
     "url": "https://github.com/Abhay9935/MAILORA-AGENT/issues"

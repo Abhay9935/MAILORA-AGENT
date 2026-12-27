@@ -15,3 +15,27 @@ playwright-report/
 .pytest_cache/
 wrangler.production.jsonc
 .npmrc
+
+# Local credentials, signing material and authenticated browser state
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+client_secret*.json
+*service-account*.json
+credentials.json
+secrets.json
+token.json
+tokens.json
+.auth/
+storageState*.json
+playwright/.auth/
+
+# Mail exports, network captures and developer artifacts
+*.eml
+*.mbox
+*.har
+*.trace.zip
+.DS_Store

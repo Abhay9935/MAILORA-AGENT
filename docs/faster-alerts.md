@@ -20,7 +20,7 @@ The optional route requires an existing Google Cloud Pub/Sub setup in the OAuth 
 | GMAIL_SUBSCRIPTION | Full projects/PROJECT/subscriptions/SUBSCRIPTION name. Use wrapped push delivery with authentication. |
 | GMAIL_PUSH_IDENTITY | Exact dedicated Google service account email used to sign push deliveries. No service account key file is needed. |
 
-Endpoint and OIDC audience must both equal `https://mailora-agent.pages.dev/api/internal/gmail`. For staging use that deployment's configured origin. Google must be able to mint OIDC tokens for the selected account. Configure a single dedicated subscription and identity. Avoid logging request bodies and authorization headers.
+Set the OIDC audience to the exact push URL on the configured deployment. Check the Gmail event handler in the server source before registering it. Google must be able to mint OIDC tokens for the selected account. Configure a single dedicated subscription and identity. Avoid logging request bodies and authorization headers.
 
 After configuration, opt in with a test mailbox. A successful watch registration shows Gmail push registered. Confirm a new message triggers an alert while the browser tab is closed, verify delivery status in Pub/Sub, then disable and repeat. The app refreshes active watches on scheduled sync about once per day. Unregister is best effort. If the provider cannot stop a watch immediately, Mailora ignores events after opt-out and the watch expires. Scheduled sync recovers missed events.
 

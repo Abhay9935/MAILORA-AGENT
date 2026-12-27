@@ -1,6 +1,6 @@
 # Google setup and verification
 
-See the [tester guide](testers.md) for the multi-user Pages deployment. Each workspace supports one verified Google mailbox. The standalone owner setup below uses the original admin workspace.
+See the [tester guide](testers.md) for the multi-user Pages deployment. Each workspace uses one verified Google mailbox. Switching accounts in the browser changes the active workspace across tabs. The standalone owner setup below uses the original admin workspace.
 
 ## Before connecting private data
 
@@ -16,22 +16,21 @@ See the [public launch checklist and demo script](google-verification.md). Do no
 6. Trigger Sync or wait for the scheduler. Verify an actual known subject and label. Check the last successful sync timestamp. On an authorized test mailbox only, test drafts, a reversible label edit and calendar operations. Send only after explicit recipient confirmation. Verify delivery in Sent before retrying uncertain deliveries.
 7. Disconnect removes credentials, pending queued sends and AI jobs, then attempts revocation at Google. Verify revocation in Google Account settings if it fails. Already dispatched requests cannot be recalled. Cached messages, derived records, memories and audit data require separate deletion. Revoke before wiping local storage.
 
-## Scopes and endpoints
+## Permissions
 
-Prefix scope names with `https://www.googleapis.com/auth/`. All routes are relative to `/api/google` and require an authenticated owner session. POST JSON from the configured origin. GET responses are JSON except callback redirects and attachment bytes.
-
-| Scope | Routes and purpose |
+| Permission | Purpose |
 | --- | --- |
-| gmail.modify | POST connect with optional scopes array (calendar, contacts, drive), GET callback, GET status, POST disconnect. Read and organize, create drafts and send. No permanent delete endpoint. |
-| gmail.modify | POST sync, GET messages, GET search with q and optional page, GET labels, POST labels with name, POST modify with ids and optional add and remove label arrays or trash boolean. GET attachment/:messageId/:attachmentId downloads opaque bytes. |
-| gmail.modify | POST draft with to, subject, body, optional cc, bcc, threadId, draftId and attachments of name and standard base64 data. POST send with same mail fields plus UUID key and optional due in epoch milliseconds. Recipient fields use comma-separated plain addresses. Check returned state. |
-| calendar.events.owned | GET calendar with ISO start and end. POST calendar with title, start, end, optional description, guests array and existing event id for edits. Primary calendar only. Edits can notify all attendees. |
-| contacts.readonly | GET contacts returns names and email addresses from the first 1,000 People connections. |
-| drive.file | GET drive with optional q (name prefix) and page lists metadata for files shared with this app. No Picker, upload or document indexing provided. |
+| openid and email | Identify the Google account and display its address. |
+| gmail.modify | Read and organize messages, fetch attachments, save drafts, send mail and move messages to trash. Read-only access cannot update message labels. |
+| calendar.events.owned | Optional access for events on an owned calendar. Changes can notify guests. |
+| contacts.readonly | Optional read access for contact names and addresses. |
+| drive.file | Optional access to files available to the app. The current listing has no Google Picker. |
+
+Request only permissions used by the release. Review the [Google verification checklist](google-verification.md) before connecting real data.
 
 ## Limits and tests
 
-- Scheduled polling uses one page per tick, up to ten message fetches per page. Initial and stale-history recovery import the newest 50 messages, then switch to Gmail history from the starting checkpoint. Older mail is available by paged search. Optional full scans use a separate encrypted checkpoint for eight IDs per quiet sync, including spam and trash. Free limits can pause scans indefinitely. Attachments stay on demand. Older cached deletions can remain after missed history. Large backlogs require additional ticks. Backoff doubles from 15 to 60 minutes. No Pub/Sub or watch subscription.
+- Scheduled polling uses one page per tick, up to ten message fetches per page. Initial and stale-history recovery import the newest 50 messages, then switch to Gmail history from the starting checkpoint. Older mail is available by paged search. Optional full scans use a separate encrypted checkpoint for eight IDs per quiet sync, including spam and trash. Free limits can pause scans indefinitely. Attachments stay on demand. Older cached deletions can remain after missed history. Large backlogs require additional ticks. Backoff doubles from 15 to 60 minutes. Push delivery is off by default.
 - Cache pages show up to 150 records sorted by date within each page. Older imports follow live records. Storage can grow over time. Monitor D1 usage. Plain text extraction assumes UTF-8 and truncates at 50,000 characters. HTML fallback strips tags for text display only. No remote images, rich text or inline attachment previews. Very large messages and downloads may exceed Worker limits. Outbound queued JSON must fit 1 MB. Sending keeps a separate autosaved draft.
 - Label changes refresh up to ten messages immediately. Larger changes converge through later sync. Trash or restore takes at most ten messages. Calendar reads at most 1,000 occurrences per range. No recurring series editor. Changing attendee lists may replace prior attendee metadata.
 - Run `npx vitest run tests/google.test.ts`. These tests mock provider HTTP and storage. No live Google credentials, external mailbox delivery, deployed callback or policy approval were verified.

@@ -1,9 +1,19 @@
-# MailOS architecture plan
-The [Mailora Pages project](docs/testers.md) serves a React SPA and same-origin Hono API. D1 holds encrypted mailbox data and durable jobs. Gmail sync feeds classification, policy, review and audited execution. Cron drives scheduled work independently of browsers. Optional outbound-only Python companion runs Ollama. Default to manual control and no cloud inference.
+# Mailora architecture
+
+The web client runs in the browser. Cloudflare Pages serves the public beta and its same-origin backend. Users sign in before choosing which Google services to connect.
+
+```mermaid
+flowchart LR
+  Browser[React workspace] <-->|HTTPS| App[Mailora backend]
+  App <-->|Workspace records| DB[(Cloudflare D1)]
+  App <-->|Authorized actions| Gmail[Gmail]
+  Scheduler[Scheduled worker] --> App
+  Device[Optional local companion] -->|Poll for jobs| App
+```
 
 ## Runtime and persistence
 
-The static Vite client sends same-origin JSON to /api. Hono validates the owner session and origin on writes. The Google callback also binds authorization to one browser. Companion endpoints have a separate device credential. No model output is parsed as an executable action.
+The static Vite client uses same-origin requests. Hono validates the owner session and origin on writes. The Google callback also binds authorization to one browser. Companion endpoints have a separate device credential. No model output is parsed as an executable action.
 
 1. Google history or an initial bounded sync updates the message cache. An expired history cursor restarts a bounded import.
 2. The Pages scheduler checks for a due workspace every minute. It checks the daily meter and pause flag, then syncs and runs a bounded engine pass. Leases and unique keys protect duplicate processing. Cron maintains expiration and heartbeat data even during pauses.
@@ -25,21 +35,10 @@ See database/migrations for exact indexes and fields. A database and key serve t
 | ai_budget | Daily inference reservations |
 | usage_daily | Observed API requests, scheduled passes, D1 reads, writes and last measured size |
 
-## HTTP API
+## Trust boundaries
 
-Only the health and session probes, login and independently authenticated device endpoints work without an owner session. POST requests from the app require the configured Origin and JSON. Errors return an error field. All endpoint names below use the /api prefix.
+Browser code and request paths are visible to users. Keep provider secrets and encryption keys on the server. Check authorization on the server for each workspace operation. See the [security model](SECURITY.md) and [retention guide](PRIVACY.md).
 
-| Path | Method and payload |
-| --- | --- |
-| health, session | GET for DB reachability and authenticated state respectively |
-| login, logout | POST password or an empty object respectively. Login sets an HTTP-only cookie for 12 hours. |
-| settings | GET or POST a subset of paused, cloudAI, mode |
-| status, audit | GET recent scheduler and resource status or the last 100 audit entries |
-| memory | GET recent preferences. POST text to add, id and text to edit, id alone to delete. |
-| erase | POST confirm equal to ERASE after pausing and disconnecting. Invalidates all sessions. |
-| ai | GET device and inference status and recent questions |
-| ai/ask | POST question, mode and optional consent. Modes are rules, local, hybrid and cloud. |
-| ai/pair, ai/revoke, ai/clear | POST an empty object for pairing code, device revocation or clearing jobs |
-| companion/pair, companion/claim, companion/result | POST pairing code, then bearer-authenticated requests for work and answers. See local-companion/mailos.py. |
+## Secondary backend
 
-[Google endpoints](docs/google.md) · [Outbox and workflows](docs/engine.md) · [Mail preferences](docs/mail.md) · [Modes](docs/modes.md) · [Inference](docs/ai.md)
+The EdgeOne and Turso pilot uses separate storage and synthetic accounts. It receives no public user assignments. The routing proposal is inactive. Review [isolation and rollback](edgeone/REVIEW.md) before considering a traffic split.

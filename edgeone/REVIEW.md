@@ -1,11 +1,10 @@
 # MAILORA secondary release review
 
-This is a proposal. The public privacy notice, signup flow, existing Google client, scheduler and D1 schema have not been changed by this branch.
+This proposal documents the checks required before enabling any public routing.
 
 ## OAuth
 
-- Existing production redirect in the repository is `https://mailora-agent.pages.dev/api/google/callback`.
-- Assigned project redirect candidate is `https://mailora-secondary.edgeone.dev/api/google/callback`. This handler is deliberately closed during the private test. The redirect must exactly match the registered web client including path and scheme. Never use a preview URL or allow a wildcard.
+- Follow the [Google setup guide](../docs/google.md) for the exact callback path on each approved origin. The secondary handler is deliberately closed during the private test. The redirect must exactly match the registered web client including path and scheme. Never use a preview URL or allow a wildcard.
 - Identity currently uses `openid email`. Connecting Gmail requests `gmail.modify`. Optional integrations use `calendar.events.owned`, `contacts.readonly` and `drive.file`. Add no new scopes. Keep explicit, separate opt-in for extras.
 - Verify the actual client, origins, redirects, consent branding, audience, verification and ownership for both hosting domains. The provider subdomain might be ineligible for domain ownership verification. If verification is unavailable for free, keep production OAuth on hold. Do not work around verification or order a domain.
 - Google classifies gmail.modify as restricted. Prepare an updated data-flow diagram, purpose for each scope, current recording, user controls, deletion and revocation procedures and a review of server-side security assessment requirements. An assessment may cost money. Do not order one. Obtain explicit approval separately for production OAuth edits and for submission.

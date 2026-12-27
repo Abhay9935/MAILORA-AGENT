@@ -1,4 +1,4 @@
-# Run MailOS
+# Run Mailora
 
 Use Linux or macOS with Node 24 and npm. Work from the repository root. Install Python 3.10+ and Ollama separately for local inference. Use the [tester guide](docs/testers.md) for Pages. The standalone Worker instructions below cover the original administrator deployment.
 
@@ -81,7 +81,7 @@ node scripts/deploy.mjs --publish
 
 ## Rollback
 
-Pause the scheduler in MailOS before migration. Obtain a consistent D1 backup and rehearse restoration separately. Preserve secrets for both versions. Never roll back blindly after a send. Reconcile Gmail Sent and pending actions first.
+Pause the scheduler in Mailora before migration. Obtain a consistent D1 backup and rehearse restoration separately. Preserve secrets for both versions. Never roll back blindly after a send. Reconcile Gmail Sent and pending actions first.
 
 ```sh
 npx wrangler deployments list --config wrangler.production.jsonc
@@ -95,7 +95,7 @@ Rollback restores Worker code, not database state. Check bindings and secrets, v
 The target infrastructure charge is zero. No account plan change or paid provisioning is part of the script. Official pricing endpoints were inaccessible from the build sandbox. Verify current limits for the actual account before publication.
 
 - [Workers](https://developers.cloudflare.com/workers/platform/limits/) runs one scheduled invocation every 15 minutes, or 96 daily. The companion makes roughly 2,880 claim requests daily if continuously idle at 30-second intervals. Active jobs, owner traffic and browser polling add requests. Free CPU limits may interrupt large workloads.
-- [D1](https://developers.cloudflare.com/d1/platform/pricing/) usage depends on synchronized volume, scans, cleanup, index updates and polling. Monitor rows read, rows written and storage in Cloudflare. There is no account-wide budget enforcement inside MailOS.
+- [D1](https://developers.cloudflare.com/d1/platform/pricing/) usage depends on synchronized volume, scans, cleanup, index updates and polling. Monitor rows read, rows written and storage in Cloudflare. There is no account-wide budget enforcement inside Mailora.
 - [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) is unbound by default. Only after independently checking [data use](https://developers.cloudflare.com/workers-ai/platform/data-usage/), Google policy, model eligibility and free allowance may the operator set AI_TERMS_VERIFIED to yes and redeploy. Owner consent is also required. The application caps cloud requests at 20 daily with 512 output tokens each. These figures do not guarantee a neuron budget. Use rules or the [local companion](docs/ai.md) when unsure.
 - Check Google API quotas and Cloudflare dashboards daily during trial use. Pause processing when nearing limits. A pause still permits health and maintenance work. Provider throttling, suspended API access, expired consent or free-plan exhaustion can delay jobs. Local inference requires an online machine and consumes its resources.
 
@@ -105,9 +105,9 @@ The dashboard displays the UTC day's observed API requests, D1 rows read and wri
 
 ## Mailora on Cloudflare Pages
 
-The production origin is https://mailora-agent.pages.dev and the Google web client redirect URI is https://mailora-agent.pages.dev/api/google/callback. Use the Pages project mailora-agent, production branch main. The Workers publishing script above targets a different deployment and does not update Pages.
+Set the public origin and register the exact redirect described in [Google setup](docs/google.md). Use the Pages project mailora-agent, production branch main. The Workers publishing script above targets a different deployment and does not update Pages.
 
-Keep the production D1 binding DB pointed at mailos and ORIGIN set to the production origin. Set ADMIN_PASSWORD, KEY, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in production settings before enabling access. Use the formats and policy review steps above. Keep KEY backed up and stable. Set GOOGLE_POLICY_REVIEWED only after review. Keep AI disabled. The separate scheduler Worker handles background sync as described in the tester guide.
+Keep the production D1 binding DB pointed at the existing database and ORIGIN set to the production origin. Set ADMIN_PASSWORD, KEY, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in production settings before enabling access. Use the formats and policy review steps above. Keep KEY backed up and stable. Set GOOGLE_POLICY_REVIEWED only after review. Keep AI disabled. Configure the separate scheduler Worker using wrangler.scheduler.jsonc and a shared random SCHEDULE_TOKEN stored privately on both services.
 
 Run npm run check and node scripts/build-pages.mjs from the repository root. Deploy only this build with npx wrangler pages deploy dist --project-name mailora-agent --branch main --no-bundle. Verify /api/health on the production hostname. Other deployment hostnames return 404 by design. Pages production settings supply the bindings independently of wrangler.jsonc.
 
