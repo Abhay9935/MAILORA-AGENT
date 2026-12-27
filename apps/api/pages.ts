@@ -1,3 +1,4 @@
+import { directoryEndpoint } from "./routing";
 import { hook, deliver, configuredWatch } from "./watch";
 import { sync } from "./google";
 import { meter } from "./budget";
@@ -16,6 +17,18 @@ export default {
     const url = new URL(request.url);
     if (url.origin !== env.ORIGIN)
       return new Response("Not found", { status: 404 });
+    if (
+      ["/api/internal/ready", "/api/internal/ownership"].includes(url.pathname)
+    ) {
+      try {
+        return await directoryEndpoint(request, env);
+      } catch {
+        return new Response(null, {
+          status: 503,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
+    }
     if (url.pathname === hook) {
       if (!configuredWatch(env)) return new Response(null, { status: 404 });
       const m = meter(env);
@@ -79,7 +92,7 @@ export default {
           (workspace || adminDue) &&
           (await moreDue(env, now))
             ? { "X-Mailora-More": "1" }
-            : undefined,
+            : {},
       });
     }
     if (url.pathname.startsWith("/api/")) return api.fetch(request, env, ctx);

@@ -117,6 +117,15 @@ export async function api<T = any>(
       "Cannot reach Mailora. Check your connection and refresh before retrying.",
     );
   });
+  if (
+    response.status >= 500 &&
+    !response.headers.get("content-type")?.includes("application/json")
+  )
+    throw Error(
+      body === undefined
+        ? "Your workspace is temporarily unavailable. Try again shortly."
+        : "Mailora could not confirm this action. Check its status before trying again.",
+    );
   if (response.status === 401 && path !== "/login" && workspace) {
     eraseOffline();
     sessionStorage.clear();

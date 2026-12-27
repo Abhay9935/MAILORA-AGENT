@@ -2,6 +2,22 @@
 
 This proposal documents the checks required before enabling any public routing.
 
+## Read-only Google review on 27 December 2026
+
+The existing external project is in production. Branding and data access are unverified. The console showed one user against the 100-user cap for unapproved permissions. The separate daily grant limit does not lift that cap. No Cloud billing account was linked. Project checkup flagged the number of owners or editors. Review recovery contacts privately without granting anyone new access automatically.
+
+The previous branding review flagged ownership of the primary homepage. Search Console now identifies the same signed-in account as a verified owner of the primary HTTPS URL prefix using a successful HTML file check. The live verification file matched exactly. The homepage, privacy and terms paths returned HTTP 200 without redirects. The homepage links to both policy pages. Search Console ownership history records successful verification on 21 December 2026. The same account has the Owner role on the Cloud project. The requested 24-hour wait has elapsed. The branding console still flags homepage ownership. Request manual review of this discrepancy using the verified root URL prefix and the existing homepage path. Do not change the callback or buy a domain to address this finding. Obtain approval before retrying branding and separately before submitting data access. Never mark either step complete based on Search Console alone.
+
+One web client was visible with only the primary callback. The only authorized domain was the primary host. No JavaScript origins were listed. The secondary callback and domain remain unregistered. The Data Access screen showed openid, userinfo.email and gmail.modify. Calendar, Contacts and Drive permissions supported by the code were absent. Keep optional permissions outside the Gmail review unless separately reviewed and approved. Do not enable real secondary access under the current disclosures.
+
+See [Google branding troubleshooting](https://support.google.com/cloud/answer/13807376?hl=en) and [the existing verification guide](../docs/google-verification.md). No console settings changed and no review was submitted.
+
+## Branding appeal status
+
+The ownership appeal was prepared on 27 December 2026. It was **not submitted**. The console routed the additional-review option to a combined verification form. Confirm remained disabled after the appeal reason and explanation were filled in. The form identified a missing demo video for Gmail. No new scopes or credentials were added.
+
+Follow [Google’s demo requirements](https://support.google.com/cloud/answer/13804565?hl=en) and the [recording checklist](../docs/google-verification.md#short-demo-script). Use a dedicated test account and synthetic inbox. Capture both real consent flows and actual Gmail actions. Exclude passwords, one-time codes, callback codes, private messages and secrets. Do not publish a recording or submit a combined scope review under the branding-only authorization. If Google’s verification team sent an existing support email, its reply channel may allow the ownership question to be addressed separately.
+
 ## OAuth
 
 - Follow the [Google setup guide](../docs/google.md) for the exact callback path on each approved origin. The secondary handler is deliberately closed during the private test. The redirect must exactly match the registered web client including path and scheme. Never use a preview URL or allow a wildcard.
@@ -12,7 +28,7 @@ This proposal documents the checks required before enabling any public routing.
 
 ## Proposed replacement for “Where data goes”
 
-Your existing workspace stays on Cloudflare Pages and Cloudflare D1. If you create a new workspace, Mailora may assign it to Tencent Cloud EdgeOne Makers and Turso in Mumbai. We show the host before you connect Gmail. Your workspace has one home. During sign-in, Mailora uses a private identifier derived from your verified Google account to remember which host owns your workspace. We keep the assignment on Cloudflare. Your browser contacts the assigned service directly for normal requests. We do not copy mail, sessions or Google access grants between the two databases during routing.
+Your existing workspace stays on Cloudflare Pages and Cloudflare D1. If you create a new workspace, Mailora may assign it to Tencent Cloud EdgeOne Makers and Turso in Mumbai. We show the host before you connect Gmail. Your workspace has one home. During sign-in, Mailora uses hashes and keyed identifiers derived from your verified Google account and email address to remember which host owns your workspace. These identifiers remain personal data. We also use a five-minute single-use code and a second Google identity check when opening a new EdgeOne session. We keep the assignment on Cloudflare. Your browser contacts the assigned service directly for normal requests. We do not copy mail, sessions or Google access grants between the two databases during routing.
 
 The assigned service processes your email, settings, tasks and assistant records. It encrypts cached messages and Google credentials before database storage and can decrypt them when performing the work you request. Some identifiers, job ownership information, times and usage counts remain visible to service operators. Network traffic may pass through locations outside your country. Background sync and rules can run while the browser is closed. If your service is unavailable, access pauses until that workspace recovers.
 
@@ -20,13 +36,6 @@ The assigned service processes your email, settings, tasks and assistant records
 
 Confirm hosting contracts, Google Limited Use, log redaction, backup retention and deletion across both providers, cross-border processing, breach response, user contact and export tools. Confirm a deletion policy for the routing identifier. Update Cloudflare-only references throughout the privacy, permissions, services and mobile notices. Test explicit host disclosure and erasure. No private inboxes are authorized on EdgeOne yet.
 
-## Routing integration proposal
+## Routing implementation
 
-`routing.mjs` is a server-side decision module tested against a local registry. Production imports nothing from it. The SQL in that module is a separate future primary change and is intentionally absent from bootstrap.sql and all D1 migrations.
-
-1. After a verified identity callback and before first provisioning, resolve ownership on the primary with an independent persistent 256-bit routing key. The keyed Google subject chooses one half of the distribution for new identities. The atomic first registration overrides this choice for existing address or subject reservations, including disabled users. Never rotate the routing key without a registry transition. Never let a client supply a trusted verification flag.
-2. Only use the configured project origin. Top-level navigation drops referrers, query parameters, mail and credentials. Each destination must verify the identity again and check its assignment through an authenticated server-to-server ownership lookup at sign-in before creating a workspace. Implement this check for both sign-in and mailbox linking before rollout. Reject unassigned identities, conflicts, unavailable registry reads, and cross-host mailbox links. Existing active sessions remain on their current host. Never forward a session cookie or a Gmail grant.
-3. Normal API calls are same-origin with separate cookies, keys, storage and job queues. Serve a reviewed copy of the client on the secondary first. Its current static page is only for tests. Provision just one sync owner, one scheduler and one watch subscription per mailbox. Keep task operation IDs stable through retries. Never replay an ambiguous send. Reconcile against Sent before an operator creates another delivery.
-4. Rollback stops new secondary assignments. Previously assigned secondary users stay assigned, with an explicit unavailable response during a pause. Preserve both DBs and the registry. Pause background processing, disable the secondary and redeploy if necessary. A registry outage must not create a new primary workspace. Review recovery and unresolved deliveries before re-enabling.
-
-The proposed split concerns new users. Existing primary accounts and differences in user activity can skew the request share. Public routing and data migration require their own separate approvals.
+See [the integration and rollback runbook](INTEGRATION.md). The primary entry remains unchanged. Production rollout, OAuth changes and data migration each require separate approval.

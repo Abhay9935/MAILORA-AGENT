@@ -11,6 +11,7 @@ export function startMailChecks(workspace: string) {
   if (channel) channel.onmessage = () => void reload();
   let owner: AbortController | undefined;
   let quiet = 0;
+  let failures = 0;
 
   async function poll(signal: AbortSignal) {
     while (!signal.aborted) {
@@ -22,12 +23,13 @@ export function startMailChecks(workspace: string) {
           {},
           AbortSignal.timeout?.(25000),
         );
+        failures = 0;
         if (result.changed && !signal.aborted) {
           channel?.postMessage("refresh");
           void reload();
         }
       } catch {
-        // Use the quiet interval after network failures or a timeout.
+        failures = Math.min(3, failures + 1);
       }
       const next = nextMailCheck(quiet, result);
       quiet = next.quiet;
@@ -35,7 +37,14 @@ export function startMailChecks(workspace: string) {
       await new Promise<void>((resolve) => {
         const timer = setTimeout(
           done,
-          Math.max(1000, next.delay - (Date.now() - start)),
+          Math.max(
+            1000,
+            Math.max(
+              next.delay,
+              failures ? Math.min(300000, 60000 * 2 ** failures) : 0,
+            ) -
+              (Date.now() - start),
+          ),
         );
         function done() {
           clearTimeout(timer);

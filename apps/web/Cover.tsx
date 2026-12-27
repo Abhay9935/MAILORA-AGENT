@@ -8,13 +8,15 @@ import {
   LockKeyhole,
   ShieldCheck,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "./shared";
 import { Brand, Orbit } from "./Brand";
 export default function Cover({
+  ticket,
   google,
   selfSignup,
 }: {
+  ticket?: string;
   google?: boolean;
   selfSignup?: boolean;
 }) {
@@ -24,22 +26,39 @@ export default function Cover({
       ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname));
   const error = new URLSearchParams(location.search).get("signin");
   const [problem, setProblem] = useState(
-    error === "retry"
-      ? "Account setup is already in progress. Please try signing in again."
-      : error === "invite"
-        ? selfSignup
-          ? "This account cannot sign in. Contact the administrator."
-          : "Ask the admin to add your Google email first."
-        : error
-          ? "Sign-in did not finish. Please try again."
-          : "",
+    error === "unavailable"
+      ? "Your workspace is temporarily unavailable. Try again later from the main Mailora site."
+      : error === "retry"
+        ? "Account setup is already in progress. Please try signing in again."
+        : error === "invite"
+          ? selfSignup
+            ? "This account cannot sign in. Contact the administrator."
+            : "Ask the admin to add your Google email first."
+          : error
+            ? "Sign-in did not finish. Please try again."
+            : "",
   );
   const [starting, start] = useState(false);
-  async function googleLogin(choose = false) {
+  useEffect(() => {
+    if (!ticket) return;
+    if (google) void googleLogin(false, ticket);
+    else setProblem("Your workspace is temporarily unavailable.");
+  }, [google, ticket]);
+  async function googleLogin(choose = false, ticket?: string) {
     if (starting) return;
+    if (
+      location.origin === "https://mailora-secondary.edgeone.dev" &&
+      !ticket
+    ) {
+      location.assign("https://mailora-agent.pages.dev/");
+      return;
+    }
     start(true);
     try {
-      const { url } = await api("/signin", choose ? { choose: true } : {});
+      const { url } = await api(
+        "/signin",
+        ticket ? { ticket } : choose ? { choose: true } : {},
+      );
       location.assign(url);
     } catch {
       setProblem("Could not start Google sign-in. Try again.");

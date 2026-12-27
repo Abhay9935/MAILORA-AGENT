@@ -90,6 +90,8 @@ async function simulate(groups, prior, hours = 1) {
           storageBytes: front.bytes,
           sqlStatements: front.sql,
           checks: meta.checks,
+          maxSignalSeconds: meta.maxSignalSeconds,
+          foregroundChangeSignals: meta.foregroundChangeSignals,
           slowestRoundMs: meta.slowestRoundMs,
           sqliteWrites: front.writes,
           scheduledCalls: meta.scheduledCalls,
@@ -117,12 +119,16 @@ assert(
     process.argv.includes("--five-hours")
   ),
 );
-if (process.argv.includes("--1500")) {
+const size = process.argv.find((x) =>
+  /^--(100|300|500|1000|1500|2000)$/.test(x),
+);
+if (size) {
+  const users = Number(size.slice(2)) / 2;
   const libsql = process.argv.includes("--libsql-local");
   const [primary, secondary] = await simulate([
-    [750, "--late-mail", "--scheduler"],
+    [users, "--late-mail", "--scheduler"],
     [
-      750,
+      users,
       "--late-mail",
       "--scheduler",
       "--isolated-edge",
@@ -141,7 +147,7 @@ if (process.argv.includes("--1500")) {
   );
   if (process.argv.includes("--real-hour"))
     assert(Math.min(primary.elapsedSeconds, secondary.elapsedSeconds) >= 3599);
-  assert.equal(primary.stored + secondary.stored, 1500);
+  assert.equal(primary.stored + secondary.stored, users * 2);
 } else if (process.argv.includes("--measured-local")) {
   assert(!process.argv.includes("--real-hour"));
   const [trial] = await simulate(

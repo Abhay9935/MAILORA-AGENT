@@ -1,5 +1,7 @@
 # MAILORA private secondary
 
+See the [dual-backend readiness report](INTEGRATION.md) for the new branch, migration, quota gates, candidate build and rollout restrictions.
+
 This isolated project serves a private test notice and an independent API. It has no production frontend, Cloudflare relay, active cron, OAuth, payments, public signup or traffic assignment. Only synthetic data belongs here. Read [release and privacy review](REVIEW.md) before any rollout.
 
 ## Build and verify
@@ -74,3 +76,13 @@ These commands exercise the shared application in two local processes. They use 
 [Edge limits](https://pages.edgeone.ai/document/edge-functions) are 5 MB code, 1 MB request and 200 ms CPU per invocation. The primary allows larger requests, so attachment parity is unresolved. [Makers Free quotas](https://pages.edgeone.ai/document/billing-plan-comparison) are 3 million invocations and 3 million CPU ms per cycle. At 50,000 secondary requests/day for 31 days this leaves at most 1.94 ms average CPU before scheduling. No confirmed outbound request count limit or permission for load testing. [Turso Free](https://turso.tech/pricing) lists 5 GB, 500 million rows read and 10 million written monthly. Verify actual remaining allowance, account totals and testing policy before increasing live traffic. No SLA or capacity guarantee.
 
 For a small live check after deployment, inject TEST_ACCESS_TOKEN from secure storage into a child process and run `node edgeone/smoke.mjs --private-secondary`. The script pins the host, rejects redirects and prints only route names, expected statuses and timings. It makes seven GET requests. It does not create accounts or start jobs. Check plan and usage first. This is separate from all offline test commands.
+
+See [measured results and capacity assumptions](RESULTS.md).
+
+### Restricted token rotation and counters
+
+Run `node edgeone/operator.mjs` on the operator Mac to read the expiry warning, D1 rolling usage and Turso plan counters. It expects Wrangler in node_modules and the authenticated Turso CLI in the private .wrangler/secondary/turso-cli directory with its separate session subdirectory. It prints aggregate counters only. Missing authentication or a token with less than 48 hours remaining returns a nonzero exit code. The local token payload is an expiry hint. Successful database operations and the gated live checks verify acceptance. The script does not schedule background work, update admission settings or refresh credentials.
+
+For the current private test only, use a seven-day credential scoped to the named database. Restrict attempts, records and engine_jobs to read, add, update and delete. Restrict ai_job to read, update and delete, workspaces to read and update, member_sessions and mailbox_access to read and delete, usage_daily to read, add and update, and check_usage to read. Turso accepted data_add for inserts. Grant no schema, group, attachment or unrelated table permissions. This token deliberately cannot create workspaces, bootstrap the database or support public account provisioning. Verify a disposable transaction and rollback before replacing the stored credential. Never invalidate all database tokens during a routine rotation.
+
+The [Makers build guide](https://pages.edgeone.ai/document/build-guide) limits each environment variable value to 1,000 bytes. After sealConfig, call splitEnvelope separately for TEST_CONFIG and SCHEDULE_CONFIG. Set the resulting encrypted _TAIL values first, then the corresponding heads and verify all values before redeploying the private build. Original single-value settings remain supported. Truncated ciphertext or mismatched halves must fail authentication. Keep the previous encrypted configuration for rollback until the two live roles pass. Never split or publish any plaintext secret.

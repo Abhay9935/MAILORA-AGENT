@@ -172,7 +172,6 @@ app.post("/connect", async (c) => {
     response_type: "code",
     scope:
       (env.WORKSPACE ? "openid email " : "") + keys.map(scopeUrl).join(" "),
-    login_hint: env.OWNER_EMAIL,
     ...(requested.reconnect || existing ? { prompt: "consent" } : {}),
     access_type: "offline",
     state,

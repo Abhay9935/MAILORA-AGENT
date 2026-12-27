@@ -45,6 +45,21 @@ export async function sealConfig(env, role) {
   return encode(iv) + "." + encode(new Uint8Array(blob));
 }
 
+// Makers limits individual values to 1,000 bytes. Split only the
+// authenticated ASCII envelope. The key never enters provider settings.
+export function splitEnvelope(name, value) {
+  if (
+    !["TEST_CONFIG", "SCHEDULE_CONFIG"].includes(name) ||
+    !/^([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)$/.test(value)
+  )
+    throw Error("Invalid envelope");
+  if (value.length <= 1000) return { [name]: value };
+  if (value.length > 1997) throw Error("Envelope too large");
+  return {
+    [name]: "v2:" + value.slice(0, 997),
+    [name + "_TAIL"]: value.slice(997),
+  };
+}
 export async function unlock(request, env) {
   const url = new URL(request.url);
   if (url.origin !== env.ORIGIN || env.MAILORA_SECONDARY_ENABLED !== "true")
@@ -54,8 +69,15 @@ export async function unlock(request, env) {
   const secret = scheduler
     ? request.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1]
     : request.headers.get("X-Mailora-Test");
-  const value = scheduler ? env.SCHEDULE_CONFIG : env.TEST_CONFIG;
-  const [iv, blob] = value.split(".");
+  const name = scheduler ? "SCHEDULE_CONFIG" : "TEST_CONFIG";
+  const head = env[name];
+  const tail = env[name + "_TAIL"];
+  const split = head.startsWith("v2:");
+  if (split && (head.length !== 1000 || !tail || tail.length > 1000))
+    throw Error("Incomplete settings");
+  const value = split ? head.slice(3) + tail : head;
+  const [iv, blob, ...extra] = value.split(".");
+  if (extra.length || !blob) throw Error("Invalid settings");
   const decoded = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: bytes(iv), additionalData: aad(url.origin, role) },
     await key(secret, "decrypt"),

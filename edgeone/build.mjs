@@ -5,7 +5,8 @@ import { schema, bootstrap } from "./schema.mjs";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
 const output = new URL("./dist/", import.meta.url);
-const deploy = new URL("deploy/", output);
+const candidate = process.argv.includes("--candidate");
+const deploy = new URL(candidate ? "candidate/" : "deploy/", output);
 // Only generated deployment files belong here. SQL stays outside this tree.
 rmSync(deploy, { recursive: true, force: true });
 mkdirSync(new URL("public/", deploy), { recursive: true });
@@ -14,7 +15,7 @@ const objects = schema();
 writeFileSync(new URL("bootstrap.sql", output), bootstrap(objects));
 const result = await build({
   absWorkingDir: root,
-  entryPoints: ["entry.mjs"],
+  entryPoints: [candidate ? "candidate.mjs" : "entry.mjs"],
   bundle: true,
   format: "iife",
   globalName: "mailoraAPI",
@@ -34,6 +35,7 @@ const result = await build({
           ),
           loader: "js",
         }));
+        if (candidate) return;
         // Google push and incoming MIME processing are unavailable during
         // the private rollout. Do not initialize their external dependencies.
         build.onLoad({ filter: /\/apps\/api\/watch\.ts$/ }, () => ({
@@ -56,17 +58,7 @@ const result = await build({
         // Keep the libSQL HTTP transport separate. Provider calls in the
         // shared app must stay offline even with unexpected fixture data.
         build.onLoad({ filter: /\/apps\/api\/.*\.ts$/ }, ({ path }) => {
-          let source = readFileSync(path, "utf8");
-          // Explicit undefined is not a HeadersInit in all edge runtimes.
-          if (path.endsWith("/pages.ts")) {
-            const more = '? { "X-Mailora-More": "1" }';
-            if (!source.includes(more))
-              throw Error("Review scheduler response");
-            source = source.replace(
-              /(\? \{ "X-Mailora-More": "1" \}\s*:\s*)undefined/,
-              "$1{}",
-            );
-          }
+          const source = readFileSync(path, "utf8");
           if (/\bglobalThis\.fetch\b/.test(source))
             throw Error("Review new network access");
           return {
@@ -94,10 +86,40 @@ export async function onRequest(context) {
 `);
 if (code.length > 5_000_000) throw Error("Function too large");
 writeFileSync(new URL("edge-functions/api/[[default]].js", deploy), code);
-writeFileSync(
-  new URL("public/index.html", deploy),
-  '<!doctype html><meta name="robots" content="noindex"><title>MAILORA</title>Private test',
-);
+if (candidate) {
+  // Build the reviewed frontend separately. Never copy _worker.js, .env or
+  // provider metadata into the secondary site.
+  const { cpSync, existsSync } = await import("node:fs");
+  const staticRoot = new URL("../dist/", import.meta.url);
+  for (const item of [
+    "index.html",
+    "assets",
+    "ocr",
+    "mark.svg",
+    "manifest.webmanifest",
+    "reader.html",
+    "reader.js",
+    "sw.js",
+    "icon-180.png",
+    "icon-192.png",
+    "icon-512.png",
+    "info.css",
+    "permissions.html",
+    "privacy.html",
+    "about.html",
+    "_headers",
+  ]) {
+    if (!existsSync(new URL(item, staticRoot)))
+      throw Error("Build the frontend first");
+    cpSync(new URL(item, staticRoot), new URL("public/" + item, deploy), {
+      recursive: true,
+    });
+  }
+} else
+  writeFileSync(
+    new URL("public/index.html", deploy),
+    '<!doctype html><meta name="robots" content="noindex"><title>MAILORA</title>Private test',
+  );
 writeFileSync(
   new URL("edgeone.json", deploy),
   JSON.stringify({ outputDirectory: "public" }),
