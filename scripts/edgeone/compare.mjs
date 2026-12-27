@@ -83,6 +83,14 @@ async function simulate(groups, prior, hours = 1) {
           elapsedSeconds: front.seconds,
           measuredWrites: front.meter.measuredWrites,
           writeBudget: front.meter.writeBudget,
+          cpuMicros: front.cpuMicros,
+          averageMs: front.averageMs,
+          p95ms: front.p95ms,
+          rowsReturned: front.returned,
+          storageBytes: front.bytes,
+          sqlStatements: front.sql,
+          checks: meta.checks,
+          slowestRoundMs: meta.slowestRoundMs,
           sqliteWrites: front.writes,
           scheduledCalls: meta.scheduledCalls,
           users: rows[0].count,
@@ -109,7 +117,32 @@ assert(
     process.argv.includes("--five-hours")
   ),
 );
-if (process.argv.includes("--measured-local")) {
+if (process.argv.includes("--1500")) {
+  const libsql = process.argv.includes("--libsql-local");
+  const [primary, secondary] = await simulate([
+    [750, "--late-mail", "--scheduler"],
+    [
+      750,
+      "--late-mail",
+      "--scheduler",
+      "--isolated-edge",
+      ...(libsql ? ["--libsql-local"] : []),
+    ],
+  ]);
+  console.log(
+    JSON.stringify({
+      mode: process.argv.includes("--real-hour")
+        ? "Paced local hour"
+        : "Compressed local hour",
+      secondaryDatabase: libsql ? "local libSQL" : "local SQLite",
+      primary,
+      secondary,
+    }),
+  );
+  if (process.argv.includes("--real-hour"))
+    assert(Math.min(primary.elapsedSeconds, secondary.elapsedSeconds) >= 3599);
+  assert.equal(primary.stored + secondary.stored, 1500);
+} else if (process.argv.includes("--measured-local")) {
   assert(!process.argv.includes("--real-hour"));
   const [trial] = await simulate(
     [

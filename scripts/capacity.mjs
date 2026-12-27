@@ -18,7 +18,7 @@ assert(
     count <= 2000 &&
     parallel > 0 &&
     Number.isInteger(parallel) &&
-    parallel <= 300,
+    parallel <= 750,
 );
 const tasks = Number(process.env.TASKS || 1);
 assert(
@@ -148,6 +148,22 @@ let db = {
   prepare,
   batch: async (items) => Promise.all(items.map((s) => s.run())),
 };
+let local;
+if (process.argv.includes("--libsql-local")) {
+  assert(
+    process.argv.includes("--isolated-edge") &&
+      !combine &&
+      !process.argv.includes("--d1") &&
+      !process.env.MAILORA_SIMULATED_USAGE,
+  );
+  const { localLoad } = await import("../edgeone/local-load.mjs");
+  local = await localLoad((returned, writes) => {
+    stats.sql++;
+    stats.returned += returned;
+    stats.writes += writes;
+  });
+  db = local.db;
+}
 let mf;
 if (process.argv.includes("--d1")) {
   const { getPlatformProxy } = await import("wrangler");
@@ -294,7 +310,8 @@ async function call(i, path, body) {
   samples.push(performance.now() - start);
   return result;
 }
-function size() {
+async function size() {
+  if (local) return local.size();
   if (mf) return;
   return sql
     .prepare(
@@ -350,11 +367,12 @@ console.log(
     previous,
     grouped,
     seedSeconds: (performance.now() - seed) / 1000,
-    bytes: size(),
+    bytes: await size(),
   }),
 );
 reset();
 if (process.send) await barrier(-1);
+const cpuStart = process.cpuUsage();
 const start = performance.now();
 const reads = [
   "session",
@@ -539,8 +557,12 @@ async function show(label) {
       label,
       ...stats,
       seconds: (performance.now() - start) / 1000,
+      cpuMicros: process.cpuUsage(cpuStart),
+      averageMs: samples.length
+        ? samples.reduce((a, b) => a + b, 0) / samples.length
+        : undefined,
       p95ms: samples[Math.floor(samples.length * 0.95)],
-      bytes: size(),
+      bytes: await size(),
       meter,
     }),
   );
@@ -591,4 +613,5 @@ for (let i = 0; i < slots; i++) {
 }
 await show("scheduled total");
 if (mf) await mf.dispose();
+local?.close();
 sql.close();
