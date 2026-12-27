@@ -11,7 +11,12 @@ import { database } from "./database.mjs";
 
 const compiled = await build({
   stdin: {
-    contents: `export {backend} from "./backend.mjs";
+    contents: `export * from "../apps/api/routing.ts";
+    export {candidate} from "./candidate.mjs";
+    export * from "../apps/api/allowance.ts";
+    export {default as scheduler} from "../apps/api/scheduler.ts";
+    export {default as pages} from "../apps/api/pages.ts";
+    export {backend} from "./backend.mjs";
     export {invite,signIn,resolveMember,changeAccess} from "../apps/api/workspaces.ts";
     export {get,put} from "../apps/api/shared.ts";
     export {enqueueSend} from "../apps/api/engineSend.ts";`,

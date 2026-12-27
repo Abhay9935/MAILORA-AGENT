@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fixture, app, fresh } from "./fixture.mjs";
 import { schema, initialize, bootstrap } from "./schema.mjs";
 import { databaseOrigin, database } from "./database.mjs";
-import { registrySQL, resolveOwner, destination } from "./routing.mjs";
+const { registrySQL, resolveOwner, destination } = app;
 import { sealConfig, unlock } from "./vault.mjs";
 import { onRequest as handler } from "./dist/deploy/edge-functions/api/[[default]].js";
 
@@ -183,7 +183,7 @@ test("routing is sticky, private, fail-closed and reversible for new admissions"
     email: "fixture" + n + "@example.invalid",
     email_verified: true,
   });
-  const route = (n, options = { assignNew: true }) =>
+  const route = (n, options = { percent: 50 }) =>
     resolveOwner(db, identity(n), key, options);
   const existing = await member(1);
   await app.changeAccess(root, existing.workspace.WORKSPACE, false);
@@ -381,4 +381,293 @@ test("no-content responses discard empty provider streams", async () => {
   assert.equal(response.status, 204);
   assert.equal(response.body, null);
   assert.equal(response.headers.get("X-Mailora-More"), "1");
+});
+
+const usageSnapshot = (provider, overrides = {}) =>
+  JSON.stringify({
+    at: Date.now(),
+    ...Object.fromEntries(
+      Object.keys(app.ceiling[provider]).map((k) => [k, 0]),
+    ),
+    ...overrides,
+  });
+test("quota snapshots expire, respect reserves and reject provider mixups", () => {
+  for (const provider of ["primary", "secondary"]) {
+    assert(app.spare(provider, usageSnapshot(provider)));
+    assert(
+      !app.spare(
+        provider,
+        usageSnapshot(provider, { at: Date.now() - 3600001 }),
+      ),
+    );
+    assert(
+      !app.spare(
+        provider,
+        usageSnapshot(provider, {
+          requests: app.ceiling[provider].requests * 0.8,
+        }),
+      ),
+    );
+    assert(!app.spare(provider, usageSnapshot(provider, { reserve: -1 })));
+    assert(!app.spare(provider, "{}"));
+  }
+  assert(!app.spare("secondary", usageSnapshot("primary")));
+});
+test("stages and circuit breaker recover without replay", async () => {
+  for (const pct of [0, 10, 25, 50]) {
+    let selected = 0;
+    for (let i = 0; i < 10000; i++)
+      if (
+        app.selectShare(
+          Math.floor(((i + 0.5) * 2 ** 32) / 10000)
+            .toString(16)
+            .padStart(8, "0"),
+          pct,
+        )
+      )
+        selected++;
+    assert.equal(selected, pct * 100);
+  }
+  assert.throws(() => app.selectShare("12345678", 100));
+  let probes = 0;
+  const healthy = app.breaker();
+  const probe = async () => ++probes > 1;
+  const burst = await Promise.all(
+    Array.from({ length: 50 }, () => healthy(probe, 1000)),
+  );
+  assert(burst.every((x) => !x));
+  assert(!(await healthy(probe, 10999)));
+  assert(await healthy(probe, 11000));
+  assert.equal(probes, 2);
+});
+test("scheduler uses separate credentials, caps work and backs off independently", async (t) => {
+  const primary = fresh(),
+    secondary = fresh(),
+    calls = [];
+  const env = {
+    SCHEDULE_TOKEN: primary,
+    SECONDARY_SCHEDULE_TOKEN: secondary,
+    MAILORA_SECONDARY_CRON: "true",
+    MAILORA_PRIMARY_USAGE: usageSnapshot("primary"),
+    MAILORA_SECONDARY_USAGE: usageSnapshot("secondary"),
+  };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const edge = url.startsWith(app.secondary + "/");
+    assert.equal(
+      init.headers.Authorization,
+      "Bearer " + (edge ? secondary : primary),
+    );
+    calls.push(edge);
+    return new Response(null, { status: edge ? 503 : 204 });
+  });
+  await assert.rejects(app.scheduler.scheduled({}, env));
+  await app.scheduler.scheduled({}, env);
+  assert.deepEqual(calls, [false, true, false]);
+});
+test("concurrent owners stay pinned after an outage and a stage change", async (t) => {
+  const { root, client } = await fixture(t);
+  await client.execute(registrySQL);
+  const key = fresh();
+  const identity = {
+    email: "concurrent@example.invalid",
+    sub: "stable",
+    email_verified: true,
+  };
+  const owners = await Promise.all(
+    Array.from({ length: 16 }, (_, i) =>
+      resolveOwner(root.DB, identity, key, { percent: i % 2 ? 50 : 0 }),
+    ),
+  );
+  assert.equal(new Set(owners).size, 1);
+  assert.equal(
+    await root.DB.prepare("SELECT count(*) AS n FROM secondary_owners").first(
+      "n",
+    ),
+    1,
+  );
+  await assert.rejects(
+    resolveOwner(root.DB, { ...identity, sub: "another" }, key),
+  );
+  assert.equal(
+    await resolveOwner(
+      root.DB,
+      { ...identity, sub: "new", email: "new@example.invalid" },
+      key,
+      { percent: 50, available: false },
+    ),
+    "primary",
+  );
+});
+test("two independent OAuth callbacks bind a one-use ticket to the same verified user", async (t) => {
+  const a = await fixture(t),
+    b = await fixture(t);
+  for (const sql of app.directoryDDL) await a.client.execute(sql);
+  const common = {
+    MAILORA_DIRECTORY: "active",
+    MAILORA_PEER_KEY: fresh(),
+    SELF_SIGNUP: "true",
+    GOOGLE_POLICY_REVIEWED: "true",
+    GOOGLE_CLIENT_ID: fresh(),
+    GOOGLE_CLIENT_SECRET: fresh(),
+  };
+  const main = {
+    ...a.root,
+    ...common,
+    ORIGIN: app.primary,
+    MAILORA_ROUTING_KEY: fresh(),
+    MAILORA_SECONDARY_PERCENT: "50",
+    MAILORA_PRIMARY_USAGE: usageSnapshot("primary"),
+    MAILORA_SECONDARY_USAGE: usageSnapshot("secondary"),
+  };
+  const edge = {
+    ...b.root,
+    ...common,
+    ORIGIN: app.secondary,
+    MAILORA_PUBLIC_READY: "true",
+  };
+  let account = {
+    sub: "user",
+    email: "test@example.invalid",
+    email_verified: true,
+  };
+  let n = 0;
+  while (
+    (await resolveOwner(main.DB, account, main.MAILORA_ROUTING_KEY, {
+      percent: 50,
+    })) !== "secondary"
+  ) {
+    n++;
+    assert(n < 100);
+    account = {
+      ...account,
+      sub: "user" + n,
+      email: "test" + n + "@example.invalid",
+    };
+  }
+  let current = account;
+  const pending = [];
+  const call = async (env, path, headers = {}, body) => {
+    const request = new Request(env.ORIGIN + path, {
+      method: body ? "POST" : "GET",
+      headers: {
+        Origin: env.ORIGIN,
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const res =
+      env === edge
+        ? await app.candidate({ request, env }, () => b.client)
+        : await app.pages.fetch(request, env, {
+            waitUntil: (p) => pending.push(p),
+          });
+    await Promise.all(pending.splice(0));
+    return res;
+  };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "https://oauth2.googleapis.com/token")
+      return Response.json({ access_token: fresh() });
+    if (url === "https://openidconnect.googleapis.com/v1/userinfo")
+      return Response.json(current);
+    const req = new Request(url, init);
+    if (init.body) req.headers.set("Content-Length", String(init.body.length));
+    return app.directoryEndpoint(
+      req,
+      url.startsWith(app.primary) ? main : edge,
+    );
+  });
+  const login = async (env, ticket) => {
+    const begin = await call(env, "/api/signin", {}, { ticket });
+    assert.equal(begin.status, 200);
+    const state = new URL((await begin.json()).url).searchParams.get("state");
+    return call(env, "/api/google/callback?code=fixture&state=" + state, {
+      Cookie: begin.headers.get("set-cookie").split(";")[0],
+    });
+  };
+  const jump = await login(main);
+  assert.equal(jump.status, 303);
+  const target = new URL(jump.headers.get("location"));
+  assert.equal(target.origin, app.secondary);
+  assert.equal(target.search, "");
+  const ticket = target.hash.slice(7);
+  assert.match(ticket, /^[a-f0-9]{64}$/);
+  assert.equal(
+    await main.DB.prepare("SELECT count(*) n FROM workspaces").first("n"),
+    0,
+  );
+  current = { ...account, sub: "wrong" };
+  assert.match(
+    (await login(edge, ticket)).headers.get("location"),
+    /unavailable/,
+  );
+  current = account;
+  const session = await login(edge, ticket);
+  assert.match(session.headers.get("set-cookie"), /mailos=m\./);
+  assert.match(
+    (await login(edge, ticket)).headers.get("location"),
+    /unavailable/,
+  );
+  assert.equal(
+    await edge.DB.prepare("SELECT count(*) n FROM workspaces").first("n"),
+    1,
+  );
+  await assert.rejects(app.invite(main, account.email));
+  const auth = {
+    Cookie: session.headers.get("set-cookie").match(/mailos=m\.[^;]+/)[0],
+  };
+  const who = await (await call(edge, "/api/session", auth)).json();
+  assert(who.authenticated && !who.admin);
+  assert(
+    !(await (await call(main, "/api/session", auth)).json()).authenticated,
+  );
+  auth["X-Workspace"] = who.workspace;
+  assert.equal(
+    (
+      await call(edge, "/api/settings", auth, {
+        paused: true,
+        mode: "Manual",
+        cloudAI: false,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await call(edge, "/api/erase", auth, { confirm: "ERASE" })).status,
+    200,
+  );
+  assert.equal((await call(edge, "/api/settings", auth)).status, 401);
+  assert.equal(
+    await edge.DB.prepare("SELECT count(*) n FROM workspaces").first("n"),
+    0,
+  );
+  const expired = await app.issue(main, account);
+  await main.DB.prepare("UPDATE secondary_tickets SET expires=0").run();
+  assert.match(
+    (await login(edge, expired)).headers.get("location"),
+    /unavailable/,
+  );
+  await assert.rejects(
+    app.routeLogin({ ...main, MAILORA_PAUSED: "true" }, account, false),
+  );
+});
+
+test("the reviewed primary migration matches the tested ownership constraints", () => {
+  const sql = readFileSync(
+    new URL("./primary-directory.sql", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    sql.slice(sql.indexOf("\n") + 1),
+    app.directoryDDL.join(";\n") + ";\n",
+  );
+  const db = new DatabaseSync(":memory:");
+  db.exec(bootstrap(schema()));
+  db.exec(sql);
+  db.exec(sql);
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS n FROM secondary_owners").get().n,
+    0,
+  );
+  db.close();
 });

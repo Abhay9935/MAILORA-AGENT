@@ -351,6 +351,13 @@ function Shell() {
     </div>
   );
 }
+// Strip the short-lived fragment before fetching the session. Only the
+// signed-out cover may start a second Google challenge.
+const arrival =
+  location.origin === "https://mailora-secondary.edgeone.dev"
+    ? /^#route=([0-9a-f]{64})$/.exec(location.hash)?.[1]
+    : undefined;
+if (arrival) history.replaceState(null, "", "/");
 function App() {
   useEffect(() => {
     const timer = setInterval(verifyIdleSession, 120000);
@@ -359,7 +366,10 @@ function App() {
   const session = useData("/session");
   if (session.error)
     return (
-      <p role="alert">Cannot reach Mailora. Check the Worker and reload.</p>
+      <p role="alert">
+        Your workspace is temporarily unavailable. Check your connection and
+        reload.
+      </p>
     );
   if (!session.data)
     return (
@@ -378,6 +388,7 @@ function App() {
       }
     >
       <Cover
+        ticket={arrival}
         google={session.data.google}
         selfSignup={session.data.selfSignup}
       />

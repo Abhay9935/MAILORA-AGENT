@@ -1,3 +1,4 @@
+import { routeLogin, secondary } from "./routing";
 import { Hono } from "hono";
 import { setCookie, getCookie, deleteCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
@@ -23,8 +24,20 @@ app.post("/api/signin", async (c) => {
     return c.json({ error: "Google login is not configured" }, 503);
   let parent: Parent | undefined;
   const choice = z
-    .object({ add: z.boolean().optional(), choose: z.boolean().optional() })
+    .object({
+      ticket: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
+      add: z.boolean().optional(),
+      choose: z.boolean().optional(),
+    })
     .parse(await c.req.json());
+  if (
+    (env.ORIGIN === secondary) !== !!choice.ticket ||
+    (choice.ticket && choice.add)
+  )
+    return c.json({ error: "Start at the main Mailora site." }, 403);
   if (choice.add) {
     const token = getCookie(c, "mailos");
     const current =
@@ -55,6 +68,7 @@ app.post("/api/signin", async (c) => {
     .replace(/=+$/, "");
   const cookie = await seal(env, "signin", state, {
     verifier,
+    ticket: choice.ticket,
     parent,
     expires: Date.now() + 600000,
   });
@@ -100,6 +114,7 @@ app.get(path, async (c, next) => {
   if (!cookie || !code || !ready(env)) return c.redirect("/?signin=cancelled");
   const proof = await open<{
     verifier: string;
+    ticket?: string;
     expires: number;
     parent?: Parent;
   }>(env, "signin", state, cookie).catch(() => null);
@@ -130,6 +145,12 @@ app.get(path, async (c, next) => {
     .object({ access_token: z.string().min(1) })
     .parse(await result.json());
   const user = await googleIdentity(access_token);
+  try {
+    const target = await routeLogin(env, user, !!proof.parent, proof.ticket);
+    if (target) return c.redirect(target, 303);
+  } catch {
+    return c.redirect("/?signin=unavailable");
+  }
   try {
     const token = await signIn(env, user.email, user.sub, proof.parent);
     setCookie(c, "mailos", token, {

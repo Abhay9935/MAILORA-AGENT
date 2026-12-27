@@ -1,5 +1,7 @@
 # MAILORA private secondary
 
+See the [dual-backend readiness report](INTEGRATION.md) for the new branch, migration, quota gates, candidate build and rollout restrictions.
+
 The test project is [mailora-secondary](https://mailora-secondary.edgeone.dev). It serves a private test notice and an independent API. It has no production frontend, Cloudflare relay, active cron, OAuth, payments, public signup or traffic assignment. Only synthetic data belongs here. Read [release and privacy review](REVIEW.md) before any rollout.
 
 ## Build and verify

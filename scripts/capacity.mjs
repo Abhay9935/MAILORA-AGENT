@@ -18,7 +18,7 @@ assert(
     count <= 2000 &&
     parallel > 0 &&
     Number.isInteger(parallel) &&
-    parallel <= 750,
+    parallel <= 1000,
 );
 const tasks = Number(process.env.TASKS || 1);
 assert(
@@ -387,6 +387,7 @@ const reads = [
 const quiet = new Array(count).fill(0);
 const nextDue = new Array(count).fill(0);
 const rounds = [];
+const detection = [];
 let checks = 0,
   scheduledCalls = 0;
 const withScheduler = process.argv.includes("--scheduler");
@@ -493,7 +494,11 @@ for (let tick = 0; tick < minutes * 2; tick++) {
     lastChecks[i] = now;
     evidence[i] = r;
     if (!r.checked) stats.deferred++;
-    if (r.changed) stats.changed++;
+    if (r.changed) {
+      stats.changed++;
+      if (lateMail && tick % 120 >= 99)
+        detection.push(((tick % 120) - 99) * 30);
+    }
     if (r.changed) await call(i, "google/messages");
   });
   await drain();
@@ -528,6 +533,8 @@ console.log(
       : {}),
     initialMs,
     slowestRoundMs: Math.max(...rounds),
+    foregroundChangeSignals: detection.length,
+    maxSignalSeconds: detection.length ? Math.max(...detection) : null,
     checks,
     reused,
     scheduledCalls,

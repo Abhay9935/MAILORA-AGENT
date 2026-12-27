@@ -114,20 +114,36 @@ async function dispatch(request, env, open) {
   const pending = [];
   try {
     if (scheduler || (post && path === "engine")) {
+      const minute = Math.floor(Date.now() / 60000);
+      const scheduled = Number(req.headers.get("X-Mailora-Minute") ?? minute);
+      if (
+        scheduler &&
+        (!Number.isSafeInteger(scheduled) || scheduled !== minute)
+      )
+        return empty(400);
       const key = scheduler
-        ? Math.floor(Date.now() / 60000) +
-          "-" +
-          (req.headers.get("X-Mailora-Slot") ?? "0")
+        ? scheduled + "-" + (req.headers.get("X-Mailora-Slot") ?? "0")
         : req.headers.get("Idempotency-Key");
       if (!scheduler && !/^[a-f0-9-]{36}$/i.test(key ?? "")) return empty(400);
       // Retain uncertain claims. No automatic replay after a lost response.
       const id = await digest(path + "/" + key);
+      const bucket = scheduler ? "secondaryCron" : "secondaryClaim";
       const claim = await DB.prepare(
-        "INSERT OR IGNORE INTO records VALUES('secondaryClaim',?,'1',?)",
+        "INSERT OR IGNORE INTO records VALUES(?,?,'1',?)",
       )
-        .bind(id, Date.now())
+        .bind(bucket, id, Date.now())
         .run();
       if (!claim.meta.changes) return empty(409);
+      if (
+        scheduler &&
+        minute % 60 === 0 &&
+        req.headers.get("X-Mailora-Slot") === "0"
+      )
+        await DB.prepare(
+          "DELETE FROM records WHERE bucket='secondaryCron' AND at<?",
+        )
+          .bind(Date.now() - 86400000)
+          .run();
     }
     const response = await pages.fetch(
       req,

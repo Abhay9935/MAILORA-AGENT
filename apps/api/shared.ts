@@ -1,4 +1,13 @@
 export type Env = {
+  MAILORA_SECONDARY_USAGE?: string;
+  MAILORA_PRIMARY_USAGE?: string;
+  MAILORA_DIRECTORY?: string;
+  MAILORA_ROUTING_KEY?: string;
+  MAILORA_PEER_KEY?: string;
+  MAILORA_PAUSED?: string;
+  MAILORA_PUBLIC_READY?: string;
+  MAILORA_SECONDARY_PERCENT?: string;
+
   MAILORA_OAUTH_CLIENTS?: string;
   GMAIL_TOPIC?: string;
   GMAIL_SUBSCRIPTION?: string;
