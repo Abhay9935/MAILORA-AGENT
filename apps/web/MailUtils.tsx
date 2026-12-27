@@ -1,5 +1,5 @@
 import "./Mail.css";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 export function Panel({
@@ -12,10 +12,15 @@ export function Panel({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
+    const opener = document.activeElement;
     dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected)
+        opener.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
@@ -27,7 +32,7 @@ export function Panel({
       }}
       aria-label={title}
     >
-      <div className="mx-row">
+      <div className="mx-row mx-dialog-heading">
         <h2>{title}</h2>
         <button type="button" aria-label="Close" onClick={close}>
           <X size={17} />

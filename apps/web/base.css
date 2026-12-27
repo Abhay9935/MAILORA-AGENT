@@ -11,7 +11,7 @@
   --line: #292e3c;
   color-scheme: dark;
   font:
-    14px/1.55 "Inter Variable",
+    87.5%/1.55 "Inter Variable",
     sans-serif;
   background: var(--bg);
   color: var(--text);
@@ -336,7 +336,7 @@ footer {
     padding-block: 11px;
   }
   :is(.cover, .shell) :is(input, select, textarea, [contenteditable="true"]) {
-    font-size: 16px;
+    font-size: max(16px, 1.14rem);
     max-width: 100%;
   }
   .shell label:has(input[type="checkbox"]) {
@@ -363,4 +363,18 @@ footer {
     [contenteditable="true"]
   ) {
   border-color: #7c8195;
+}
+
+@media (max-width: 900px) {
+  .content {
+    overflow-wrap: anywhere;
+  }
+  .content :where(.grid, .flex, .home, .home section, .wk-tools) > *,
+  .content :where(.btn, select, label, input, textarea) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .content .flex {
+    flex-wrap: wrap;
+  }
 }

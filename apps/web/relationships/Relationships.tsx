@@ -1,7 +1,7 @@
 import { link, signalsFor } from "../../attention";
 import { useData } from "../shared";
 import type { EngineSnapshot } from "../../api/enginePolicy";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Mail, Plus, Search, ChevronRight } from "lucide-react";
 import { api } from "../shared";
@@ -34,7 +34,7 @@ function Graph({
 }: {
   people: Person[];
   current: Person;
-  pick: (email: string) => void;
+  pick: (email: string, trigger: HTMLButtonElement) => void;
 }) {
   const nodes = people.slice(0, 8);
   if (!nodes.includes(current)) nodes[7] = current;
@@ -72,12 +72,16 @@ function Graph({
         <button
           key={p.email}
           style={{ left: x + "%", top: y + "%" }}
-          aria-label={"Show " + p.email}
+          aria-label={
+            p.name === p.email
+              ? "Show " + p.email
+              : "Show " + p.name + ", " + p.email
+          }
           aria-pressed={p === current}
-          onClick={() => pick(p.email)}
+          onClick={(event) => pick(p.email, event.currentTarget)}
           title={p.email}
         >
-          <b>{initials(p)}</b>
+          <b aria-hidden="true" data-initials={initials(p)} />
           <span>{p.name.split(" ")[0]}</span>
         </button>
       ))}
@@ -102,6 +106,21 @@ export default function Relationships({
   const [query, search] = useState(""),
     [filter, show] = useState("All"),
     [selected, pick] = useState("");
+  const origin = useRef<HTMLButtonElement>(null);
+  const details = useRef<HTMLElement>(null);
+  const directory = useRef<HTMLDivElement>(null);
+  function showContact(email: string, trigger: HTMLButtonElement) {
+    origin.current = trigger;
+    pick(email);
+    say("");
+    update.reset();
+    if (matchMedia("(max-width: 990px)").matches) {
+      requestAnimationFrame(() => {
+        details.current?.focus({ preventScroll: true });
+        details.current?.scrollIntoView({ block: "start" });
+      });
+    }
+  }
   const [editor, edit] = useState<Person | "new" | null>(null);
   const [note, say] = useState("");
   const saved = useQuery({
@@ -253,25 +272,26 @@ export default function Relationships({
           <section className="card rel-directory">
             {graph && (
               <>
-                <Graph people={rows} current={current} pick={pick} />
+                <Graph people={rows} current={current} pick={showContact} />
                 <small>
                   Up to eight matches on the map. Select anyone below to show
                   them.
                 </small>
               </>
             )}
-            <div className="rel-list" role="group" aria-label="People">
+            <div
+              className="rel-list"
+              ref={directory}
+              role="group"
+              aria-label="People"
+            >
               {rows.map((p) => (
                 <button
                   key={p.email}
                   aria-current={current === p}
-                  onClick={() => {
-                    pick(p.email);
-                    say("");
-                    update.reset();
-                  }}
+                  onClick={(event) => showContact(p.email, event.currentTarget)}
                 >
-                  <b>{initials(p)}</b>
+                  <b aria-hidden="true" data-initials={initials(p)} />
                   <span>
                     <strong>{p.name}</strong>
                     <small>{p.name === p.email ? ago(p) : p.email}</small>
@@ -281,7 +301,24 @@ export default function Relationships({
               ))}
             </div>
           </section>
-          <section className="card rel-detail" aria-label="Contact details">
+          <section
+            className="card rel-detail"
+            aria-label="Contact details"
+            ref={details}
+            tabIndex={-1}
+          >
+            <button
+              className="rel-return"
+              onClick={() => {
+                const trigger = origin.current?.isConnected
+                  ? origin.current
+                  : directory.current?.querySelector("button");
+                trigger?.focus({ preventScroll: true });
+                trigger?.scrollIntoView({ block: "center" });
+              }}
+            >
+              ← Back to people
+            </button>
             <small>
               {profile
                 ? "Saved in Mailora"

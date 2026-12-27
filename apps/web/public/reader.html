@@ -2,63 +2,124 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Mailora · Offline reader</title><link rel="icon" href="/mark.svg" />
-    <meta name="description" content="Mailora · Offline reader. Mailora helps you find important Gmail messages, write replies and remember follow-ups." />
+    <title>Mailora · Offline reader</title>
+    <link rel="icon" href="/mark.svg" />
+    <meta
+      name="description"
+      content="Mailora · Offline reader. Mailora helps you find important Gmail messages, write replies and remember follow-ups."
+    />
     <meta property="og:title" content="Mailora · Offline reader" />
     <meta property="og:type" content="website" />
-    <meta property="og:description" content="Find important Gmail messages, write replies and remember follow-ups." />
-    <meta property="og:image" content="https://mailora-agent.pages.dev/icon-512.png" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      property="og:description"
+      content="Find important Gmail messages, write replies and remember follow-ups."
+    />
+    <meta
+      property="og:image"
+      content="https://mailora-agent.pages.dev/icon-512.png"
+    />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          100%/1.6 system-ui,
+          sans-serif;
+        color: light-dark(#17182a, #f5f6fa);
+        background: light-dark(#f6f7fb, #0b0d12);
+        --accent: light-dark(#5742ca, #aa9fff);
+        --panel: light-dark(white, #171b25);
+      }
       body {
-        max-width: 42rem;
-        margin: 6vh auto;
-        padding: 1rem;
-        font: 16px/1.6 system-ui;
-        color: #212039;
+        max-width: 40rem;
+        margin: 0 auto;
+        padding: max(16px, env(safe-area-inset-top))
+          max(16px, env(safe-area-inset-right))
+          max(24px, env(safe-area-inset-bottom))
+          max(16px, env(safe-area-inset-left));
         overflow-wrap: anywhere;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        color: var(--accent);
+        text-underline-offset: 4px;
+      }
+      h1 {
+        font-size: 1.6rem;
+        line-height: 1.25;
       }
       button,
       input {
         font: inherit;
-        padding: 0.5rem;
-        border-radius: 8px;
-        border: 1px solid #aaa;
-        background: white;
-        margin: 0.2rem;
+        color: inherit;
+        min-height: 46px;
+        box-sizing: border-box;
+        padding: 8px 12px;
+        border-radius: 10px;
+        border: 1px solid #7c8195;
+        background: var(--panel);
+        max-width: 100%;
       }
+      input {
+        display: block;
+        width: 100%;
+        margin: 6px 0 12px;
+      }
+      button,
       summary {
         cursor: pointer;
         font-weight: 600;
       }
-      details {
-        padding: 1rem;
-        border-bottom: 1px solid #ddd;
+      button {
+        margin: 0 6px 12px 0;
       }
-      p {
-        white-space: pre-wrap;
+      button:disabled {
+        opacity: 0.7;
       }
-      button:first-of-type {
+      form button,
+      #lock {
         background: #5840ce;
         color: white;
+      }
+      :focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 3px;
+      }
+      summary {
+        padding: 14px;
+        min-height: 24px;
+      }
+      details {
+        background: var(--panel);
+        border-radius: 12px;
+        margin: 10px 0;
+      }
+      details p {
+        white-space: pre-wrap;
+        margin: 0;
+        padding: 0 14px 16px;
       }
     </style>
   </head>
   <body>
     <a href="/">Return to Mailora</a>
-    <h1>Mailora · Offline reader</h1>
-    <p role="status"></p>
-    <form>
-      <input
-        aria-label="Offline passphrase"
-        type="password"
-        autocomplete="off"
-        required
-      /><button>Unlock copy</button>
+    <h1>Offline reader</h1>
+    <p role="status" aria-atomic="true"></p>
+    <form hidden>
+      <label
+        >Offline passphrase
+        <input type="password" autocomplete="off" required />
+      </label>
+      <button>Unlock copy</button>
     </form>
-    <button id="lock" hidden>Lock</button
-    ><button id="remove">Remove offline copy</button>
-    <main></main>
+    <button id="lock" hidden>Lock</button>
+    <button id="remove" hidden>Remove offline copy</button>
+    <main aria-label="Saved messages"></main>
     <script src="/reader.js"></script>
   </body>
 </html>

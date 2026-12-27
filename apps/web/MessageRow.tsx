@@ -9,7 +9,7 @@ type Props = {
   inbox: boolean;
   habit?: SenderHabit;
   onCheck: (checked: boolean) => void;
-  onOpen: (target: HTMLButtonElement) => void;
+  onOpen: () => void;
 };
 
 export function MessageRow({
@@ -34,7 +34,7 @@ export function MessageRow({
           onChange={(event) => onCheck(event.target.checked)}
         />
       </label>
-      <button aria-current={current} onClick={(e) => onOpen(e.currentTarget)}>
+      <button aria-current={current} onClick={onOpen}>
         {labels.includes("UNREAD") && <span className="sr-only">Unread</span>}
         <small className="mx-meta">
           <span title={from}>

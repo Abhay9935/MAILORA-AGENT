@@ -67,7 +67,7 @@ nav a,
 footer a {
   display: inline-flex;
   align-items: center;
-  min-height: 42px;
+  min-height: 44px;
 }
 a:focus-visible {
   outline: 3px solid #5235b8;

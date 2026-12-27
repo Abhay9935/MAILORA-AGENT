@@ -2,7 +2,7 @@
   display: grid;
   gap: 18px;
   grid-template-columns: minmax(0, 1fr);
-  font-size: 14px;
+  font-size: 1rem;
   overflow-wrap: anywhere;
 }
 .wk-stack p,
@@ -57,7 +57,7 @@
 }
 .wk-distribution div {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   margin-top: 18px;
 }

@@ -49,7 +49,17 @@ test("mobile graph, contact review and suggestion controls work without Google C
     .press("Enter");
   await expect(
     page.locator(".rel-map button[aria-pressed=true]"),
-  ).toHaveAttribute("aria-label", "Show p9@example.org");
+  ).toHaveAccessibleName("Show Person 9, p9@example.org");
+  await expect(
+    page.getByRole("region", { name: "Contact details" }),
+  ).toBeFocused();
+  await page.getByRole("button", { name: /Back to people/ }).click();
+  await expect(
+    page
+      .getByRole("group", { name: "People", exact: true })
+      .getByRole("button")
+      .last(),
+  ).toBeFocused();
   await page.getByLabel("Find contacts").fill("p0@");
   await expect(page.locator(".rel-map button")).toHaveCount(1);
   await button("Review and save").click();

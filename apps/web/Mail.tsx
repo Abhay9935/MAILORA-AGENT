@@ -408,16 +408,47 @@ function Inbox({
       .map((row) => row.message);
   }, [matches, folder, search, snoozes.data, ranked, habitsBySender]);
   const selected = filtered.find((m) => m.id === id);
+  const list = useRef<HTMLDivElement>(null);
   const openedRow = useRef<HTMLButtonElement | null>(null);
+  const lastRead = useRef("");
+  function read(messageId: string) {
+    // Bulk controls and the open conversation must never disagree on targets.
+    check([]);
+    lastRead.current = messageId;
+    if (
+      matchMedia("(max-width: 1100px)").matches &&
+      !history.state?.mailoraReader &&
+      !source()
+    ) {
+      // Give the system Back gesture a list to return to without putting
+      // message identifiers or search terms into browser history.
+      history.pushState({ mailoraReader: true }, "", "#Smart%20Inbox?read");
+    }
+    select(messageId);
+  }
+  function returnToList() {
+    if (history.state?.mailoraReader && lastRead.current) {
+      history.back();
+      return;
+    }
+    if (source()) history.replaceState(null, "", "#Smart%20Inbox");
+    select("");
+  }
   const back = useRef<HTMLButtonElement>(null);
   const selectedId = selected?.id;
   useEffect(() => {
     if (selectedId) {
+      openedRow.current =
+        list.current?.querySelector<HTMLButtonElement>(
+          '.mx-item button[aria-current="true"]',
+        ) ?? null;
       if (matchMedia("(max-width: 1100px)").matches) {
         back.current?.focus({ preventScroll: true });
         back.current?.scrollIntoView({ block: "start" });
       }
     } else if (openedRow.current) {
+      if (history.state?.mailoraReader)
+        history.replaceState(null, "", "#Smart%20Inbox");
       const row = openedRow.current;
       openedRow.current = null;
       if (row.isConnected && matchMedia("(max-width: 1100px)").matches) {
@@ -526,10 +557,10 @@ function Inbox({
     },
   });
   function modify(change: object) {
-    action.mutate([
-      "modify",
-      { ids: checked.length ? checked : [id], ...change },
-    ]);
+    const ids = selected
+      ? [selected.id]
+      : filtered.filter((m) => checked.includes(m.id)).map((m) => m.id);
+    if (ids.length) action.mutate(["modify", { ids, ...change }]);
   }
   function reply(m: Message, all = false, body = "") {
     const recipients = addresses(m.labels.includes("SENT") ? m.to : m.from);
@@ -563,20 +594,30 @@ function Inbox({
       )
         return;
       if (e.key === "c") compose(empty);
-      if (e.key === "Escape") select("");
+      if (e.key === "Escape") {
+        if (selected) returnToList();
+        else check([]);
+      }
       if (e.key === "r" && selected) reply(selected);
-      if (e.key === "j" || e.key === "k")
-        select(
+      if (e.key === "j" || e.key === "k") {
+        const next =
           filtered[
             filtered.findIndex((m) => m.id === id) + (e.key === "j" ? 1 : -1)
-          ]?.id || "",
-        );
+          ];
+        if (next) read(next.id);
+      }
     }
     function hash() {
       if (outbox()) navigate("OUTBOX");
       else if (source()) {
         navigate("ALL");
         select(source());
+      } else if (history.state?.mailoraReader && lastRead.current) {
+        check([]);
+        select(lastRead.current);
+      } else if (location.hash === "#Smart%20Inbox") {
+        if (folder === "OUTBOX") navigate("INBOX");
+        else select("");
       }
     }
     addEventListener("keydown", keyboard);
@@ -679,7 +720,7 @@ function Inbox({
           <Outbox />
         ) : (
           <>
-            <div className="mx-list">
+            <div className="mx-list" ref={list}>
               <small>
                 {term
                   ? "On this page · Enter searches all Gmail"
@@ -744,14 +785,14 @@ function Inbox({
                   checked={checked.includes(m.id)}
                   inbox={folder === "INBOX"}
                   habit={ranked ? habit(m) : undefined}
-                  onCheck={(enabled) =>
+                  onCheck={(enabled) => {
+                    select("");
                     check((ids) =>
                       enabled ? [...ids, m.id] : ids.filter((v) => v !== m.id),
-                    )
-                  }
-                  onOpen={(target) => {
-                    openedRow.current = target;
-                    select(m.id);
+                    );
+                  }}
+                  onOpen={() => {
+                    read(m.id);
                     if (ranked) learn.mutate({ action: "open", id: m.id });
                   }}
                 />
@@ -770,7 +811,7 @@ function Inbox({
             </div>
             <div className="mx-reader" key={id}>
               {selected && (
-                <button ref={back} onClick={() => select("")}>
+                <button ref={back} onClick={returnToList}>
                   <ArrowLeft />
                   Back to list
                 </button>
@@ -844,7 +885,17 @@ function Inbox({
                         ) : label === "UNREAD" ? (
                           <MailOpen />
                         ) : null}
-                        {(remove ? "Unmark " : "Mark ") + label.toLowerCase()}
+                        {label === "UNREAD"
+                          ? remove
+                            ? "Mark as read"
+                            : "Mark as unread"
+                          : label === "STARRED"
+                            ? remove
+                              ? "Remove star"
+                              : "Star"
+                            : remove
+                              ? "Remove importance"
+                              : "Mark important"}
                       </button>
                     );
                   })}

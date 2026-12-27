@@ -1,4 +1,16 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+
+// The request counter advances before the app gets its response. Jumping the
+// clock at that point can skip the next timer or time out a healthy request.
+async function waitForCheck(page: Page, trigger: () => Promise<unknown>) {
+  await Promise.all([
+    page.waitForEvent("requestfinished", (request) =>
+      request.url().endsWith("/api/google/check-new"),
+    ),
+    trigger(),
+  ]);
+}
+
 test("an idle inbox keeps fast alerts without repeated full inbox reads", async ({
   page,
 }) => {
@@ -28,13 +40,13 @@ test("an idle inbox keeps fast alerts without repeated full inbox reads", async 
     };
     return r.fulfill({ json: data[path] ?? [] });
   });
-  await page.goto("/#Smart%20Inbox");
+  await waitForCheck(page, () => page.goto("/#Smart%20Inbox"));
   await expect.poll(() => counts["google/messages"]).toBe(1);
   await expect.poll(() => counts["google/check-new"]).toBe(1);
-  await page.clock.fastForward(30100);
+  await waitForCheck(page, () => page.clock.fastForward(30100));
   await expect.poll(() => counts["google/check-new"]).toBe(2);
   expect(counts["google/messages"]).toBe(1);
-  await page.clock.fastForward(30100);
+  await waitForCheck(page, () => page.clock.fastForward(30100));
   await expect.poll(() => counts["google/messages"]).toBe(2);
   expect(counts["google/labels"]).toBe(1);
   expect(counts.engine).toBe(1);
@@ -199,10 +211,10 @@ test("a recent fast check replaces a timer check and failed checks restore it", 
     };
     return r.fulfill({ json: data[path] ?? [] });
   });
-  await page.goto("/#Smart%20Inbox");
+  await waitForCheck(page, () => page.goto("/#Smart%20Inbox"));
   await expect.poll(() => checks).toBe(1);
   for (let i = 2; i <= 5; i++) {
-    await page.clock.fastForward(30100);
+    await waitForCheck(page, () => page.clock.fastForward(30100));
     await expect.poll(() => checks).toBe(i);
   }
   expect(sessions).toBe(1);
@@ -337,20 +349,20 @@ test("a verified quiet inbox reuses mail, then falls back after a failed check",
     };
     return r.fulfill({ json: data[path] ?? [] });
   });
-  await page.goto("/#Smart%20Inbox");
+  await waitForCheck(page, () => page.goto("/#Smart%20Inbox"));
   await expect.poll(() => reads).toBe(1);
   await expect.poll(() => checks).toBe(1);
   for (let i = 2; i <= 5; i++) {
-    await page.clock.fastForward(30100);
+    await waitForCheck(page, () => page.clock.fastForward(30100));
     await expect.poll(() => checks).toBe(i);
   }
-  await page.clock.fastForward(121000);
+  await waitForCheck(page, () => page.clock.fastForward(121000));
   await expect.poll(() => checks).toBe(6);
   await page.clock.fastForward(65000);
   await page.waitForTimeout(150);
   expect(reads).toBe(1);
   failed = true;
-  await page.clock.fastForward(121000);
+  await waitForCheck(page, () => page.clock.fastForward(121000));
   await expect.poll(() => checks).toBe(7);
   await page.clock.fastForward(180000);
   await expect.poll(() => reads).toBe(2);

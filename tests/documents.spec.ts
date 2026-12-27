@@ -112,6 +112,7 @@ test("offline inbox is opt-in, encrypted, locked and cleared on sign out", async
   page,
   context,
 }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
   const msg = {
     id: "snapshot",
     threadId: "d",
@@ -167,8 +168,21 @@ test("offline inbox is opt-in, encrypted, locked and cleared on sign out", async
   await page.getByText("Unlock copy").click();
   await page.getByText("Private sample").click();
   await expect(page.getByText(/Confidential test/)).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Search saved messages" });
+  await search.fill("missing phrase");
+  await expect(page.getByText("Private sample")).toBeHidden();
+  await search.fill("CONFIDENTIAL");
+  await expect(page.getByText("Private sample")).toBeVisible();
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  await expect(search).toHaveCount(0);
+  await expect(page.getByText(/Confidential test/)).toHaveCount(0);
+  await expect(page.getByLabel("Offline passphrase")).toBeFocused();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Remove offline copy" }).click();
+  expect(await storage()).toBeTruthy();
   await context.setOffline(false);
   await page.reload();
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
   await page.getByText("Sign out", { exact: true }).click();
   await expect(
     page.getByLabel("Owner password", { exact: true }),

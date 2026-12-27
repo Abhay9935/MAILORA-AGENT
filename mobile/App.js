@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useRef } from "react";
 import {
   AppState,
+  BackHandler,
+  Keyboard,
   SafeAreaView,
   StyleSheet,
   Text,
@@ -47,6 +49,14 @@ export default function App() {
       animated: false,
     });
   }, [selected, mail]);
+  useEffect(() => {
+    if (!selected) return;
+    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+      select(null);
+      return true;
+    });
+    return () => listener.remove();
+  }, [selected]);
   function lock() {
     generation.current++;
     setPassword("");
@@ -89,6 +99,8 @@ export default function App() {
     }
   }
   async function open() {
+    if (busy || !password) return;
+    Keyboard.dismiss();
     const current = generation.current;
     setBusy(true);
     say("");
@@ -103,12 +115,23 @@ export default function App() {
       setBusy(false);
     }
   }
+  const problem = error ? (
+    <Text
+      accessibilityRole="alert"
+      accessibilityLiveRegion="assertive"
+      style={s.body}
+    >
+      {error}
+    </Text>
+  ) : null;
   const results = mail ? inbox(mail, query, view, oldest) : [];
   const link = webMessage(selected?.id);
   return (
     <SafeAreaView style={s.screen}>
       <ScrollView
         ref={scroll}
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="on-drag"
         onScroll={(event) => {
           if (mail && !selected)
             listOffset.current = event.nativeEvent.contentOffset.y;
@@ -122,6 +145,7 @@ export default function App() {
         </Text>
         {mail ? (
           <>
+            {problem}
             <Action title="Lock" run={lock} />
             {selected ? (
               <>
@@ -170,6 +194,11 @@ export default function App() {
                   accessibilityLabel="Search saved mail"
                   placeholder="Search saved mail"
                   placeholderTextColor="#595b75"
+                  accessibilityRole="search"
+                  returnKeyType="search"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  clearButtonMode="while-editing"
                   value={query}
                   onChangeText={search}
                 />
@@ -224,7 +253,10 @@ export default function App() {
                     accessibilityRole="button"
                     accessibilityHint="Read saved message"
                     style={s.card}
-                    onPress={() => select(m)}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      select(m);
+                    }}
                   >
                     <Text style={s.hint} numberOfLines={1}>
                       {m.from}
@@ -257,6 +289,7 @@ export default function App() {
               run={choose}
               disabled={busy}
             />
+            {problem}
             {!!copy && (
               <>
                 <TextInput
@@ -265,6 +298,9 @@ export default function App() {
                   placeholder="Offline passphrase"
                   placeholderTextColor="#595b75"
                   secureTextEntry
+                  editable={!busy}
+                  returnKeyType="go"
+                  onSubmitEditing={open}
                   autoCorrect={false}
                   autoCapitalize="none"
                   value={password}
@@ -290,11 +326,6 @@ export default function App() {
               }
             />
           </>
-        )}
-        {!!error && (
-          <Text accessibilityRole="alert" style={s.body}>
-            {error}
-          </Text>
         )}
       </ScrollView>
     </SafeAreaView>

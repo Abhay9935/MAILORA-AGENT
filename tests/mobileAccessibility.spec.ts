@@ -88,6 +88,8 @@ test("mobile sign-in, navigation dialog, keyboard focus and page search", async 
   ).toBeFocused();
   await page.keyboard.press("Control+k");
   await expect(page.getByLabel("Page name")).toBeFocused();
+  await page.getByLabel("Page name").fill("unmatched name");
+  await expect(page.getByText(/No matching pages/)).toBeVisible();
   await page.getByLabel("Page name").fill("calendar");
   await page.keyboard.press("Enter");
   await expect(page.locator(".quick-nav [aria-current]")).toHaveText(
@@ -122,7 +124,10 @@ test("mobile mail selection, reading, return position and composing", async ({
     to: "test@example.org",
     cc: "",
   }));
+  const modified: string[][] = [];
   await page.route("**/api/google/**", (route) => {
+    if (route.request().url().endsWith("/modify"))
+      modified.push(route.request().postDataJSON().ids);
     const key = new URL(route.request().url()).pathname.split("/").pop();
     return route.fulfill({
       json:
@@ -149,7 +154,19 @@ test("mobile mail selection, reading, return position and composing", async ({
   await expect(button).toHaveAccessibleName(/Unread/);
   await label.tap({ position: { x: 4, y: 5 } });
   await expect(row.getByRole("checkbox")).toBeChecked();
-  await label.tap();
+  const other = page.locator(".mx-item button").nth(1);
+  await other.tap();
+  await expect(page.locator(".mx-reader")).not.toContainText(
+    "Clear 1 selected",
+  );
+  await page.getByRole("button", { name: "Mark as read", exact: true }).tap();
+  await expect.poll(() => modified).toEqual([["1"]]);
+  await page.goBack();
+  await expect(other).toBeFocused();
+  await expect(row.getByRole("checkbox")).not.toBeChecked();
+  await other.tap();
+  await page.locator(".quick-nav").getByRole("link", { name: "Inbox" }).tap();
+  await expect(other).toBeFocused();
   await audit(page, "Inbox");
   await button.tap();
   const back = page.getByRole("button", { name: "Back to list" });
@@ -169,7 +186,14 @@ test("mobile mail selection, reading, return position and composing", async ({
     "font-size",
     "16px",
   );
+  await expect(dialog.locator("textarea").first()).toBeInViewport({ ratio: 1 });
+  await dialog.getByText("Cc and Bcc").tap();
+  await expect(dialog.getByLabel("BCC", { exact: true })).toBeVisible();
   await audit(page, "Compose");
+  await dialog.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport({
+    ratio: 1,
+  });
   await page.setViewportSize({ width: 640, height: 320 });
   await expect(page.locator(".quick-nav")).toBeHidden();
   expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
@@ -177,6 +201,9 @@ test("mobile mail selection, reading, return position and composing", async ({
   );
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Compose", exact: true }),
+  ).toBeFocused();
 });
 
 for (const width of [320, 1280]) {
@@ -208,8 +235,135 @@ for (const width of [320, 1280]) {
               .first(),
           ).toBeHidden();
           await audit(page, route + " " + theme);
+          if (width === 320 && theme === "light") {
+            // Resize actual text independently of the viewport. Snapshot
+            // computed sizes first to avoid multiplying inherited sizes twice.
+            const layout = await page.evaluate(() => {
+              const nodes = Array.from(
+                document.querySelectorAll<HTMLElement>("body *"),
+              ).filter((el) => el instanceof HTMLElement && el.clientWidth > 0);
+              const original = nodes.map((el) => el.style.fontSize);
+              const sizes = nodes.map((el) =>
+                parseFloat(getComputedStyle(el).fontSize),
+              );
+              try {
+                nodes.forEach((el, i) => {
+                  el.style.fontSize = 2 * sizes[i] + "px";
+                });
+                return {
+                  width: document.documentElement.scrollWidth,
+                  overlap: Array.from(
+                    document.querySelectorAll(".quick-nav > *"),
+                  ).some(
+                    (el) =>
+                      el.scrollWidth > el.clientWidth + 1 ||
+                      el.scrollHeight > el.clientHeight + 1,
+                  ),
+                };
+              } finally {
+                nodes.forEach((el, i) => {
+                  el.style.fontSize = original[i];
+                });
+              }
+            });
+            expect
+              .soft(layout, route + " at 200% text")
+              .toEqual({ width: 320, overlap: false });
+          }
         });
       }
     }
   });
 }
+
+test("connected calendar and contacts fit narrow screens and announce names", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(60000);
+  await singleReads({ page });
+  await login(page, baseURL!);
+  const messages = Array.from({ length: 10 }, (_, i) => ({
+    id: String(i),
+    threadId: String(i),
+    from: "Alex " + i + " <alex" + i + "@example.org>",
+    labels: ["INBOX"],
+    subject: "Review " + i,
+    date: Date.now() - i * 60000,
+    body: "Review",
+    attachments: [],
+    to: "me@example.org",
+    cc: "",
+  }));
+  await page.route("**/api/google/**", (route) => {
+    const key = new URL(route.request().url()).pathname.split("/").pop();
+    return route.fulfill({
+      json:
+        key === "status"
+          ? { email: "me@example.org", scopes: ["gmail", "calendar"] }
+          : key === "messages"
+            ? messages
+            : [],
+    });
+  });
+  await page.goto("/#Calendar");
+  await expect(page.locator(".mx-grid > div")).toHaveCount(7);
+  const tools = page.locator(".mx-calendar-tools");
+  const positions = await tools
+    .locator("button[aria-label],input[type=date]")
+    .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().top));
+  expect(positions).toHaveLength(3);
+  expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(4);
+  await tools.getByLabel("View").selectOption("Month");
+  await expect(page.locator(".mx-grid > div").first()).toBeVisible();
+  await audit(page, "Month calendar");
+  const add = tools.getByRole("button", { name: "New event" });
+  await add.tap();
+  const editor = page.getByRole("dialog", { name: "Create event" });
+  await editor.getByLabel("Repeat").selectOption("WEEKLY");
+  await editor.getByLabel("Agenda").focus();
+  await expect(editor.getByRole("button", { name: "Close" })).toBeInViewport({
+    ratio: 1,
+  });
+  await audit(page, "Recurring event form");
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await page.goto("/#Relationship%20Graph");
+  const nodes = page.locator(".rel-map button");
+  await expect(nodes).toHaveCount(8);
+  for (const button of await nodes.all()) await checkTarget(button);
+  await audit(page, "Relationship graph");
+  await nodes.nth(2).tap();
+  await expect(
+    page.getByRole("region", { name: "Contact details" }),
+  ).toBeFocused();
+  await page.getByRole("button", { name: /Back to people/ }).tap();
+  await expect(nodes.nth(2)).toBeFocused();
+  await page.goto("/#Contacts");
+  await page.getByRole("button", { name: "Add contact" }).tap();
+  await audit(page, "Contact editor");
+});
+
+test("public information and locked reader pages reflow at 320px", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  for (const name of [
+    "about",
+    "privacy",
+    "permissions",
+    "terms",
+    "pricing",
+    "reader",
+  ]) {
+    await page.goto("/" + name);
+    await expect(page.locator("h1")).toBeVisible();
+    await audit(page, name);
+  }
+  await expect(
+    page.getByText("No saved messages on this device."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Remove offline copy" }),
+  ).toBeHidden();
+});

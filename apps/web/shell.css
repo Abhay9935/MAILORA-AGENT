@@ -161,7 +161,7 @@ dialog::backdrop {
   overflow-wrap: anywhere;
 }
 .home p {
-  font-size: 14px;
+  font-size: 1rem;
 }
 .home article {
   gap: 9px;
@@ -201,7 +201,10 @@ dialog::backdrop {
     padding: 0 max(10px, env(safe-area-inset-right)) 0
       max(10px, env(safe-area-inset-left));
     gap: 4px;
-    height: 58px;
+    min-height: 58px;
+    height: auto;
+    padding-block: 6px;
+    container-type: inline-size;
   }
   .content {
     padding: 16px max(16px, env(safe-area-inset-right)) 24px
@@ -230,7 +233,7 @@ dialog::backdrop {
     padding: 13px;
   }
   .content > h1 {
-    font-size: 23px;
+    font-size: 1.64rem;
     margin-bottom: 14px;
   }
 }
@@ -305,7 +308,7 @@ html:has(dialog[open]) {
 }
 @media (max-width: 900px) and (min-height: 500px) {
   html:has(.quick-nav) {
-    --nav-height: calc(64px + env(safe-area-inset-bottom));
+    --nav-height: calc(max(64px, 36px + 1.4rem) + env(safe-area-inset-bottom));
     scroll-padding-bottom: calc(var(--nav-height) + 10px);
   }
   .workspace {
@@ -316,7 +319,9 @@ html:has(dialog[open]) {
     z-index: 3;
     inset: auto 0 0;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(max-content, 1fr));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
     height: var(--nav-height);
     padding: 4px env(safe-area-inset-right)
       calc(4px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
@@ -331,7 +336,8 @@ html:has(dialog[open]) {
     gap: 3px;
     border-radius: 12px;
     color: var(--muted);
-    font-size: 12px;
+    padding-inline: 4px;
+    font-size: 0.86rem;
     font-weight: 550;
     outline-offset: -3px;
   }
@@ -348,4 +354,22 @@ html:has(dialog[open]) {
     display: inline;
     font-size: 13px;
   }
+}
+
+@container (max-width: 23em) {
+  .bar .find span,
+  .bar kbd,
+  .bar .btn span {
+    display: none;
+  }
+}
+.home,
+.home section:not(.intro),
+.home article {
+  grid-template-columns: minmax(0, 1fr);
+}
+.content > h1:focus-visible {
+  outline: none;
+  border-left: 4px solid var(--accent);
+  padding-left: 10px;
 }

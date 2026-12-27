@@ -252,6 +252,9 @@ function Shell() {
       </a>
     );
   }
+  const matches = pages.filter((p) =>
+    p.toLowerCase().includes(query.trim().toLowerCase()),
+  );
   const sidebar = (
     <aside id="sidebar" className="sidebar">
       <div className="sidebar-top">
@@ -453,9 +456,10 @@ function Shell() {
             if (e.key === "Enter") palette.current?.querySelector("a")?.click();
           }}
         />
-        {pages
-          .filter((p) => p.toLowerCase().includes(query.toLowerCase()))
-          .map(link)}
+        {!matches.length && (
+          <p role="status">No matching pages. Try another name.</p>
+        )}
+        {matches.map(link)}
         <button className="btn" onClick={() => palette.current?.close()}>
           Close
         </button>
