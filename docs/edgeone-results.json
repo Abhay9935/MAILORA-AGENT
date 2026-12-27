@@ -1,0 +1,548 @@
+[
+  {
+    "mode": "real hour, minute 50 arrival",
+    "primary": {
+      "elapsedSeconds": 3600.0547555050002,
+      "sqliteWrites": 15979,
+      "scheduledCalls": 180,
+      "users": 150,
+      "calls": 8403,
+      "edge": 0,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 1365,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 5538
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 8403,
+        "runs": 180,
+        "reads": 80368,
+        "writes": 7396,
+        "bytes": 0,
+        "adjusted": 15979
+      },
+      "adjustedWrites": 15979,
+      "scheduledRuns": 180,
+      "stored": 150,
+      "errors": 0,
+      "deferred": 0
+    },
+    "secondary": {
+      "elapsedSeconds": 3600.0447795239998,
+      "sqliteWrites": 7739,
+      "scheduledCalls": 180,
+      "users": 150,
+      "calls": 8403,
+      "edge": 8403,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 1365,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 5538
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 8403,
+        "runs": 180,
+        "reads": 80368,
+        "writes": 7396,
+        "bytes": 0,
+        "adjusted": 15979
+      },
+      "adjustedWrites": 15979,
+      "scheduledRuns": 180,
+      "stored": 150,
+      "errors": 0,
+      "deferred": 0
+    }
+  },
+  {
+    "mode": "five continuous compressed hours",
+    "primary": {
+      "hourly": [
+        {
+          "hour": 1,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 2,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 3,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 4,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 5,
+          "received": 0,
+          "cumulativeDeferred": 3759
+        }
+      ],
+      "elapsedSeconds": 91.809393918,
+      "sqliteWrites": 71197,
+      "scheduledCalls": 576,
+      "users": 150,
+      "calls": 40990,
+      "edge": 0,
+      "routes": {
+        "session": 4386,
+        "reads": 3150,
+        "google/messages": 5281,
+        "google/labels": 1500,
+        "engine": 1500,
+        "google/check-new": 25173
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 40990,
+        "runs": 524,
+        "reads": 400846,
+        "writes": 29683,
+        "bytes": 0,
+        "adjusted": 71197
+      },
+      "adjustedWrites": 71197,
+      "scheduledRuns": 524,
+      "stored": 600,
+      "errors": 0,
+      "deferred": 3759
+    },
+    "secondary": {
+      "hourly": [
+        {
+          "hour": 1,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 2,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 3,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 4,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 5,
+          "received": 0,
+          "cumulativeDeferred": 3759
+        }
+      ],
+      "elapsedSeconds": 91.80658894,
+      "sqliteWrites": 34801,
+      "scheduledCalls": 576,
+      "users": 150,
+      "calls": 40990,
+      "edge": 40990,
+      "routes": {
+        "session": 4386,
+        "reads": 3150,
+        "google/messages": 5281,
+        "google/labels": 1500,
+        "engine": 1500,
+        "google/check-new": 25173
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 40990,
+        "runs": 524,
+        "reads": 400846,
+        "writes": 29683,
+        "bytes": 0,
+        "adjusted": 71197
+      },
+      "adjustedWrites": 71197,
+      "scheduledRuns": 524,
+      "stored": 600,
+      "errors": 0,
+      "deferred": 3759
+    }
+  },
+  {
+    "mode": "measured local counter writes over five hours",
+    "trial": {
+      "hourly": [
+        {
+          "hour": 1,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 2,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 3,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 4,
+          "received": 150,
+          "cumulativeDeferred": 0
+        },
+        {
+          "hour": 5,
+          "received": 150,
+          "cumulativeDeferred": 0
+        }
+      ],
+      "elapsedSeconds": 62.215815464,
+      "measuredWrites": 36998,
+      "writeBudget": 65000,
+      "sqliteWrites": 36998,
+      "scheduledCalls": 576,
+      "users": 150,
+      "calls": 40810,
+      "edge": 40810,
+      "routes": {
+        "session": 4350,
+        "reads": 3150,
+        "google/messages": 4550,
+        "google/labels": 1500,
+        "engine": 1500,
+        "google/check-new": 25760
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 40810,
+        "runs": 576,
+        "reads": 412336,
+        "writes": 35504,
+        "bytes": 0,
+        "adjusted": 76890
+      },
+      "adjustedWrites": 76890,
+      "scheduledRuns": 576,
+      "stored": 750,
+      "errors": 0,
+      "deferred": 0
+    }
+  },
+  {
+    "mode": "forwarding",
+    "hourly": [],
+    "elapsedSeconds": 25.608456609,
+    "sqliteWrites": 27300,
+    "scheduledCalls": 0,
+    "users": 300,
+    "calls": 14700,
+    "edge": 7350,
+    "routes": {
+      "session": 300,
+      "reads": 1500,
+      "google/messages": 1500,
+      "google/labels": 600,
+      "engine": 600,
+      "google/check-new": 10200
+    },
+    "meter": {
+      "day": "2026-12-27",
+      "requests": 14700,
+      "runs": 300,
+      "reads": 138600,
+      "writes": 15000,
+      "bytes": 0,
+      "adjusted": 30000
+    },
+    "adjustedWrites": 27300,
+    "scheduledRuns": 300,
+    "stored": 300,
+    "errors": 0,
+    "deferred": 0
+  },
+  {
+    "mode": "independent local databases",
+    "primary": {
+      "hourly": [],
+      "elapsedSeconds": 15.154206036000001,
+      "sqliteWrites": 13650,
+      "scheduledCalls": 0,
+      "users": 150,
+      "calls": 7350,
+      "edge": 0,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 750,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 5100
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 7350,
+        "runs": 150,
+        "reads": 69150,
+        "writes": 7350,
+        "bytes": 0,
+        "adjusted": 14850
+      },
+      "adjustedWrites": 13650,
+      "scheduledRuns": 150,
+      "stored": 150,
+      "errors": 0,
+      "deferred": 0
+    },
+    "secondary": {
+      "hourly": [],
+      "elapsedSeconds": 15.156739403000001,
+      "sqliteWrites": 13650,
+      "scheduledCalls": 0,
+      "users": 150,
+      "calls": 7350,
+      "edge": 7350,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 750,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 5100
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 7350,
+        "runs": 150,
+        "reads": 69150,
+        "writes": 7350,
+        "bytes": 0,
+        "adjusted": 14850
+      },
+      "adjustedWrites": 13650,
+      "scheduledRuns": 150,
+      "stored": 150,
+      "errors": 0,
+      "deferred": 0
+    }
+  },
+  {
+    "mode": "fifth hour on one half",
+    "prior": {
+      "requests": 29400,
+      "runs": 600,
+      "reads": 276600,
+      "writes": 29400,
+      "bytes": 0
+    },
+    "late": {
+      "hourly": [],
+      "elapsedSeconds": 17.132410278,
+      "sqliteWrites": 10950,
+      "scheduledCalls": 0,
+      "users": 150,
+      "calls": 8250,
+      "edge": 8250,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 1650,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 5100
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 37650,
+        "runs": 601,
+        "reads": 346952,
+        "writes": 32102,
+        "bytes": 0,
+        "adjusted": 70353
+      },
+      "adjustedWrites": 70350,
+      "scheduledRuns": 601,
+      "stored": 150,
+      "errors": 0,
+      "deferred": 3600
+    }
+  },
+  {
+    "mode": "combined local counters",
+    "combined": {
+      "hourly": [],
+      "elapsedSeconds": 20.253396068999997,
+      "sqliteWrites": 6392,
+      "scheduledCalls": 0,
+      "users": 150,
+      "calls": 7350,
+      "edge": 7350,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 750,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 5100
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 7350,
+        "runs": 150,
+        "reads": 69150,
+        "writes": 7350,
+        "bytes": 0,
+        "adjusted": 14850
+      },
+      "adjustedWrites": 13650,
+      "scheduledRuns": 150,
+      "stored": 150,
+      "errors": 0,
+      "deferred": 0
+    }
+  },
+  {
+    "mode": "minute 50 mail with scheduler",
+    "hour": 1,
+    "a": {
+      "hourly": [],
+      "elapsedSeconds": 28.132638373000002,
+      "sqliteWrites": 15979,
+      "scheduledCalls": 180,
+      "users": 150,
+      "calls": 8403,
+      "edge": 0,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 1365,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 5538
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 8403,
+        "runs": 180,
+        "reads": 80368,
+        "writes": 7396,
+        "bytes": 0,
+        "adjusted": 15979
+      },
+      "adjustedWrites": 15979,
+      "scheduledRuns": 180,
+      "stored": 150,
+      "errors": 0,
+      "deferred": 0
+    },
+    "b": {
+      "hourly": [],
+      "elapsedSeconds": 28.188676921,
+      "sqliteWrites": 7739,
+      "scheduledCalls": 180,
+      "users": 150,
+      "calls": 8403,
+      "edge": 8403,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 1365,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 5538
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 8403,
+        "runs": 180,
+        "reads": 80368,
+        "writes": 7396,
+        "bytes": 0,
+        "adjusted": 15979
+      },
+      "adjustedWrites": 15979,
+      "scheduledRuns": 180,
+      "stored": 150,
+      "errors": 0,
+      "deferred": 0
+    }
+  },
+  {
+    "mode": "minute 50 mail with scheduler",
+    "hour": 5,
+    "a": {
+      "hourly": [],
+      "elapsedSeconds": 18.105737847,
+      "sqliteWrites": 10406,
+      "scheduledCalls": 60,
+      "users": 150,
+      "calls": 8246,
+      "edge": 0,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 1796,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 4950
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 37646,
+        "runs": 616,
+        "reads": 344555,
+        "writes": 31544,
+        "bytes": 0,
+        "adjusted": 69806
+      },
+      "adjustedWrites": 69806,
+      "scheduledRuns": 616,
+      "stored": 0,
+      "errors": 0,
+      "deferred": 3150
+    },
+    "b": {
+      "hourly": [],
+      "elapsedSeconds": 18.103558173,
+      "sqliteWrites": 5384,
+      "scheduledCalls": 60,
+      "users": 150,
+      "calls": 8246,
+      "edge": 8246,
+      "routes": {
+        "session": 150,
+        "reads": 750,
+        "google/messages": 1796,
+        "google/labels": 300,
+        "engine": 300,
+        "google/check-new": 4950
+      },
+      "meter": {
+        "day": "2026-12-27",
+        "requests": 37646,
+        "runs": 616,
+        "reads": 344555,
+        "writes": 31544,
+        "bytes": 0,
+        "adjusted": 69806
+      },
+      "adjustedWrites": 69806,
+      "scheduledRuns": 616,
+      "stored": 0,
+      "errors": 0,
+      "deferred": 3150
+    }
+  }
+]

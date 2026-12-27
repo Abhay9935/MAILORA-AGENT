@@ -8,6 +8,7 @@ export type Env = {
   SUBJECT_HASH?: string;
   WORKSPACE?: string;
   CONTROL?: D1Database;
+  claimCheck?: (workspace: Env, now: number) => Promise<boolean>;
   selectionCost?: { reads: number; writes: number };
   SELF_SIGNUP?: string;
   SCHEDULE_TOKEN?: string;

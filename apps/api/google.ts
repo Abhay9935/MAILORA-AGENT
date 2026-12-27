@@ -909,12 +909,8 @@ app.post("/check-new", async (c) => {
   )
     return c.json({ checked: false });
   const now = Date.now();
-  const claim = await env.DB.prepare(
-    "INSERT INTO records(bucket,id,value,at) VALUES('syncLock','fastCheck',?,0) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value WHERE CAST(records.value AS INTEGER)<?",
-  )
-    .bind(String(now), now - 29000)
-    .run();
-  if (!claim.meta.changes) return c.json({ checked: false });
+  if (!env.claimCheck || !(await env.claimCheck(env, now)))
+    return c.json({ checked: false });
   const last = await get(env, "google", "lastSync");
   const verified = await syncMailbox(env, false, true);
   const changed = last !== (await get(env, "google", "lastSync"));

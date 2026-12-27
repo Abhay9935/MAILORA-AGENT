@@ -1,4 +1,6 @@
 // Offline, synthetic, compressed-day API exercise. Node 24. No real D1, OAuth or network.
+import { localMeter } from "./edgeone/local-meter.mjs";
+import onRequest from "./edgeone/handler.mjs";
 import { batchUrl, isBatchPath } from "../apps/readBatch.ts";
 import { build } from "esbuild";
 import { DatabaseSync } from "node:sqlite";
@@ -34,7 +36,7 @@ const { refreshPeriod, needsSessionCheck, nextMailCheck, canReuseInbox } =
   await import("../apps/inboxCache.ts");
 const bundle = await build({
   stdin: {
-    contents: `export {default as pages} from "./apps/api/pages";export {default as api} from "./apps/api/index";export {signIn, resolveMember,nextWorkspace,moreDue} from "./apps/api/workspaces";export {put,get} from "./apps/api/shared";export {limits} from "./apps/api/budget"`,
+    contents: `export {default as pages} from "./apps/api/pages";export {default as api} from "./apps/api/index";export {signIn, resolveMember,nextWorkspace,moreDue} from "./apps/api/workspaces";export {put,get} from "./apps/api/shared";export {limits,day,usage} from "./apps/api/budget"`,
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -52,6 +54,8 @@ const {
   put,
   get,
   limits,
+  usage,
+  day,
 } = await import(
   "data:text/javascript;base64," +
     Buffer.from(bundle.outputFiles[0].contents).toString("base64")
@@ -73,9 +77,33 @@ function reset() {
   };
 }
 reset();
+const lateMail = process.argv.includes("--late-mail");
+if (lateMail) assert(minutes === 60 * newMail);
+const combine = process.argv.includes("--combine-local");
+if (combine)
+  assert(
+    process.argv.includes("--isolated-edge") && !process.argv.includes("--d1"),
+  );
+// Counterfactual for one in-memory DB. Mailora includes one counter write
+// per request/run in its estimate. Offset only the rows actually saved by a
+// completed local batch. The underlying logical write budget stays fixed.
+const measured = process.argv.includes("--measured-local");
+if (measured) assert(combine && !process.env.MAILORA_SIMULATED_USAGE);
+const writeBudget = limits.writes;
+let saved = 0;
+const meterBatch = localMeter(async (query, args) => {
+  const result = await prepare(query)
+    .bind(...args)
+    .all();
+  assert.equal(result.meta.changes, 1);
+  saved += args[1] + args[2] - 1;
+  if (measured) limits.writes = writeBudget + saved;
+  return result;
+});
 function prepare(query) {
   let args = [];
   function run() {
+    if (combine && /(FROM|JOIN) usage_daily/i.test(query)) meterBatch.flush();
     const stmt = sql.prepare(query);
     const results = stmt.all(...args);
     const changes = /^\s*(INSERT|DELETE|UPDATE|REPLACE)/i.test(query)
@@ -107,6 +135,11 @@ function prepare(query) {
       return run();
     },
     async run() {
+      if (combine && query.startsWith("INSERT INTO usage_daily VALUES(")) {
+        // Overflow updates have no request or run to credit in the local model.
+        if (args[1] + args[2] === 1) return meterBatch.add(query, args);
+        meterBatch.flush();
+      }
       return run();
     },
   };
@@ -194,6 +227,35 @@ const ctx = {
 async function drain() {
   await Promise.all(queue.splice(0));
 }
+// Optional local comparison. Each isolated process has its own SQLite store.
+// Synchronize every simulated 30 seconds so both halves see the same bursts.
+const relay = process.argv.includes("--relay-half");
+const isolated = process.argv.includes("--isolated-edge");
+let edgeInvocations = 0;
+const routes = new Map();
+// The comparison driver may preload counters only in the in-memory database.
+const prior = process.env.MAILORA_SIMULATED_USAGE
+  ? JSON.parse(process.env.MAILORA_SIMULATED_USAGE)
+  : null;
+if (prior) {
+  assert(process.send && !mf && (relay || isolated || lateMail));
+  sql
+    .prepare("INSERT INTO usage_daily VALUES(?,?,?,?,?,?)")
+    .run(
+      day(),
+      prior.requests,
+      prior.runs,
+      prior.reads,
+      prior.writes,
+      prior.bytes,
+    );
+}
+async function barrier(tick) {
+  if (!process.send || !process.argv.includes("--sync-clocks")) return;
+  const ready = new Promise((resolve) => process.once("message", resolve));
+  process.send(tick);
+  assert.equal(await ready, tick);
+}
 const samples = [];
 async function call(i, path, body) {
   const start = performance.now();
@@ -208,7 +270,14 @@ async function call(i, path, body) {
     method: body ? "POST" : "GET",
     body: body ? JSON.stringify(body) : undefined,
   });
-  const res = await api.fetch(req, env, ctx);
+  const route = path.split("?")[0];
+  routes.set(route, (routes.get(route) || 0) + 1);
+  const localOrigin = (request) => api.fetch(request, env, ctx);
+  const viaEdge = isolated || (relay && i % 2 === 1);
+  if (viaEdge) edgeInvocations++;
+  const res = await (viaEdge
+    ? onRequest({ request: req, localOrigin })
+    : localOrigin(req));
   stats.calls++;
   if (!res.ok) {
     stats.errors++;
@@ -235,7 +304,7 @@ function size() {
 }
 const seed = performance.now();
 await pool(async (i) => {
-  const email = "person" + i + "@example.org";
+  const email = "person" + (isolated ? count + i : i) + "@example.org";
   const token = await signIn(env, email, "subject" + i);
   const member = await resolveMember(env, token);
   users[i] = { email, token, id: member.WORKSPACE };
@@ -285,6 +354,7 @@ console.log(
   }),
 );
 reset();
+if (process.send) await barrier(-1);
 const start = performance.now();
 const reads = [
   "session",
@@ -354,13 +424,14 @@ await pool(async (i) => {
 const initialMs = performance.now() - start;
 await drain();
 for (let tick = 0; tick < minutes * 2; tick++) {
+  if (process.send) await barrier(tick);
   const t0 = performance.now();
   now += 30000;
   // Space bursts through the full hour. All accounts receive them together.
   const dueNow = (total) =>
     Math.ceil(((tick + 1) * total) / (minutes * 2)) >
     Math.ceil((tick * total) / (minutes * 2));
-  if (dueNow(newMail)) history++;
+  if (lateMail ? tick % 120 === 99 : dueNow(newMail)) history++;
   await pool(async (i) => {
     if (dueNow(tasks)) {
       await call(i, "engine", { kind: "task", title: "Synthetic reminder" });
@@ -410,9 +481,33 @@ for (let tick = 0; tick < minutes * 2; tick++) {
   await drain();
   if (withScheduler && tick % 2 === 1) await schedule();
   rounds.push(performance.now() - t0);
+  if (lateMail && minutes > 60 && (tick + 1) % 120 === 0) {
+    const received = await Promise.all(
+      users.map(({ id }) =>
+        db
+          .prepare(
+            "SELECT id FROM w" +
+              id +
+              "_records WHERE bucket='messages' AND id=?",
+          )
+          .bind("fresh" + (history - 1))
+          .first(),
+      ),
+    );
+    console.log(
+      JSON.stringify({
+        hour: (tick + 1) / 120,
+        received: received.filter(Boolean).length,
+        cumulativeDeferred: stats.deferred,
+      }),
+    );
+  }
 }
 console.log(
   JSON.stringify({
+    ...(relay || isolated || process.send
+      ? { edgeInvocations, routes: Object.fromEntries(routes) }
+      : {}),
     initialMs,
     slowestRoundMs: Math.max(...rounds),
     checks,
@@ -422,9 +517,18 @@ console.log(
 );
 async function show(label) {
   samples.sort((a, b) => a - b);
-  const meter = await db
-    .prepare("SELECT *,writes+requests+runs AS adjusted FROM usage_daily")
-    .first();
+  const { counters } = await usage(env);
+  const meter = {
+    day: day(),
+    ...counters,
+    adjusted: counters.writes + counters.requests + counters.runs,
+  };
+  if (measured && label === "foreground") {
+    assert.equal(meter.adjusted - saved, stats.writes);
+    assert.equal(limits.writes - saved, writeBudget);
+    meter.measuredWrites = stats.writes;
+    meter.writeBudget = writeBudget;
+  }
   if (mf) {
     delete stats.sql;
     delete stats.writes;
@@ -443,7 +547,7 @@ async function show(label) {
   samples.length = 0;
 }
 await show("foreground");
-if (process.argv.includes("--verify-mail")) {
+if (process.argv.includes("--verify-mail") || lateMail) {
   let missing = 0;
   for (const u of users) {
     const ids = (
@@ -458,7 +562,7 @@ if (process.argv.includes("--verify-mail")) {
     missing += newMail - ids.length;
   }
   console.log(JSON.stringify({ expected: count * newMail, missing }));
-  assert.equal(missing, 0);
+  if (!lateMail) assert.equal(missing, 0);
 }
 reset();
 if (withScheduler && process.argv.includes("--day")) {
