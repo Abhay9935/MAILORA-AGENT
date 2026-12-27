@@ -328,6 +328,9 @@ function Inbox({
     },
   });
   const custom = labels.data?.filter((l) => l.id.startsWith("Label_")) || [];
+  const folderOptions = Object.entries(folders).concat(
+    custom.map((label) => [label.id, label.name]),
+  );
   const [folder, open] = useState(
     outbox() ? "OUTBOX" : source() ? "ALL" : "INBOX",
   );
@@ -405,6 +408,24 @@ function Inbox({
       .map((row) => row.message);
   }, [matches, folder, search, snoozes.data, ranked, habitsBySender]);
   const selected = filtered.find((m) => m.id === id);
+  const openedRow = useRef<HTMLButtonElement | null>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const selectedId = selected?.id;
+  useEffect(() => {
+    if (selectedId) {
+      if (matchMedia("(max-width: 1100px)").matches) {
+        back.current?.focus({ preventScroll: true });
+        back.current?.scrollIntoView({ block: "start" });
+      }
+    } else if (openedRow.current) {
+      const row = openedRow.current;
+      openedRow.current = null;
+      if (row.isConnected && matchMedia("(max-width: 1100px)").matches) {
+        row.focus({ preventScroll: true });
+        row.scrollIntoView({ block: "center" });
+      }
+    }
+  }, [selectedId]);
   const thread = useMemo(
     () =>
       selected
@@ -466,6 +487,10 @@ function Inbox({
     pendingSearch.current?.abort();
     pendingSearch.current = null;
     find.reset();
+  }
+  function chooseFolder(key: string) {
+    if (outbox()) history.replaceState(null, "", "#Smart%20Inbox");
+    navigate(key);
   }
   function navigate(f: string) {
     cancelSearch();
@@ -533,6 +558,7 @@ function Inbox({
         e.metaKey ||
         e.altKey ||
         document.querySelector("dialog[open]") ||
+        (e.target as HTMLElement)?.isContentEditable ||
         (e.target as Element)?.matches("input,textarea,select")
       )
         return;
@@ -614,21 +640,31 @@ function Inbox({
       <div className={"mx-shell " + (selected ? "mx-reading" : "")}>
         <div className="mx-folders">
           <small>{owner}</small>
-          {Object.entries(folders)
-            .concat(custom.map((l) => [l.id, l.name]))
-            .map(([key, name]) => (
-              <button
-                aria-current={!search && folder === key}
-                key={key}
-                onClick={() => {
-                  if (outbox())
-                    history.replaceState(null, "", "#Smart%20Inbox");
-                  navigate(key);
-                }}
-              >
+          <select
+            aria-label="Mail folder"
+            value={search ? "" : folder}
+            onChange={(event) => chooseFolder(event.target.value)}
+          >
+            {search && (
+              <option value="" disabled>
+                Gmail results
+              </option>
+            )}
+            {folderOptions.map(([key, name]) => (
+              <option key={key} value={key}>
                 {name}
-              </button>
+              </option>
             ))}
+          </select>
+          {folderOptions.map(([key, name]) => (
+            <button
+              aria-current={!search && folder === key}
+              key={key}
+              onClick={() => chooseFolder(key)}
+            >
+              {name}
+            </button>
+          ))}
           <button
             onClick={() => {
               const name = prompt("Label name");
@@ -713,7 +749,8 @@ function Inbox({
                       enabled ? [...ids, m.id] : ids.filter((v) => v !== m.id),
                     )
                   }
-                  onOpen={() => {
+                  onOpen={(target) => {
+                    openedRow.current = target;
                     select(m.id);
                     if (ranked) learn.mutate({ action: "open", id: m.id });
                   }}
@@ -733,7 +770,7 @@ function Inbox({
             </div>
             <div className="mx-reader" key={id}>
               {selected && (
-                <button onClick={() => select("")}>
+                <button ref={back} onClick={() => select("")}>
                   <ArrowLeft />
                   Back to list
                 </button>

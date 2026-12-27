@@ -3,7 +3,14 @@ import { startMailChecks } from "./mailChecks";
 import "./base.css";
 import "./shell.css";
 import { createRoot } from "react-dom/client";
-import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  lazy,
+  Suspense,
+} from "react";
 import { QueryClientProvider, useMutation } from "@tanstack/react-query";
 import {
   LayoutDashboard,
@@ -35,6 +42,7 @@ import {
   Moon,
   ChevronDown,
   Menu,
+  X,
 } from "lucide-react";
 import { Brand } from "./Brand";
 import {
@@ -80,6 +88,12 @@ const groups = [
   ["System", "Integrations", "Security", "Settings"],
 ];
 const pages = groups.flatMap((g) => g.slice(1));
+const shortcuts = [
+  ["Command Center", "Home"],
+  ["Smart Inbox", "Inbox"],
+  ["AI Assistant", "Assistant"],
+  ["Calendar", "Calendar"],
+];
 const icons = [
   LayoutDashboard,
   Inbox,
@@ -130,6 +144,36 @@ function Shell() {
     [mobile, show] = useState(false),
     [query, search] = useState("");
   const palette = useRef<HTMLDialogElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  function openMenu(event: React.MouseEvent<HTMLButtonElement>) {
+    opener.current = event.currentTarget;
+    show(true);
+  }
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previous = useRef(page);
+  useLayoutEffect(() => {
+    if (previous.current !== page) {
+      heading.current?.focus({ preventScroll: true });
+      previous.current = page;
+    }
+  }, [page]);
+  useLayoutEffect(() => {
+    if (!mobile) {
+      opener.current?.focus({ preventScroll: true });
+      opener.current = null;
+      return;
+    }
+    const dialog = drawer.current!;
+    const desktop = matchMedia("(min-width: 901px)");
+    const dismiss = () => show(false);
+    desktop.addEventListener("change", dismiss);
+    dialog.showModal();
+    return () => {
+      desktop.removeEventListener("change", dismiss);
+      dialog.close();
+    };
+  }, [mobile]);
   const settings = useData("/settings");
   const session = useData("/session");
   const paused = settings.data?.paused;
@@ -172,9 +216,8 @@ function Shell() {
     function shortcut(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        command();
+        if (!document.querySelector("dialog[open]")) command();
       }
-      if (e.key === "Escape") show(false);
     }
     window.addEventListener("hashchange", navigate);
     window.addEventListener("keydown", shortcut);
@@ -209,56 +252,80 @@ function Shell() {
       </a>
     );
   }
-  return (
-    <div
-      className={"shell " + (fold ? "fold " : "") + (mobile ? "mobile" : "")}
-    >
-      {mobile && (
-        <button
-          className="shade"
-          aria-label="Close navigation"
-          onClick={() => show(false)}
-        />
-      )}
-      <aside className="sidebar">
+  const sidebar = (
+    <aside id="sidebar" className="sidebar">
+      <div className="sidebar-top">
         <Brand />
-        <small className="px-3 break-all">
-          {session.data?.email ? (
-            <a href="#Integrations" title="Manage Gmail accounts">
-              {session.data.email} · Accounts
-            </a>
-          ) : (
-            "Administrator"
-          )}
-        </small>
-        <nav>
-          {groups.map(([g, ...links]) => (
-            <details key={g} open>
-              <summary>
-                {g}
-                <ChevronDown size={14} />
-              </summary>
-              {links.map(link)}
-            </details>
-          ))}
-        </nav>
-        <button
-          onClick={async () => {
-            await api("/logout", {});
-            sessionStorage.clear();
-            location.replace("/");
-            location.reload();
+        {mobile && (
+          <button aria-label="Close navigation" onClick={() => show(false)}>
+            <X size={20} />
+          </button>
+        )}
+      </div>
+      <small className="px-3 break-all">
+        {session.data?.email ? (
+          <a
+            onClick={() => show(false)}
+            href="#Integrations"
+            title="Manage Gmail accounts"
+          >
+            {session.data.email} · Accounts
+          </a>
+        ) : (
+          "Administrator"
+        )}
+      </small>
+      <nav aria-label="All pages">
+        {groups.map(([g, ...links]) => (
+          <details key={g} open>
+            <summary>
+              {g}
+              <ChevronDown size={14} />
+            </summary>
+            {links.map(link)}
+          </details>
+        ))}
+      </nav>
+      <button
+        onClick={async () => {
+          await api("/logout", {});
+          sessionStorage.clear();
+          location.replace("/");
+          location.reload();
+        }}
+      >
+        <LogOut size={17} />
+        Sign out
+      </button>
+    </aside>
+  );
+  return (
+    <div className={fold ? "shell fold" : "shell"}>
+      {mobile ? (
+        <dialog
+          className="drawer"
+          ref={drawer}
+          aria-label="Navigation"
+          onCancel={(event) => {
+            event.preventDefault();
+            show(false);
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) show(false);
           }}
         >
-          <LogOut size={17} />
-          Sign out
-        </button>
-      </aside>
+          {sidebar}
+        </dialog>
+      ) : (
+        sidebar
+      )}
       <div className="workspace">
         <header className="bar">
           <button
             className="desktop"
-            aria-label="Collapse sidebar"
+            aria-label={fold ? "Expand sidebar" : "Collapse sidebar"}
+            aria-controls="sidebar"
+            aria-expanded={!fold}
             onClick={() => toggle(!fold)}
           >
             <PanelLeft />
@@ -266,20 +333,37 @@ function Shell() {
           <button
             className="small"
             aria-label="Navigation"
-            onClick={() => show(true)}
+            aria-haspopup="dialog"
+            aria-expanded={mobile}
+            onClick={openMenu}
           >
             <Menu />
           </button>
-          <button className="find" aria-label="Search pages" onClick={command}>
+          <button
+            className="find"
+            aria-label="Search pages"
+            aria-keyshortcuts="Control+k Meta+k"
+            onClick={command}
+          >
             <Search />
-            <span>Go to…</span>
-            <kbd>⌘ K</kbd>
+            <span>Search pages</span>
+            <kbd
+              aria-hidden="true"
+              data-shortcut={
+                /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"
+              }
+            />
           </button>
-          <button aria-label="Change theme" onClick={toggleTheme}>
+          <button
+            aria-label="Change theme"
+            aria-pressed={!light}
+            onClick={toggleTheme}
+          >
             {light ? <Moon /> : <Sun />}
           </button>
           <button
             className="btn"
+            aria-label={paused ? "Resume agents" : "Pause agents"}
             disabled={!settings.data || pause.isPending}
             onClick={() => {
               if (
@@ -294,7 +378,9 @@ function Shell() {
           </button>
         </header>
         <main className="content">
-          <h1>{page}</h1>
+          <h1 ref={heading} tabIndex={-1}>
+            {page}
+          </h1>
           {paused && (
             <p role="status">
               Agents paused, including automatic replies · In-flight requests
@@ -307,7 +393,7 @@ function Shell() {
           <div hidden={page !== "Integrations"}>
             <Chime active={!!alerts?.push && !paused} />
           </div>
-          <Suspense fallback={<p>Loading workspace…</p>}>
+          <Suspense fallback={<p role="status">Loading workspace…</p>}>
             {[
               "Smart Inbox",
               "Calendar",
@@ -330,6 +416,32 @@ function Shell() {
             )}
           </Suspense>
         </main>
+        <nav className="quick-nav" aria-label="Quick access">
+          {shortcuts.map(([route, label]) => {
+            const Icon = icons[pages.indexOf(route)];
+            return (
+              <a
+                key={route}
+                href={"#" + encodeURIComponent(route)}
+                aria-current={page === route ? "page" : undefined}
+                onClick={() => {
+                  if (page === route) window.scrollTo(0, 0);
+                }}
+              >
+                <Icon size={20} />
+                {label}
+              </a>
+            );
+          })}
+          <button
+            aria-haspopup="dialog"
+            aria-expanded={mobile}
+            onClick={openMenu}
+          >
+            <Menu size={20} />
+            Menu
+          </button>
+        </nav>
       </div>
       <dialog className="palette" ref={palette} aria-label="Command palette">
         <input
@@ -363,7 +475,7 @@ function App() {
     );
   if (!session.data)
     return (
-      <div className="cover">
+      <div className="cover" role="status" aria-label="Loading Mailora">
         <Brand />
       </div>
     );
@@ -372,7 +484,7 @@ function App() {
   ) : (
     <Suspense
       fallback={
-        <div className="cover">
+        <div className="cover" role="status" aria-label="Loading Mailora">
           <Brand />
         </div>
       }

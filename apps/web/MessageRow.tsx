@@ -9,7 +9,7 @@ type Props = {
   inbox: boolean;
   habit?: SenderHabit;
   onCheck: (checked: boolean) => void;
-  onOpen: () => void;
+  onOpen: (target: HTMLButtonElement) => void;
 };
 
 export function MessageRow({
@@ -26,16 +26,26 @@ export function MessageRow({
   const summary = inbox ? signalsFor(message).reasons.join(" · ") : "";
   return (
     <div className="mx-item">
-      <input
-        type="checkbox"
-        aria-label={"Select " + title}
-        checked={checked}
-        onChange={(event) => onCheck(event.target.checked)}
-      />
-      <button aria-current={current} onClick={onOpen}>
+      <label className="mx-select">
+        <input
+          type="checkbox"
+          aria-label={"Select " + title}
+          checked={checked}
+          onChange={(event) => onCheck(event.target.checked)}
+        />
+      </label>
+      <button aria-current={current} onClick={(e) => onOpen(e.currentTarget)}>
+        {labels.includes("UNREAD") && <span className="sr-only">Unread</span>}
         <small className="mx-meta">
           <span title={from}>
-            {labels.includes("STARRED") ? "★ " : ""}
+            {labels.includes("STARRED") ? (
+              <>
+                <span aria-hidden="true">★ </span>
+                <span className="sr-only">Starred </span>
+              </>
+            ) : (
+              ""
+            )}
             {from}
           </span>
           <time>{new Date(date).toLocaleDateString()}</time>

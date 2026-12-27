@@ -47,7 +47,7 @@ a {
   color: var(--accent);
 }
 :focus-visible {
-  outline: 2px solid var(--cyan);
+  outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
 h1,
@@ -188,8 +188,12 @@ dialog {
 }
 .password button {
   position: absolute;
-  right: 15px;
-  top: 16px;
+  right: 3px;
+  top: 3px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
   color: var(--muted);
 }
 .cover .btn,
@@ -198,7 +202,7 @@ dialog {
   height: 50px;
 }
 .password input#password {
-  padding-right: 45px;
+  padding-right: 48px;
 }
 .cover .btn {
   margin: 20px 0;
@@ -236,6 +240,8 @@ footer {
   * {
     transition: none !important;
     animation: none !important;
+  }
+  .cover section {
     opacity: 1 !important;
   }
 }
@@ -246,7 +252,7 @@ footer {
   display: block;
   color: var(--accent);
   margin: 0 auto 8px;
-  min-height: 42px;
+  min-height: 44px;
 }
 .cover .notice {
   font-size: 15px;
@@ -264,7 +270,7 @@ footer {
 .cover form a {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: 44px;
 }
 .cover footer {
   flex-wrap: wrap;
@@ -279,10 +285,6 @@ footer {
 }
 :root.light .cover {
   background: radial-gradient(ellipse at 28% 46%, #e9e6ff, transparent 55%);
-}
-:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
 }
 @media (max-width: 760px) {
   .cover .art svg,
@@ -303,4 +305,62 @@ footer {
 
 :root.light [role="alert"] {
   color: #a42b42;
+}
+
+.cover form a,
+.content a:not(.btn, .card) {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+:where(input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+@media (max-width: 900px), (pointer: coarse) {
+  .cover {
+    padding-top: max(20px, env(safe-area-inset-top));
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+    padding-inline: max(16px, env(safe-area-inset-left))
+      max(16px, env(safe-area-inset-right));
+  }
+  :is(.cover, .shell)
+    :is(
+      button,
+      summary,
+      select,
+      input:not([type="checkbox"], [type="radio"], [type="range"])
+    ) {
+    min-height: 44px;
+  }
+  :is(.cover, .shell) summary {
+    padding-block: 11px;
+  }
+  :is(.cover, .shell) :is(input, select, textarea, [contenteditable="true"]) {
+    font-size: 16px;
+    max-width: 100%;
+  }
+  .shell label:has(input[type="checkbox"]) {
+    min-height: 44px;
+    cursor: pointer;
+  }
+  .shell input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    vertical-align: middle;
+    flex-shrink: 0;
+  }
+  .content :is(section, article, .row) > a:not(.card, .btn) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+:is(.shell, .cover)
+  :is(
+    input:not([type="checkbox"], [type="radio"], [type="range"]),
+    select,
+    textarea,
+    [contenteditable="true"]
+  ) {
+  border-color: #7c8195;
 }

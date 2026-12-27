@@ -18,6 +18,7 @@ function Action({ title, run, disabled = false }) {
   return (
     <TouchableOpacity
       accessibilityRole="button"
+      accessibilityState={{ disabled }}
       disabled={disabled}
       style={[s.action, { opacity: disabled ? 0.55 : 1 }]}
       onPress={run}
@@ -37,6 +38,15 @@ export default function App() {
   const [view, filter] = useState("All"),
     [oldest, sort] = useState(false);
   const generation = useRef(0);
+  const scroll = useRef(null);
+  const listOffset = useRef(0);
+  useEffect(() => {
+    if (!mail) listOffset.current = 0;
+    scroll.current?.scrollTo({
+      y: selected ? 0 : listOffset.current,
+      animated: false,
+    });
+  }, [selected, mail]);
   function lock() {
     generation.current++;
     setPassword("");
@@ -98,11 +108,16 @@ export default function App() {
   return (
     <SafeAreaView style={s.screen}>
       <ScrollView
+        ref={scroll}
+        onScroll={(event) => {
+          if (mail && !selected)
+            listOffset.current = event.nativeEvent.contentOffset.y;
+        }}
         contentContainerStyle={s.pad}
         keyboardShouldPersistTaps="handled"
       >
         <Text style={s.brand}>MAILORA / OFFLINE</Text>
-        <Text style={s.title}>
+        <Text accessibilityRole="header" style={s.title}>
           {selected ? "Message" : mail ? "Saved inbox" : "Mailora Reader"}
         </Text>
         {mail ? (
@@ -111,7 +126,9 @@ export default function App() {
             {selected ? (
               <>
                 <Action title="Back to inbox" run={() => select(null)} />
-                <Text style={s.heading}>{selected.subject}</Text>
+                <Text accessibilityRole="header" style={s.heading}>
+                  {selected.subject || "No subject"}
+                </Text>
                 <Text style={s.hint}>
                   {selected.from} · {new Date(selected.date).toLocaleString()}
                 </Text>
@@ -150,8 +167,9 @@ export default function App() {
               <>
                 <TextInput
                   style={s.input}
+                  accessibilityLabel="Search saved mail"
                   placeholder="Search saved mail"
-                  placeholderTextColor="#71728a"
+                  placeholderTextColor="#595b75"
                   value={query}
                   onChangeText={search}
                 />
@@ -166,6 +184,10 @@ export default function App() {
                       onPress={() => filter(v)}
                       style={{
                         borderRadius: 10,
+                        minHeight: 48,
+                        minWidth: 48,
+                        justifyContent: "center",
+                        alignItems: "center",
                         padding: 10,
                         backgroundColor: view === v ? "#5941c9" : "white",
                       }}
@@ -176,6 +198,12 @@ export default function App() {
                 </View>
                 <TouchableOpacity
                   accessibilityRole="button"
+                  accessibilityHint={
+                    oldest
+                      ? "Show newest messages first"
+                      : "Show oldest messages first"
+                  }
+                  style={{ minHeight: 48, justifyContent: "center" }}
                   onPress={() => sort(!oldest)}
                 >
                   <Text style={s.brand}>
@@ -187,12 +215,14 @@ export default function App() {
                     No matches. Older exports support the All filter only.
                   </Text>
                 )}
-                <Text style={s.hint}>
+                <Text accessibilityLiveRegion="polite" style={s.hint}>
                   {results.length} messages · Saved copy only
                 </Text>
                 {results.map((m, i) => (
                   <TouchableOpacity
                     key={i}
+                    accessibilityRole="button"
+                    accessibilityHint="Read saved message"
                     style={s.card}
                     onPress={() => select(m)}
                   >
@@ -233,7 +263,7 @@ export default function App() {
                   style={s.input}
                   accessibilityLabel="Offline passphrase"
                   placeholder="Offline passphrase"
-                  placeholderTextColor="#71728a"
+                  placeholderTextColor="#595b75"
                   secureTextEntry
                   autoCorrect={false}
                   autoCapitalize="none"
@@ -288,6 +318,8 @@ const s = StyleSheet.create({
   input: {
     backgroundColor: "white",
     padding: 16,
+    borderWidth: 1,
+    borderColor: "#75778a",
     fontSize: 16,
     borderRadius: 12,
     color: "#21213c",

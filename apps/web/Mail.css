@@ -163,6 +163,9 @@
   flex-direction: column;
   gap: 3px;
 }
+.mx-folders select {
+  display: none;
+}
 .mx-folders small,
 .mx-list > small {
   display: block;
@@ -393,4 +396,76 @@
 }
 .mx-formatted a {
   text-decoration: underline;
+}
+
+.mx-select {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.mx-reader > button:first-child {
+  scroll-margin-top: 24px;
+}
+@media (max-width: 1100px), (pointer: coarse) {
+  .mx-select {
+    min-width: 44px;
+  }
+  .mx-item {
+    gap: 0;
+    padding-block: 3px;
+  }
+  .mx .mx-item button {
+    padding: 12px 4px;
+    font-size: 15px;
+  }
+  .mx-item small {
+    font-size: 13px;
+  }
+  .mx-body,
+  .mx .mx-body p {
+    font-size: 16px;
+  }
+  .mx-list {
+    padding-inline: 8px 12px;
+  }
+  .mx-list > :not(.mx-item) {
+    margin-left: 6px;
+  }
+  .mx-dialog {
+    padding: 16px;
+    overscroll-behavior: contain;
+  }
+  :is(.mx, .mx-dialog) button:has(svg:only-child) {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .mx .mx-folders button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 650px) {
+  .mx-folders {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    padding: 10px 12px;
+  }
+  .mx-folders small {
+    grid-column: 1 / -1;
+    max-width: none;
+    white-space: normal;
+    margin: 0;
+    font-size: 13px;
+  }
+  .mx-folders button[aria-current] {
+    display: none;
+  }
+  .mx-folders select {
+    display: block;
+    width: 100%;
+  }
 }
