@@ -12,6 +12,12 @@ One web client was visible with only the primary callback. The only authorized d
 
 See [Google branding troubleshooting](https://support.google.com/cloud/answer/13807376?hl=en) and [the existing verification guide](../docs/google-verification.md). No console settings changed and no review was submitted.
 
+## Branding appeal status
+
+The ownership appeal was prepared on 27 December 2026. It was **not submitted**. The console routed the additional-review option to a combined verification form. Confirm remained disabled after the appeal reason and explanation were filled in. The form identified a missing demo video for Gmail. No new scopes or credentials were added.
+
+Follow [Google’s demo requirements](https://support.google.com/cloud/answer/13804565?hl=en) and the [recording checklist](../docs/google-verification.md#short-demo-script). Use a dedicated test account and synthetic inbox. Capture both real consent flows and actual Gmail actions. Exclude passwords, one-time codes, callback codes, private messages and secrets. Do not publish a recording or submit a combined scope review under the branding-only authorization. If Google’s verification team sent an existing support email, its reply channel may allow the ownership question to be addressed separately.
+
 ## OAuth
 
 - Follow the [Google setup guide](../docs/google.md) for the exact callback path on each approved origin. The secondary handler is deliberately closed during the private test. The redirect must exactly match the registered web client including path and scheme. Never use a preview URL or allow a wildcard.
