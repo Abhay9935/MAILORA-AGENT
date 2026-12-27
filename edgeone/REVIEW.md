@@ -2,6 +2,16 @@
 
 This proposal documents the checks required before enabling any public routing.
 
+## Read-only Google review on 27 December 2026
+
+The existing external project is in production. Branding and data access are unverified. The console showed one user against the 100-user cap for unapproved permissions. The separate daily grant limit does not lift that cap. No Cloud billing account was linked. Project checkup flagged the number of owners or editors. Review recovery contacts privately without granting anyone new access automatically.
+
+The previous branding review flagged ownership of the primary homepage. Search Console now identifies the same signed-in account as a verified owner of the primary HTTPS URL prefix using a successful HTML file check. The live verification file matched exactly. The homepage, privacy and terms paths returned HTTP 200 without redirects. The homepage links to both policy pages. Ownership verification time was unavailable. Google asked for a 24-hour wait after ownership verification. Allow a full day from this observation if the original time is unknown. Obtain approval before retrying branding and separately before submitting data access. Never mark either step complete based on Search Console alone.
+
+One web client was visible with only the primary callback. The only authorized domain was the primary host. No JavaScript origins were listed. The secondary callback and domain remain unregistered. The Data Access screen showed openid, userinfo.email and gmail.modify. Calendar, Contacts and Drive permissions supported by the code were absent. Keep optional permissions outside the Gmail review unless separately reviewed and approved. Do not enable real secondary access under the current disclosures.
+
+See [Google branding troubleshooting](https://support.google.com/cloud/answer/13807376?hl=en) and [the existing verification guide](../docs/google-verification.md). No console settings changed and no review was submitted.
+
 ## OAuth
 
 - Follow the [Google setup guide](../docs/google.md) for the exact callback path on each approved origin. The secondary handler is deliberately closed during the private test. The redirect must exactly match the registered web client including path and scheme. Never use a preview URL or allow a wildcard.
