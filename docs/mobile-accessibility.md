@@ -1,5 +1,7 @@
 # Mailora mobile accessibility audit
 
+See the [second pass](mobile-accessibility-second-pass.md) for the latest findings, screenshots and verification.
+
 Reviewed the web workspace from main commit `787978f` in local Chromium 156 on Linux. The screenshots use synthetic mail. No personal mailbox, production data or paid service was needed.
 
 ## Smart Inbox at 320 CSS pixels

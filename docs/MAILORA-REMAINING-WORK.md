@@ -19,7 +19,7 @@ The Pages build creates dist locally. For the mobile prototype, follow [the read
 
 ## What to check next
 
-See the [mobile accessibility audit](mobile-accessibility.md) for screenshots, regression checks and the physical-device checklist.
+See the [second mobile accessibility audit](mobile-accessibility-second-pass.md) for screenshots, regression checks and the physical-device checklist.
 
 - Compare the [feature checklist](two-mac-plan.md) with the running app. Track new evidence here as work progresses.
 - Check [Google review](google-verification.md) with the project owner. Verify branding, the release scopes and a real demo before submission. Approval is unconfirmed.
