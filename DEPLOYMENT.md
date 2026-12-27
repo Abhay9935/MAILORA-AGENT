@@ -108,3 +108,13 @@ The production origin is https://mailora-agent.pages.dev and the Google web clie
 Keep the production D1 binding DB pointed at mailos and ORIGIN set to the production origin. Set ADMIN_PASSWORD, KEY, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in production settings before enabling access. Use the formats and policy review steps above. Keep KEY backed up and stable. Set GOOGLE_POLICY_REVIEWED only after review. Keep AI disabled. The separate scheduler Worker handles background sync as described in the tester guide.
 
 Run npm run check and node scripts/build-pages.mjs from the repository root. Deploy only this build with npx wrangler pages deploy dist --project-name mailora-agent --branch main --no-bundle. Verify /api/health on the production hostname. Other deployment hostnames return 404 by design. Pages production settings supply the bindings independently of wrangler.jsonc.
+
+### Gmail check accounting (migration 0009)
+
+Apply `database/migrations/0009_check_usage.sql` to the D1 binding used by Mailora **before** publishing the updated API. The migration creates an empty table and a cleanup trigger. Existing daily counters remain in place. Do not reset them or change any billing settings.
+
+A successful fast poll records its workspace timestamp and reserves one request plus the reads so far and 16 more reads in one conditional write. The request meter records any excess reads, size changes and other writes separately. Read totals are conservative. Rejected polls still count as requests. The status and scheduler use totals across both tables. The check table contains internal workspace keys and timestamps. A new daily row expires rows older than the preceding UTC day.
+
+For a local production-code check, run `ACTIVE_MINUTES=60 node scripts/capacity.mjs 300 300 --scheduler --late-mail`. Confirm zero errors and zero missing messages. Use `--d1` with a small group to exercise the local Cloudflare emulator. The EdgeOne counter batching switches are for offline experiments only.
+
+During rollback keep the migration. Older code can still write to the original table but ignores the separate check counters. Prefer a forward fix. If reverting, preserve the combined budget checks until the next UTC day and allow 30 seconds for old check locks to expire before resuming fast checks.

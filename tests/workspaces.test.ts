@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
+import { meter, usage, limits } from "../apps/api/budget";
 import api from "../apps/api/index";
 import {
   invite,
@@ -27,10 +28,12 @@ function database() {
         return k ? r?.[k] : r;
       },
       async all() {
-        return { results: q().all(...args), meta: {} };
+        const results = q().all(...args);
+        return { results, meta: { rows_read: results.length } };
       },
       async run() {
-        return { meta: q().run(...args) };
+        const result = q().run(...args);
+        return { meta: { ...result, rows_written: result.changes } };
       },
     };
   }
@@ -1423,4 +1426,88 @@ it("learns only on request and clears styles on disconnect while erase removes t
     true,
   );
   expect(await resolveMember(env, cookie.slice(7))).toBeFalsy();
+});
+
+it("counts a quiet check once and bills rejected duplicates normally", async () => {
+  const env = database();
+  const now = Date.now();
+  const first = meter(env);
+  expect(await first.env.claimCheck(first.env, now)).toBe(true);
+  await first.record(false);
+  expect(await env.DB.prepare("SELECT * FROM usage_daily").first()).toBeFalsy();
+  const second = meter(env);
+  expect(await second.env.claimCheck(second.env, now + 29000)).toBe(false);
+  await second.record(false);
+  const { counters } = await usage(env);
+  expect(counters).toEqual({
+    requests: 2,
+    runs: 0,
+    writes: 0,
+    reads: 16,
+    bytes: 0,
+  });
+});
+
+it("keeps the check lock across midnight and separates workspaces and days", async () => {
+  const env = database();
+  const at = Date.UTC(2026, 1, 2, 0, 0, 0);
+  const attempt = async (time: number, id: string) => {
+    const m = meter(env);
+    const ok = await m.env.claimCheck({ ...m.env, WORKSPACE: id }, time);
+    if (ok) await m.record(false);
+    return ok;
+  };
+  const a = "a".repeat(32),
+    b = "b".repeat(32);
+  expect(await attempt(at - 1000, a)).toBe(true);
+  expect(await attempt(at, b)).toBe(true);
+  expect(await attempt(at, a)).toBe(false);
+  expect(await attempt(at + 29000, a)).toBe(true);
+  expect(await attempt(at + 60000, b)).toBe(true);
+  const current = await env.DB.prepare(
+    "SELECT checks,requests FROM check_usage WHERE day='2026-02-02'",
+  ).first<{ checks: string; requests: number }>();
+  expect(current?.requests).toBe(3);
+  expect(JSON.parse(current!.checks)).toEqual({ [b]: at + 60000 });
+  expect(await attempt(at + 86400000, b)).toBe(true);
+  expect(
+    await env.DB.prepare(
+      "SELECT day FROM check_usage WHERE day='2026-02-01'",
+    ).first(),
+  ).toBeFalsy();
+});
+
+it("charges overflow and keeps the write safeguard on combined usage", async () => {
+  const env = database();
+  const m = meter(env);
+  expect(await m.env.claimCheck(m.env, Date.now())).toBe(true);
+  await m.env.DB.prepare(
+    "INSERT INTO records VALUES('test','id','value',0)",
+  ).run();
+  await m.env.DB.prepare("SELECT 1 FROM records LIMIT 1").all();
+  for (let i = 0; i < 16; i++) await m.env.DB.prepare("SELECT 1").first();
+  await m.record(false);
+  const { counters } = await usage(env);
+  expect(counters).toEqual({
+    requests: 1,
+    runs: 0,
+    writes: 2,
+    reads: 17,
+    bytes: 0,
+  });
+  await env.DB.prepare("UPDATE usage_daily SET writes=?")
+    .bind(limits.writes - 1)
+    .run();
+  expect((await usage(env)).defer).toBe(true);
+});
+
+it("honors an existing fast check during rollout", async () => {
+  const env = database();
+  const now = Date.now();
+  await env.DB.prepare("INSERT INTO records VALUES('syncLock','fastCheck',?,0)")
+    .bind(String(now))
+    .run();
+  const m = meter(env);
+  expect(await m.env.claimCheck(m.env, now + 1000)).toBe(false);
+  expect(await m.env.claimCheck(m.env, now + 30000)).toBe(true);
 });
