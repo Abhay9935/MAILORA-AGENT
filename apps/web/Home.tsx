@@ -101,7 +101,7 @@ function Members({ open }: { open: boolean }) {
           required
           type="email"
           aria-label="Tester email"
-          placeholder="name@gmail.com"
+          placeholder="tester@example.org"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />

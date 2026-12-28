@@ -1,0 +1,12 @@
+#!/bin/sh
+# Enable in this clone with git config --local core.hooksPath .githooks
+set -eu
+for identity in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+  if ! git var "$identity" | grep -Eiq '<[^<> ]+@users[.]noreply[.]github[.]com>'; then
+    echo 'Use your GitHub noreply address for both author and committer.' >&2
+    exit 1
+  fi
+done
+# Inspect staged content only. Never echo a matched line or file name.
+git diff --cached --no-ext-diff --no-textconv -U0 --diff-filter=ACMR |
+  node scripts/check-staged-privacy.mjs
