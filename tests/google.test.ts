@@ -300,7 +300,7 @@ it("discards a cancelled callback and keeps the previous mailbox intact", async 
   const flow = await authorize([], true);
   expect(
     (await flow.finish("&error=access_denied")).headers.get("location"),
-  ).toContain("gmail=permissions");
+  ).toContain("gmail=denied");
   expect(records.has("google/state")).toBe(false);
   expect(records.get("google/grant")).toBe(previous);
   expect(fetcher).not.toHaveBeenCalled();
@@ -433,4 +433,25 @@ it("redirects a browser out of a failed exchange without leaking callback data",
   );
   expect(result.headers.get("location")).toBe("/?gmail=exchange#Smart%20Inbox");
   expect(records.has("google/grant")).toBe(false);
+});
+
+it.each([
+  ["admin_policy_enforced", "admin"],
+  ["org_internal", "organization"],
+  ["access_denied", "denied"],
+  ["invalid_client", "provider"],
+  ["server_error", "unavailable"],
+])("keeps %s separate from missing Gmail scope", async (error, reason) => {
+  grant();
+  const saved = records.get("google/grant");
+  const flow = await authorize([], true);
+  const callback = await flow.finish(
+    "&error=" + error + "&error_description=private&code=ignore",
+  );
+  expect(callback.headers.get("location")).toBe(
+    "/?gmail=" + reason + "#Smart%20Inbox",
+  );
+  expect(records.get("google/grant")).toBe(saved);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect((await flow.finish()).status).toBe(403);
 });

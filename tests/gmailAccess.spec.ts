@@ -185,3 +185,15 @@ test("an interrupted return from Google tells the user how to recover", async ({
   expect(state.consent).toBeNull();
   expect(state.messages).toBe(0);
 });
+
+test("a Google denial explains the approval block without automatic retry", async ({
+  page,
+}) => {
+  const state = await mailbox(page);
+  await page.goto("/?gmail=denied#Smart%20Inbox");
+  await expect(page.getByText(/Google returned access_denied/)).toBeVisible();
+  await page.getByText("Manage connections →").click();
+  await expect(page.getByText(/Google returned access_denied/)).toBeVisible();
+  expect(state.consent).toBeNull();
+  expect(state.messages).toBe(0);
+});

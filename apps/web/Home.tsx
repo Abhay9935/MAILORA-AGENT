@@ -1,4 +1,4 @@
-import { hasGmail, needsGmailConsent } from "./googleAccess";
+import { gmailIssue, hasGmail, needsGmailConsent } from "./googleAccess";
 import { lazy as loadComponent, Suspense } from "react";
 const Personal = loadComponent(() => import("./integrations/Personal"));
 import { Connectors } from "./Connectors";
@@ -193,6 +193,7 @@ function Integrations({ google: g }: { google: any }) {
     ),
   );
   const outcome = new URLSearchParams(location.search).get("gmail");
+  const issue = gmailIssue(g, outcome);
   const changed =
     scopes.length !== g.scopes.filter((s: string) => s !== "gmail").length ||
     scopes.some((s) => !g.scopes.includes(s));
@@ -331,18 +332,7 @@ function Integrations({ google: g }: { google: any }) {
                 sync.
               </p>
             )}
-            {outcome === "offline" && (
-              <p>
-                Google needs your permission for background sync. Choose
-                Reconnect Gmail once to allow it.
-              </p>
-            )}
-            {outcome === "permissions" && (
-              <p>
-                Gmail access wasn't granted. Select only the services you want
-                and try again.
-              </p>
-            )}
+            {issue && <p role="alert">{issue}</p>}
             {connected && !changed && !reconnect ? (
               <a className="btn primary" href="#Smart%20Inbox">
                 Open inbox

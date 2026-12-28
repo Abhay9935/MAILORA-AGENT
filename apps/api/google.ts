@@ -240,6 +240,22 @@ app.get("/callback", async (c) => {
   if (!(await del(env, "google", key)))
     return reject("expired", "Invalid or expired OAuth flow");
   deleteCookie(c, cookie, { path: "/api/google/callback" });
+  // Google can return an error instead of a code. Do not echo provider text
+  // or treat cancellation as evidence about a previously granted mailbox.
+  const denied = c.req.query("error");
+  if (denied) {
+    const reason =
+      denied === "admin_policy_enforced"
+        ? "admin"
+        : denied === "org_internal"
+          ? "organization"
+          : denied === "access_denied"
+            ? "denied"
+            : denied === "temporarily_unavailable" || denied === "server_error"
+              ? "unavailable"
+              : "provider";
+    return c.redirect("/?gmail=" + reason + "#Smart%20Inbox");
+  }
   const code = c.req.query("code");
   if (!code) return c.redirect("/?gmail=permissions#Smart%20Inbox");
   let stage = "exchange";

@@ -20,6 +20,16 @@ export function needsGmailConsent(status?: GoogleStatus) {
 
 export function gmailIssue(status: GoogleStatus, outcome: string | null) {
   const messages: Record<string, string> = {
+    denied:
+      "Google returned access_denied. If you cancelled, you can start again. If Google showed Access blocked (403), Mailora needs approval before this account can connect. Syncing again cannot change that decision.",
+    admin:
+      "Your Google Workspace administrator must approve Mailora’s Gmail access before you can connect.",
+    organization:
+      "This Google app is restricted to its own organization. Contact the Mailora operator to check the app audience.",
+    provider:
+      "Google returned an authorization error. Contact the Mailora operator with the error name only.",
+    unavailable:
+      "Google authorization is temporarily unavailable. Try again later.",
     permissions:
       "Google did not grant Gmail access. Select the Gmail permission on the Google consent screen and continue.",
     offline:
@@ -40,5 +50,5 @@ export function gmailIssue(status: GoogleStatus, outcome: string | null) {
   };
   if (outcome && Object.hasOwn(messages, outcome)) return messages[outcome];
   if (status.pending && !hasGmail(status))
-    return "Mailora is waiting for Google to finish connecting Gmail. Complete the Google steps in the original tab, then check access again. If you already finished, retry here.";
+    return "Mailora has not received Gmail permission from Google. If Google showed Access blocked (403), approval is needed before Gmail can connect. Otherwise, finish in the original tab and check access again.";
 }

@@ -82,11 +82,6 @@ export default function Cover({
             <LockKeyhole size={23} />
           </div>
           <h2>{!admin ? "Welcome to Mailora" : "Unlock Mailora"}</h2>
-          {!admin && (
-            <a className="btn" href="/demo">
-              Try the demo without signing in →
-            </a>
-          )}
           {!admin && !google && (
             <p role="alert">Google sign-in is unavailable. Try again later.</p>
           )}
