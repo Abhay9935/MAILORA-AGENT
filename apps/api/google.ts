@@ -26,6 +26,7 @@ import {
   url64,
   header,
   readBody,
+  originalLayout,
   unsubscribeAddress,
   mime,
   mailSchema,
@@ -1022,6 +1023,24 @@ app.post("/check-new", async (c) => {
 app.post("/sync", async (c) => {
   await sync(c.env, true);
   return c.json({ ok: true });
+});
+app.get("/layout/:key", async (c) => {
+  const key = id.parse(c.req.param("key"));
+  const g = await auth(c.env);
+  const message = await request(
+    g.token,
+    base + "messages/" + key + "?format=full&fields=id,payload",
+    undefined,
+    "GET",
+    true,
+  );
+  c.header("Cache-Control", "private, no-store");
+  return c.json({
+    html:
+      message?.id === key && message.payload
+        ? originalLayout(message.payload)
+        : null,
+  });
 });
 app.get("/cached/:key", async (c) => {
   const m = await get(c.env, "messages", id.parse(c.req.param("key")));

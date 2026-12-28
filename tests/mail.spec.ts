@@ -514,3 +514,69 @@ test("long inbox rows fit phone and desktop widths and open by keyboard", async 
     page.getByRole("button", { name: "Back to list" }),
   ).toBeVisible();
 });
+
+test("renders the open Gmail layout safely and falls back to literal text", async ({
+  page,
+}) => {
+  const msg = {
+    id: "rich",
+    threadId: "t",
+    labels: ["INBOX"],
+    from: "Sam <sam@example.org>",
+    to: "test@example.com",
+    cc: "",
+    date: Date.now(),
+    subject: "Review layout",
+    body: "Plain backup",
+    attachments: [],
+  };
+  const other = {
+    ...msg,
+    id: "plain",
+    subject: "Earlier note",
+    date: msg.date - 1,
+    hasLayout: false,
+    body: "## literal\n  indent\n\n> quoted",
+  };
+  let loads = 0;
+  await page.route("**/api/google/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    if (path.includes("/layout/")) loads++;
+    return r.fulfill({
+      json: path.endsWith("/status")
+        ? { email: msg.to, scopes: ["gmail"] }
+        : path.endsWith("/messages")
+          ? [msg, other]
+          : path.endsWith("/layout/rich")
+            ? {
+                html: `<style>body{display:none}</style><p style="color:#135792;position:fixed">Hi<br>Sam</p><table><tr><td colspan="2"><b>Project</b></td></tr></table><img src="https://tracker.invalid/pixel"><a href="javascript:alert(1)">Danger</a><a href="https://example.org/">Read</a><script>alert(1)</script><iframe src="/"></iframe>`,
+              }
+            : [],
+    });
+  });
+  await page.goto("/#Smart%20Inbox");
+  await page
+    .getByLabel("Owner password", { exact: true })
+    .fill(process.env.TEST_PASSWORD!);
+  await page.getByText("Unlock workspace", { exact: true }).click();
+  await page.locator(".mx-item button").first().click();
+  const rich = page.locator(".mx-layout");
+  await expect(rich.locator("td b")).toHaveText("Project");
+  await expect(rich.locator("p")).toHaveCSS("color", "rgb(19, 87, 146)");
+  await expect(rich.locator("p")).toHaveCSS("position", "static");
+  await expect(rich.locator("br")).toHaveCount(1);
+  await expect(rich.locator("img,script,iframe,style")).toHaveCount(0);
+  await expect(rich.locator("a[href]")).toHaveAttribute(
+    "href",
+    "https://example.org/",
+  );
+  await page.getByText("Show original text").click();
+  await expect(page.locator("#original-rich .mx-body")).toHaveText(
+    "Plain backup",
+  );
+  await page.locator("#original-plain > summary").click();
+  await expect(page.locator("#original-plain .mx-body")).toContainText(
+    "## literal",
+  );
+  expect(loads).toBe(1);
+});

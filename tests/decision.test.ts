@@ -98,3 +98,22 @@ test("quotes conflicting prices newest first or admits missing evidence", () => 
   );
   expect(answerFrom("When?", [earlier])).toMatch(/Not confirmed/);
 });
+
+test("drafts answer each current request without accepting terms or copying old requests", () => {
+  const item = {
+    ...m,
+    body: "Can we meet tomorrow? Please share the report.\n> Please approve the invoice.",
+  };
+  const text = safeDraft(plan([item], item), defaults, item.from);
+  expect(text).toContain("available times and time zone");
+  expect(text).toContain("how and when");
+  expect(text).not.toMatch(/decision|invoice|tomorrow/);
+  const hindi = { ...item, body: "क्या हम कल मीटिंग कर सकते हैं?" };
+  expect(safeDraft(plan([hindi], hindi), defaults, hindi.from)).toContain(
+    "दिन और समय",
+  );
+  const mixed = { ...item, body: "Project ka status kya hai?" };
+  expect(safeDraft(plan([mixed], mixed), defaults, mixed.from)).toContain(
+    "progress aur agla step",
+  );
+});

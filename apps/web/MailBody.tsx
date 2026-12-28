@@ -1,17 +1,76 @@
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
-import { useState, memo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "./shared";
+import { emailLayout, plainLayout } from "./EmailLayout";
+import { useState, memo, useMemo, useRef, useEffect } from "react";
 import { ExternalLink, Square, SquareCheck } from "lucide-react";
 import { formattedText } from "../mailText";
 
-export default memo(function MailBody({ body }: { body: string }) {
+export default memo(function MailBody({
+  body,
+  message,
+  hasLayout,
+}: {
+  body: string;
+  message: string;
+  hasLayout?: boolean;
+}) {
+  const reader = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const details = reader.current?.closest("details");
+    const update = () => setVisible(details?.open ?? true);
+    update();
+    details?.addEventListener("toggle", update);
+    return () => details?.removeEventListener("toggle", update);
+  }, [message]);
+  const layout = useQuery({
+    queryKey: [
+      "/google/layout",
+      sessionStorage.getItem("currentWorkspace"),
+      message,
+    ],
+    enabled: visible && hasLayout !== false,
+    queryFn: ({ signal }) =>
+      api<{ html: string | null }>(
+        "/google/layout/" + encodeURIComponent(message),
+        undefined,
+        signal,
+      ),
+    retry: false,
+    staleTime: "static",
+    refetchInterval: false,
+    gcTime: 300000,
+    refetchOnWindowFocus: false,
+  });
+  const rich = useMemo(
+    () => (layout.data?.html ? emailLayout(layout.data.html) : null),
+    [layout.data],
+  );
+
   const [original, toggle] = useState(false);
-  const clean = formattedText(body);
+  const plain = hasLayout === false || layout.data?.html === null;
+  const clean = plain ? body : formattedText(body);
   return (
     <>
-      <div className={original ? "mx-body" : "mx-body mx-prose"}>
+      <div
+        ref={reader}
+        dir="auto"
+        className={
+          original || plain
+            ? "mx-body"
+            : rich
+              ? "mx-layout"
+              : "mx-body mx-prose"
+        }
+      >
         {original ? (
           body
+        ) : plain ? (
+          plainLayout(body)
+        ) : rich ? (
+          rich
         ) : (
           <Markdown
             remarkPlugins={[gfm]}
@@ -78,7 +137,7 @@ export default memo(function MailBody({ body }: { body: string }) {
           </Markdown>
         )}
       </div>
-      {body && (
+      {body && !plain && (
         <button className="mx-original" onClick={() => toggle(!original)}>
           {original ? "Show formatted message" : "Show original text"}
         </button>

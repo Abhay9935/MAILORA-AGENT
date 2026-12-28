@@ -455,3 +455,31 @@ it.each([
   expect(fetcher).not.toHaveBeenCalled();
   expect((await flow.finish()).status).toBe(403);
 });
+
+it("requires Gmail access and returns only the requested message's display alternative", async () => {
+  const read = () => google.request("/google/layout/m1", {}, env);
+  expect((await read()).status).toBe(403);
+  expect(fetcher).not.toHaveBeenCalled();
+  grant();
+  const html = "<p><strong>Review</strong><br>today</p>";
+  fetcher.mockResolvedValueOnce(
+    Response.json({
+      id: "m1",
+      payload: {
+        mimeType: "multipart/alternative",
+        parts: [
+          { mimeType: "text/plain", body: { data: encode("Review today") } },
+          {
+            mimeType: "text/html",
+            filename: "file.html",
+            body: { data: encode("attachment") },
+          },
+          { mimeType: "text/html", body: { data: encode(html) } },
+        ],
+      },
+    }),
+  );
+  const response = await read();
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(await response.json()).toEqual({ html });
+});

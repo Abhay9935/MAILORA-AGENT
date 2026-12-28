@@ -89,6 +89,42 @@ function htmlText(markup: string) {
   parser.end(markup);
   return text.replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n");
 }
+// Only the open reader may request markup. Keep the inbox, search and AI
+// text-only, including messages cached before layout support.
+export function originalLayout(part: Part, depth = 0): string | null {
+  if (
+    depth > 10 ||
+    part.filename ||
+    /^attachment/i.test(header(part, "Content-Disposition"))
+  )
+    return null;
+  const type = part.mimeType?.toLowerCase();
+  if (
+    type === "text/html" &&
+    part.body?.data &&
+    part.body.data.length <= 330000
+  ) {
+    const charset = /charset=["']?([^"' ;]+)/i.exec(
+      header(part, "Content-Type"),
+    )?.[1];
+    try {
+      return new TextDecoder(charset || "utf-8").decode(
+        decode64(part.body.data),
+      );
+    } catch {
+      return null;
+    }
+  }
+  if (!type?.startsWith("multipart/")) return null;
+  const children = part.parts || [];
+  if (type === "multipart/related")
+    return children[0] ? originalLayout(children[0], depth + 1) : null;
+  for (const child of children) {
+    const html = originalLayout(child, depth + 1);
+    if (html) return html;
+  }
+  return null;
+}
 export function readBody(part: Part) {
   const attachments: {
     id: string;
@@ -121,6 +157,7 @@ export function readBody(part: Part) {
   visit(part, 0);
   // Never emit active HTML. Consumers render this value as text.
   return {
+    hasLayout: Boolean(html),
     body: (plain.trim() || htmlText(html)).trim().slice(0, 50000),
     attachments,
   };

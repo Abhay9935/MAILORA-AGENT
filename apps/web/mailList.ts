@@ -9,6 +9,7 @@ export type Message = {
   to: string;
   cc: string;
   body: string;
+  hasLayout?: boolean;
   attachments: { id: string; name: string; size?: number }[];
 };
 

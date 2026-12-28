@@ -1088,7 +1088,11 @@ function Inbox({
                     </label>
                   )}
                   {m.unsubscribe && <Unsubscribe message={m} />}
-                  <MailBody body={m.body} />
+                  <MailBody
+                    body={m.body}
+                    message={m.id}
+                    hasLayout={m.hasLayout}
+                  />
                   <MessageHelp
                     current={m}
                     thread={thread}

@@ -95,48 +95,28 @@ export function safeDraft(
           : variant === 1
             ? "Thank you for getting in touch."
             : "Thanks for your message.";
-  const gaps = info.questions.map((q, i) => {
-    const type = q.tags.includes("Date")
-      ? "confirm date"
-      : q.tags.includes("Amount")
-        ? "confirm amount"
-        : "add answer";
-    const lead =
-      style.tone === "Brief" || hindi || mixed
-        ? ""
-        : q.tags.includes("Amount")
-          ? "Regarding the amount, "
-          : q.tags.includes("Date")
-            ? "Regarding the timing, "
-            : /approv/i.test(q.quote)
-              ? "On approval, "
-              : /meeting|schedule|availability/i.test(q.quote)
-                ? "For the meeting, "
-                : /attach|file|document/i.test(q.quote)
-                  ? "Regarding the document, "
-                  : "";
+  // Only select authored phrases. Never echo arbitrary sender text, dates,
+  // amounts or commitments into an outgoing message.
+  const language = hindi ? 1 : mixed ? 2 : 0;
+  const gaps = (
+    info.questions.length
+      ? info.questions
+      : [{ quote: body, tags: [] as string[] }]
+  ).map(({ quote, tags }, i) => {
+    const topic = replyTopic(quote, tags);
+    const [lead, detail] = responses[topic][language];
+    const prefix = style.tone === "Brief" ? "" : lead;
     return (
-      lead +
+      prefix +
       "[" +
-      (hindi ? "उत्तर" : mixed ? "jawab" : type) +
-      " " +
-      (i + 1) +
-      "]"
+      detail +
+      (info.questions.length > 1 ? " " + (i + 1) : "") +
+      "]" +
+      (prefix ? (hindi ? "।" : ".") : "")
     );
   });
-  if (!gaps.length)
-    gaps.push(hindi ? "[उत्तर]" : mixed ? "[jawab]" : "[add response]");
-  const context = info.history.filter((x) => x.m.id !== info.last.id);
-  const reference =
-    info.unsafe || mixed || hindi || style.tone === "Brief"
-      ? ""
-      : context.some((x) => x.tags.includes("Decision"))
-        ? "Could you confirm whether the earlier decision still applies?"
-        : context.some((x) => x.tags.includes("Promise"))
-          ? "Has anything changed since our earlier exchange?"
-          : "";
   return wrapReply(
-    [opening, ...gaps, reference].filter(Boolean).join("\n\n"),
+    [opening, ...gaps].filter(Boolean).join("\n\n"),
     {
       ...style,
       greeting: style.greeting || (hindi ? "नमस्ते" : mixed ? "Namaste" : ""),
@@ -144,4 +124,77 @@ export function safeDraft(
     },
     sender,
   );
+}
+
+// English, Hindi and Hinglish use the same review boundaries.
+const responses = {
+  meeting: [
+    ["For the meeting, my availability is ", "available times and time zone"],
+    ["मीटिंग के लिए मेरा उपलब्ध समय है ", "दिन और समय"],
+    ["Meeting ke liye mera available time hai ", "din aur samay"],
+  ],
+  file: [
+    ["Regarding the requested document, ", "how and when you can share it"],
+    ["दस्तावेज़ के बारे में ", "कब और कैसे साझा कर सकते हैं"],
+    ["Document ke liye ", "kab aur kaise share kar sakte hain"],
+  ],
+  decision: [
+    ["Regarding your request, ", "your decision and any conditions"],
+    ["आपके अनुरोध पर ", "अपना निर्णय और शर्तें लिखें"],
+    ["Aapki request par ", "apna decision aur conditions likhein"],
+  ],
+  amount: [
+    ["Regarding the amount, ", "confirm or correct the figure"],
+    ["राशि के बारे में ", "सही राशि की पुष्टि करें"],
+    ["Amount ke baare mein ", "sahi amount confirm karein"],
+  ],
+  status: [
+    ["The current status is ", "progress, blockers and next step"],
+    ["अभी की स्थिति है ", "प्रगति और अगला कदम"],
+    ["Abhi ka status hai ", "progress aur agla step"],
+  ],
+  feedback: [
+    ["My feedback is ", "specific feedback and suggested changes"],
+    ["मेरा सुझाव है ", "अपनी राय और बदलाव लिखें"],
+    ["Mera suggestion hai ", "feedback aur changes likhein"],
+  ],
+  timing: [
+    ["Regarding the timing, ", "confirm the date or propose an alternative"],
+    ["समय के बारे में ", "तारीख या दूसरा समय सुझाएँ"],
+    ["Timing ke liye ", "date ya doosra time batayein"],
+  ],
+  other: [
+    ["", "your response"],
+    ["", "अपना उत्तर लिखें"],
+    ["", "apna jawab likhein"],
+  ],
+};
+function replyTopic(text: string, tags: string[]): keyof typeof responses {
+  if (injection.test(text)) return "other";
+  if (/\b(approve|approval|authori[sz]e|sign off)\b|मंज़?ूरी|स्वीकृति/i.test(text))
+    return "decision";
+  if (
+    tags.includes("Amount") ||
+    /\b(amount|price|cost|payment|fees?|budget)\b|राशि|भुगतान/i.test(text)
+  )
+    return "amount";
+  if (
+    /\b(meet(?:ing)?|schedule|reschedule|call|availability|available|interview|free slot|milna|milein)\b|मीटिंग|मिल सकते|बैठक|कॉल/i.test(
+      text,
+    )
+  )
+    return "meeting";
+  if (/\b(status|progress|update|updates)\b|प्रगति|स्थिति|अपडेट/i.test(text))
+    return "status";
+  if (/\b(review|feedback|thoughts|opinion)\b|सुझाव|राय/i.test(text))
+    return "feedback";
+  if (
+    /\b(attach(?:ment)?|files?|documents?|report|pdf|slides|proposal|resume|invoice)\b|दस्तावेज़?|फाइल|फ़ाइल|रिपोर्ट/i.test(
+      text,
+    )
+  )
+    return "file";
+  if (tags.includes("Date") || /\b(when|deadline|kab)\b|कब|तारीख/i.test(text))
+    return "timing";
+  return "other";
 }

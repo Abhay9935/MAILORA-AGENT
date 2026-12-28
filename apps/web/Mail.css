@@ -613,3 +613,67 @@
 .mx a.mx-subscription:hover {
   background: var(--raised);
 }
+
+/* Bound email layout to the reader even for fixed-width newsletters. */
+.mx-layout {
+  contain: content;
+  isolation: isolate;
+  overflow: auto;
+  max-width: 100%;
+  background: white;
+  color: #202124;
+  color-scheme: light;
+  font:
+    14px/1.45 Arial,
+    sans-serif;
+  margin: 20px 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
+}
+.mx-layout * {
+  max-width: 100%;
+}
+.mx .mx-layout p {
+  color: inherit;
+  margin: 1em 0;
+}
+.mx-layout :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: bold;
+  margin-block: 0.65em;
+}
+.mx-layout h1 {
+  font-size: 2em;
+}
+.mx-layout h2 {
+  font-size: 1.5em;
+}
+.mx-layout h3 {
+  font-size: 1.17em;
+}
+.mx-layout table {
+  display: table;
+  border-spacing: 2px;
+  border-collapse: separate;
+}
+.mx-layout :is(ul, ol) {
+  padding-inline-start: 2em;
+  margin-block: 1em;
+}
+.mx-layout ul {
+  list-style: disc;
+}
+.mx-layout ol {
+  list-style: decimal;
+}
+.mx-layout a[href] {
+  color: #1557ba;
+  text-decoration: underline;
+}
+.mx-layout pre {
+  white-space: pre-wrap;
+}
+.mx-layout blockquote {
+  border-inline-start: 2px solid #ccc;
+  padding-inline-start: 1em;
+}
