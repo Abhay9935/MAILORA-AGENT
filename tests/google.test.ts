@@ -16,6 +16,7 @@ const env = {
     prepare: () => ({
       bind: () => ({
         all: async () => ({ results: [] }),
+        first: async () => null,
         run: async () => ({ meta: { changes: 1 } }),
       }),
     }),
@@ -71,8 +72,11 @@ it("binds authorization to a one-use, browser-specific PKCE challenge", async ()
         scope: url.searchParams.get("scope"),
       }),
     )
-    .mockResolvedValueOnce(Response.json({ emailAddress: env.OWNER_EMAIL }));
-  expect((await google.request(path, { headers }, env)).status).toBe(302);
+    .mockResolvedValueOnce(Response.json({ emailAddress: env.OWNER_EMAIL }))
+    .mockResolvedValueOnce(Response.json({ messages: [] }));
+  const result = await google.request(path, { headers }, env);
+  expect(result.status).toBe(302);
+  expect(result.headers.get("location")).toBe("/?gmail=connected#Integrations");
   expect((await google.request(path, { headers }, env)).status).toBe(403);
   expect(records.get("google/grant").email).toBe(env.OWNER_EMAIL);
 });
@@ -269,4 +273,114 @@ it("syncs typed Gmail changes once and skips downloads for permanent deletions",
   for (const key of ["a", "b"])
     expect(records.get("messages/" + key).labels).toEqual(["TRASH"]);
   expect(records.get("google/cursor")).toEqual({ history: "6" });
+});
+
+async function authorize(scopes: string[] = [], reconnect = false) {
+  const start = await post("connect", { scopes, reconnect });
+  const url = new URL((await start.json()).url);
+  const cookie = start.headers.get("set-cookie")!.split(";")[0];
+  const path = "/google/callback?state=" + url.searchParams.get("state");
+  return {
+    url,
+    finish: (suffix = "&code=synthetic") =>
+      google.request(path + suffix, { headers: { cookie } }, env),
+  };
+}
+const approved = {
+  access_token: "fixture",
+  refresh_token: "fixture-refresh",
+  expires_in: 3600,
+  scope: "https://www.googleapis.com/auth/gmail.modify",
+};
+it("discards a cancelled callback and keeps the previous mailbox intact", async () => {
+  grant();
+  const previous = records.get("google/grant");
+  const flow = await authorize([], true);
+  expect(
+    (await flow.finish("&error=access_denied")).headers.get("location"),
+  ).toContain("gmail=permissions");
+  expect(records.has("google/state")).toBe(false);
+  expect(records.get("google/grant")).toBe(previous);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it.each([
+  [{ ...approved, scope: "openid email" }, "permissions"],
+  [{ ...approved, refresh_token: undefined }, "offline"],
+] as const)(
+  "requires Gmail permission and offline access before saving a new account",
+  async (token, reason) => {
+    const flow = await authorize();
+    fetcher.mockResolvedValueOnce(Response.json(token));
+    expect((await flow.finish()).headers.get("location")).toContain(
+      "gmail=" + reason,
+    );
+    expect(records.has("google/grant")).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  },
+);
+it("repairs a missing refresh credential and seeds inbox despite denied Calendar access", async () => {
+  grant();
+  records.set("google/cursor", { history: "prior" });
+  expect(
+    (await (await google.request("/google/status", {}, env)).json()).scopes,
+  ).toEqual([]);
+  const flow = await authorize(["calendar"]);
+  expect(flow.url.searchParams.get("prompt")).toBe("consent");
+  for (const data of [
+    approved,
+    { emailAddress: env.OWNER_EMAIL },
+    { messages: [{ id: "older" }] },
+    {
+      internalDate: "2",
+      labelIds: ["INBOX"],
+      payload: { mimeType: "text/plain", body: { data: encode("Sample") } },
+    },
+  ])
+    fetcher.mockResolvedValueOnce(Response.json(data));
+  expect((await flow.finish()).headers.get("location")).toContain(
+    "gmail=partial",
+  );
+  expect(records.get("google/grant").scopes).toEqual(["gmail"]);
+  expect(records.get("google/grant").refresh).toBe(approved.refresh_token);
+  expect(records.get("messages/older").historical).toBe(true);
+  expect(records.get("google/cursor")).toEqual({ history: "prior" });
+  expect(fetcher.mock.calls[2][0]).toContain("labelIds=INBOX&maxResults=5");
+});
+it("keeps a valid grant if the first sync is rate-limited", async () => {
+  const flow = await authorize();
+  fetcher
+    .mockResolvedValueOnce(Response.json(approved))
+    .mockResolvedValueOnce(Response.json({ emailAddress: env.OWNER_EMAIL }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }));
+  expect((await flow.finish()).headers.get("location")).toContain("gmail=sync");
+  expect(records.get("google/grant").scopes).toEqual(["gmail"]);
+  expect(records.get("google/error")).toContain("rate limit");
+  expect(records.has("google/retry")).toBe(true);
+});
+
+it("recovers from a rejected refresh without losing cached mail or reconnecting healthy grants", async () => {
+  grant();
+  Object.assign(records.get("google/grant"), {
+    expires: 0,
+    refresh: "old-refresh",
+  });
+  records.set("messages/prior", { id: "prior" });
+  fetcher.mockResolvedValueOnce(
+    Response.json({ error: "invalid_grant" }, { status: 400 }),
+  );
+  await expect(sync(env, true)).rejects.toThrow("authorization failed");
+  expect(records.get("google/error")).toMatch(/authorization/i);
+  const flow = await authorize();
+  expect(flow.url.searchParams.get("prompt")).toBe("consent");
+  fetcher
+    .mockResolvedValueOnce(Response.json(approved))
+    .mockResolvedValueOnce(Response.json({ emailAddress: env.OWNER_EMAIL }))
+    .mockResolvedValueOnce(Response.json({ messages: [] }));
+  expect((await flow.finish()).headers.get("location")).toContain(
+    "gmail=connected",
+  );
+  expect(records.get("messages/prior")).toEqual({ id: "prior" });
+  expect(records.has("google/error")).toBe(false);
+  expect(records.has("google/retry")).toBe(false);
+  expect(await (await post("connect", {})).json()).toEqual({ connected: true });
 });

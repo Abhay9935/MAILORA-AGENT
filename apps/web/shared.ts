@@ -79,9 +79,21 @@ const changes =
   typeof window !== "undefined" && "BroadcastChannel" in window
     ? new BroadcastChannel("mailora-account")
     : null;
+if (
+  changes &&
+  ["connected", "partial", "sync", "deferred"].includes(
+    new URLSearchParams(location.search).get("gmail") || "",
+  )
+) {
+  changes.postMessage("gmail-updated");
+}
 if (changes)
-  changes.onmessage = () => {
+  changes.onmessage = (event) => {
     if (!workspace) return;
+    if (event.data === "gmail-updated") {
+      void refreshPaths("/google/status", "/google/messages", "/google/labels");
+      return;
+    }
     client.clear();
     sessionStorage.clear();
     eraseOffline();

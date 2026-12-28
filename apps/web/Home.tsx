@@ -199,7 +199,8 @@ function Integrations({ google: g }: { google: any }) {
   const connected = hasGmail(g);
   const reconnect =
     needsGmailConsent(g) ||
-    (!connected && (outcome === "offline" || outcome === "permissions"));
+    outcome === "offline" ||
+    (!connected && outcome === "permissions");
   const request = useMutation({
     onError: async (_, action) => {
       if (action === "sync") await refreshPaths("/google/status");
@@ -311,7 +312,27 @@ function Integrations({ google: g }: { google: any }) {
               </p>
             )}
             {g.error && <p role="alert">{g.error}</p>}
-            {!connected && outcome === "offline" && (
+            {connected && outcome === "partial" && (
+              <p role="status">
+                Gmail is connected. Some optional services were not approved.
+                You can use your inbox without them.
+              </p>
+            )}
+            {connected &&
+              outcome === "sync" &&
+              !request.isSuccess &&
+              !g.error && (
+                <p role="alert">
+                  Gmail is connected, but the first sync failed. Try Sync now.
+                </p>
+              )}
+            {connected && outcome === "deferred" && !request.isSuccess && (
+              <p role="status">
+                Gmail is connected. The daily usage limit has delayed the first
+                sync.
+              </p>
+            )}
+            {outcome === "offline" && (
               <p>
                 Google needs your permission for background sync. Choose
                 Reconnect Gmail once to allow it.

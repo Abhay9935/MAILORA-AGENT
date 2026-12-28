@@ -135,3 +135,22 @@ test("an empty local inbox can fetch older mail directly from Gmail", async ({
   await expect(page.getByLabel("Select Older review request")).toBeVisible();
   expect(searches).toBe(1);
 });
+
+test("consent in another tab refreshes an open disconnected inbox", async ({
+  page,
+  context,
+}) => {
+  const original = await mailbox(page);
+  await page.goto("/#Smart%20Inbox");
+  await expect(page.getByText("Check Gmail access")).toBeVisible();
+  const callback = await context.newPage();
+  const current = await mailbox(callback);
+  original.scopes = current.scopes = ["gmail"];
+  await callback.goto("/?gmail=connected#Integrations");
+  await expect(callback.getByText("Open inbox")).toBeVisible();
+  await page.bringToFront();
+  await expect(
+    page.getByRole("button", { name: "Compose", exact: true }),
+  ).toBeVisible();
+  expect(original.consent).toBeNull();
+});

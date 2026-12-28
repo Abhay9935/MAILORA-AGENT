@@ -112,7 +112,11 @@ export async function readGoogleStatus(env: Env) {
     policyReviewed: env.GOOGLE_POLICY_REVIEWED === "true",
     configured: configured(env),
     email: g?.email,
-    scopes: g?.scopes || [],
+    // An address alone cannot authorize a mailbox or renew an expired token.
+    scopes:
+      g?.refresh && g.email.toLowerCase() === env.OWNER_EMAIL?.toLowerCase()
+        ? g.scopes || []
+        : [],
     error: await get(env, "google", "error"),
     lastSync: await get(env, "google", "lastSync"),
   };
@@ -139,7 +143,7 @@ app.post("/connect", async (c) => {
   const keys = [...new Set(["gmail" as const, ...(requested.scopes || [])])];
   const existing = await grant(env);
   if (
-    existing &&
+    existing?.refresh &&
     !requested.reconnect &&
     existing.email.toLowerCase() === env.OWNER_EMAIL.toLowerCase() &&
     keys.length === existing.scopes.length &&
@@ -215,11 +219,13 @@ app.get("/callback", async (c) => {
     redirect_uri: callback(env),
     code_verifier: challenge.verifier,
   });
-  if (
-    !challenge.keys.every((k: keyof typeof scopes) =>
-      t.scope?.split(" ").includes(scopeUrl(k)),
-    )
-  )
+  // Google lets people decline individual optional permissions. Store only
+  // the intersection and never infer Gmail access from an identity token.
+  const returned = new Set(t.scope?.split(/\s+/));
+  const granted = (challenge.keys as (keyof typeof scopes)[]).filter((key) =>
+    returned.has(scopeUrl(key)),
+  );
+  if (!granted.includes("gmail"))
     return c.redirect("/?gmail=permissions#Integrations");
   if (!t.refresh_token) return c.redirect("/?gmail=offline#Integrations");
   if (env.WORKSPACE) {
@@ -239,12 +245,25 @@ app.get("/callback", async (c) => {
     connection: random(),
     token: t.access_token,
     expires: Date.now() + t.expires_in * 1000,
-    scopes: challenge.keys,
+    scopes: granted,
   });
   await del(env, "google", "error");
   await del(env, "google", "retry");
-  await audit(env, "Google connected", challenge.keys.join(", "));
-  return c.redirect("/#Integrations");
+  await audit(env, "Google connected", granted.join(", "));
+  // Keep authorization even if the initial bounded read fails. The existing
+  // scheduler and manual sync can retry without asking for consent again.
+  try {
+    if ((await usage(env)).defer)
+      return c.redirect("/?gmail=deferred#Integrations");
+    await syncMailbox(env, false, false, true);
+  } catch {
+    return c.redirect("/?gmail=sync#Integrations");
+  }
+  return c.redirect(
+    granted.length < challenge.keys.length
+      ? "/?gmail=partial#Integrations"
+      : "/?gmail=connected#Integrations",
+  );
 });
 app.post("/disconnect", async (c) => {
   const g = await grant(c.env);
@@ -786,7 +805,12 @@ export async function sync(env: Env, manual = false, quick = false) {
   await syncMailbox(env, manual, quick);
 }
 
-async function syncMailbox(env: Env, manual: boolean, quick: boolean) {
+async function syncMailbox(
+  env: Env,
+  manual: boolean,
+  quick: boolean,
+  initialInbox = false,
+) {
   let held = false;
   let nonce = "";
   async function acquire() {
@@ -808,6 +832,7 @@ async function syncMailbox(env: Env, manual: boolean, quick: boolean) {
   const retry = await get(env, "google", "retry");
   if (!manual && retry?.after > Date.now()) return;
   const probe =
+    !initialInbox &&
     !manual &&
     !quick &&
     !retry &&
@@ -853,8 +878,21 @@ async function syncMailbox(env: Env, manual: boolean, quick: boolean) {
       )
         return;
     }
-    if (!quick) await renew(env, g.token).catch(() => {});
-    await pull(env, g.token, snapshot);
+    if (initialInbox) {
+      // Seed only the inbox. Leave the all-mail history checkpoint untouched
+      // so this short read cannot skip messages or trigger automation.
+      const batch = await request(
+        g.token,
+        base + "messages?labelIds=INBOX&maxResults=5",
+      );
+      const ids = (batch.messages || [])
+        .slice(0, 5)
+        .map((m: { id: string }) => m.id);
+      await fetchGroup(env, g.token, ids);
+    } else {
+      if (!quick) await renew(env, g.token).catch(() => {});
+      await pull(env, g.token, snapshot);
+    }
     await put(env, "google", "lastSync", Date.now());
     await del(env, "google", "error");
     await del(env, "google", "retry");

@@ -142,6 +142,7 @@ app.get(path, async (c, next) => {
       const grant = await get(member, "google", "grant");
       if (
         grant?.email?.toLowerCase() === user.email &&
+        grant.refresh &&
         grant.scopes?.includes("gmail") &&
         !/permission|authorization|reconnect/i.test(
           (await get(member, "google", "error")) || "",

@@ -1511,3 +1511,63 @@ it("honors an existing fast check during rollout", async () => {
   expect(await m.env.claimCheck(m.env, now + 1000)).toBe(false);
   expect(await m.env.claimCheck(m.env, now + 30000)).toBe(true);
 });
+
+it("connects two member inboxes independently and persists only their own messages", async () => {
+  const env = database();
+  const users = ["first", "second"];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const subject = url.endsWith("/token")
+      ? new URLSearchParams(String(init.body)).get("code")
+      : new Headers(init.headers).get("Authorization")?.split(" ")[1];
+    if (!subject || !users.includes(subject))
+      throw Error("Unexpected test identity");
+    const email = subject + "@example.org";
+    if (url.endsWith("/token"))
+      return Response.json({
+        access_token: subject,
+        refresh_token: "test-" + subject,
+        expires_in: 3600,
+        scope: "https://www.googleapis.com/auth/gmail.modify",
+      });
+    if (url.endsWith("userinfo"))
+      return Response.json({ email, email_verified: true, sub: subject });
+    if (url.endsWith("profile")) return Response.json({ emailAddress: email });
+    if (url.includes("messages?labelIds=INBOX"))
+      return Response.json({ messages: [{ id: subject }] });
+    if (url.includes("/messages/" + subject + "?"))
+      return Response.json({
+        internalDate: "1",
+        labelIds: ["INBOX"],
+        payload: { mimeType: "text/plain", body: { data: "SGk" } },
+      });
+    throw Error("Unexpected request");
+  });
+  const sessions = await Promise.all(
+    users.map(async (user) => {
+      const email = user + "@example.org";
+      await invite(env, email);
+      const session = "mailos=" + (await signIn(env, email, user));
+      const start = await call(env, "google/connect", session, { scopes: [] });
+      const state = new URL((await start.json()).url).searchParams.get("state");
+      const cookie = start.headers.get("set-cookie")!.split(";")[0];
+      const done = await call(
+        env,
+        "google/callback?state=" + state + "&code=" + user,
+        session + "; " + cookie,
+      );
+      expect(done.headers.get("location")).toBe(
+        "/?gmail=connected#Integrations",
+      );
+      return session;
+    }),
+  );
+  for (const [index, session] of sessions.entries()) {
+    const messages = await (await call(env, "google/messages", session)).json();
+    expect(messages.map((m: { id: string }) => m.id)).toEqual([users[index]]);
+    const status = await (await call(env, "google/status", session)).json();
+    expect(status.scopes).toEqual(["gmail"]);
+    expect(status.email).toBe(users[index] + "@example.org");
+    expect(status.lastSync).toBeGreaterThan(0);
+    expect(status).not.toHaveProperty("refresh");
+  }
+});
