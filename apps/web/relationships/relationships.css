@@ -123,3 +123,55 @@
     max-height: 220px;
   }
 }
+.rel b[data-initials]::before {
+  content: attr(data-initials);
+}
+.rel .rel-map button {
+  width: 44px;
+  min-height: 44px;
+  justify-content: center;
+}
+.rel-map {
+  margin-bottom: 14px;
+}
+.rel .rel-detail .rel-return {
+  display: none;
+}
+@media (max-width: 990px) {
+  .rel-detail {
+    scroll-margin-top: 12px;
+  }
+  .rel .rel-detail .rel-return,
+  .rel .mx-row > a,
+  .rel-detail a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .rel .rel-detail .rel-return {
+    color: var(--accent);
+    padding-left: 0;
+    margin-bottom: 6px;
+  }
+  .rel-list button:focus-visible {
+    outline-offset: -3px;
+  }
+}
+@media (max-width: 380px) {
+  .rel-directory {
+    padding: 12px;
+  }
+}
+
+.rel-map button span {
+  max-width: min(64px, 140%);
+}
+.rel-map b {
+  width: 40px;
+  height: 40px;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+.rel .rel-search {
+  min-width: min(260px, 100%);
+}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { dayPlan, link, signalsFor } from "../attention";
+import { routineNotice, dayPlan, link, signalsFor } from "../attention";
 import { api, useData, refreshPaths } from "./shared";
 import type { Item } from "../api/enginePolicy";
 import type { Source } from "../decision";
@@ -26,6 +26,7 @@ export default function DayPlan({ items }: { items: Item[] }) {
         return (
           m.labels.includes("INBOX") &&
           !m.labels.includes("SENT") &&
+          !routineNotice(m) &&
           !signalsFor(m).bulk &&
           signalsFor(m).ask
         );
@@ -53,6 +54,7 @@ export default function DayPlan({ items }: { items: Item[] }) {
   const promises = mail.filter(
     (m) =>
       !m.labels.some((k) => ["DRAFT", "SPAM", "TRASH"].includes(k)) &&
+      !routineNotice(m) &&
       signalsFor(m).promise &&
       !signalsFor(m).bulk &&
       !items.some(
@@ -61,18 +63,25 @@ export default function DayPlan({ items }: { items: Item[] }) {
   );
   return (
     <div className="grid gap-2 break-words">
-      <h3>Suggested focus · local rules</h3>
-      <small>
-        Up to 150 recent messages and 200 work items. Check relative dates
-        against the original. A question may already be resolved.
-      </small>
+      <h3>Suggested focus</h3>
+
       {away.error && <p>Automation history unavailable. Check Integrations.</p>}
       {!top.length && <p>Nothing urgent found in these messages and tasks.</p>}
       {top.map((x) => (
-        <a key={x.href} href={x.href}>
-          {x.title || "Open source"} · {x.why}
+        <a className="focus-card" key={x.href} href={x.href}>
+          <span className="focus-tag">{x.badge}</span>
+          <span className="focus-copy">
+            <strong>{x.title || "Open source"}</strong>
+            <small>{x.detail}</small>
+          </span>
+          <span aria-hidden="true">→</span>
         </a>
       ))}
+      <details>
+        <summary>How suggestions work</summary>Local rules check up to 150
+        recent messages and 200 work items. Check dates and requests against the
+        original. A question may already be resolved.
+      </details>
       {replies.length > 0 && (
         <details>
           <summary>Possible replies owed ({replies.length})</summary>

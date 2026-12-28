@@ -138,6 +138,10 @@ export default function Cover({
                 <input
                   id="password"
                   required
+                  aria-invalid={!!errors.password}
+                  aria-describedby={
+                    errors.password ? "password-error" : undefined
+                  }
                   autoComplete="current-password"
                   placeholder="Enter your password"
                   type={visible ? "text" : "password"}
@@ -146,12 +150,17 @@ export default function Cover({
                 <button
                   type="button"
                   aria-label="Toggle password visibility"
+                  aria-pressed={visible}
                   onClick={() => toggle(!visible)}
                 >
                   {visible ? <EyeOff /> : <Eye />}
                 </button>
               </div>
-              {errors.password && <p role="alert">{errors.password.message}</p>}
+              {errors.password && (
+                <p role="alert" id="password-error">
+                  {errors.password.message}
+                </p>
+              )}
               <button disabled={isSubmitting} className="btn primary">
                 Unlock workspace <ArrowRight />
               </button>

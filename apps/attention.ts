@@ -54,19 +54,42 @@ export function signalsFor(m: Mail) {
   if (m.labels.includes("IMPORTANT")) reasons.push("Marked important in Gmail");
   if (m.labels.includes("STARRED")) reasons.push("Starred");
   if (bulk) reasons.unshift("Bulk / newsletter");
+  const quiet = routineNotice(m);
   const value = {
-    reasons,
+    reasons: quiet ? [] : reasons,
     ask,
     promise,
     bulk,
     date,
-    weight: risk ? 100 : bulk ? -10 : reasons.length,
+    weight: quiet ? -10 : risk ? 100 : bulk ? -10 : reasons.length,
   };
   cache.set(m, value);
   return value;
 }
 export const link = (id: string) =>
   "#Smart%20Inbox?message=" + encodeURIComponent(id);
+export function routineNotice(m: Mail) {
+  if (
+    m.labels.includes("STARRED") ||
+    injection.test(m.body || "") ||
+    injection.test(m.subject)
+  )
+    return false;
+  const text = m.subject + "\n" + currentText((m.body || "").slice(0, 2000));
+  if (
+    /security alert|suspicious activity|account compromised|reset your password|new sign.in|unusual activity|password reset|unauthori[sz]ed|action required|payment due|invoice due|deadline today|verification code/i.test(
+      text,
+    )
+  )
+    return false;
+  return (
+    /you shared some .*account data with|you used sign in with google|we found \d+ opportunities for you/i.test(
+      text,
+    ) ||
+    (/^(?:.*<)?(?:no[._-]?reply|notifications?)@/i.test(m.from) &&
+      /confirmation|digest|newsletter|receipt/i.test(m.subject))
+  );
+}
 export function dayPlan(
   mail: Mail[],
   tasks: Item[],
@@ -81,7 +104,8 @@ export function dayPlan(
   }
   const focus: Array<{
     title: string;
-    why: string;
+    badge: string;
+    detail: string;
     href: string;
     weight: number;
   }> = [];
@@ -89,7 +113,8 @@ export function dayPlan(
     if (s.at >= now - 86400000 && s.reason.startsWith("Stopped"))
       focus.push({
         title: s.subject,
-        why: s.reason,
+        badge: "Automation stopped",
+        detail: s.reason,
         href: link(s.source),
         weight: 150,
       });
@@ -101,7 +126,13 @@ export function dayPlan(
     ) {
       focus.push({
         title: t.title,
-        why:
+        badge:
+          t.due && t.due < now
+            ? "Overdue"
+            : t.due && t.due <= now + 86400000
+              ? "Due soon"
+              : "Follow up",
+        detail:
           (t.replyThread ? "Awaiting reply · " : "") +
           (t.due ? new Date(t.due).toLocaleString() : "Check task"),
         href: t.source
@@ -113,14 +144,19 @@ export function dayPlan(
   for (const m of current.values()) {
     if (!m.labels.includes("INBOX") || m.labels.includes("SENT")) continue;
     const sig = signalsFor(m);
-    if (sig.weight < 1 || (sig.bulk && sig.weight < 100)) continue;
+    if (routineNotice(m) || sig.weight < 1 || (sig.bulk && sig.weight < 100))
+      continue;
+    const alert =
+        /security alert|suspicious activity|action required|payment due|invoice due/i.test(
+          m.subject,
+        ),
+      reply = sig.ask && !sig.bulk;
     focus.push({
       title: m.subject,
-      why:
-        sig.reasons.join(" · ") +
-        (sig.date ? " · " + sig.date.slice(0, 130) : ""),
+      badge: alert ? "Alert" : reply ? "Reply requested" : "Review",
+      detail: m.from,
       href: link(m.id),
-      weight: sig.weight,
+      weight: alert ? 110 : reply ? 105 : sig.weight,
     });
   }
   const seen = new Set<string>();

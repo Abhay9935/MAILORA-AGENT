@@ -4,9 +4,10 @@ import type { EngineSnapshot } from "../api/enginePolicy";
 import "./WorkHistory.css";
 import { report, csv, dayKey } from "./reports/report";
 
-export function Source({ id }: { id?: string }) {
+export function Source({ id, context }: { id?: string; context: string }) {
   return id ? (
     <a
+      aria-label={"Source email for " + context}
       className="wk-source"
       href={"#Smart%20Inbox?message=" + encodeURIComponent(id)}
     >
@@ -287,7 +288,10 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
                   <span className="wk-status">{label(e.result)}</span>
                 </div>
                 <p>{e.reason}</p>
-                <Source id={e.source} />
+                <Source
+                  context={[e.agent, label(e.action), when(e.at)].join(" · ")}
+                  id={e.source}
+                />
               </div>
               <time dateTime={new Date(e.at).toISOString()}>{when(e.at)}</time>
             </li>

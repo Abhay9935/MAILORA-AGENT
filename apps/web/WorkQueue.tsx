@@ -387,7 +387,7 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
                   · {when(due)}
                 </time>
               )}
-              <Source id={source} />
+              <Source context={title} id={source} />
             </div>
             <h2>
               {kind === "rule" ? "Subject contains “" + title + "”" : title}
@@ -409,7 +409,11 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
               )
             )}
             {!terminal.has(state) && (
-              <fieldset disabled={busy} className="wk-tools">
+              <fieldset
+                aria-label={"Actions for " + title}
+                disabled={busy}
+                className="wk-tools"
+              >
                 {review && (
                   <>
                     <button

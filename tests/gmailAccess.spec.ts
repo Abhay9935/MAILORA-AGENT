@@ -154,3 +154,20 @@ test("consent in another tab refreshes an open disconnected inbox", async ({
   ).toBeVisible();
   expect(original.consent).toBeNull();
 });
+
+test("Smart Inbox starts recovery only on request and keeps existing optional grants", async ({
+  page,
+}) => {
+  const state = await mailbox(page);
+  state.scopes = ["contacts"];
+  await page.goto("/#Smart%20Inbox");
+  const action = page.getByRole("button", { name: "Reconnect Gmail" });
+  await expect(action).toBeVisible();
+  expect(state.consent).toBeNull();
+  await action.click();
+  await expect
+    .poll(() => state.consent)
+    .toEqual({ scopes: ["contacts"], reconnect: true });
+  await expect(page.getByText(/Gmail connection did not start/)).toBeVisible();
+  expect(state.messages).toBe(0);
+});

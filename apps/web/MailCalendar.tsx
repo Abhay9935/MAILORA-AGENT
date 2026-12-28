@@ -55,8 +55,8 @@ export function Calendar() {
     });
   }
   return (
-    <section className="mx card">
-      <div className="mx-row">
+    <section className="mx card mx-calendar">
+      <div className="mx-row mx-calendar-tools">
         <button
           aria-label="Previous"
           onClick={() => setDate(iso(startDay - day))}
@@ -72,7 +72,9 @@ export function Calendar() {
         <button aria-label="Next" onClick={() => setDate(iso(endDay))}>
           <ChevronRight />
         </button>
-        <button onClick={() => setDate(today)}>Today</button>
+        <button className="mx-today-button" onClick={() => setDate(today)}>
+          Today
+        </button>
         <select
           aria-label="View"
           value={view}
@@ -112,7 +114,7 @@ export function Calendar() {
               }
             }}
           >
-            Export {data.length} events (.ics)
+            Export {data.length} {data.length === 1 ? "event" : "events"} (.ics)
           </button>
           <small>
             Loaded events only. Titles and dates are saved on this device. No
@@ -126,7 +128,7 @@ export function Calendar() {
         </div>
       ) : null}
       {error && <p role="alert">{error.message}</p>}
-      {isFetching && <p>Updating calendar…</p>}
+      {isFetching && <p role="status">Updating calendar…</p>}
       {data && (
         <div className={"mx-grid mx-" + view}>
           {Array.from({ length: (endDay - startDay) / day }, (_, index) => {
@@ -140,6 +142,7 @@ export function Calendar() {
             return (
               <div key={key} className={today === key ? "mx-today" : ""}>
                 <button onClick={() => add(stamp)} title="Schedule event">
+                  <span className="sr-only">Schedule event on </span>
                   {new Date(stamp).toLocaleDateString(undefined, {
                     timeZone: "UTC",
                     weekday: "short",

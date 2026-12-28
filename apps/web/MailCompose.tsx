@@ -162,6 +162,22 @@ export function Compose({
     const timer = setTimeout(() => void save(), 2400);
     return () => clearTimeout(timer);
   }, [draft, busy, files, saving]);
+  function field(k: "to" | "cc" | "bcc" | "subject") {
+    return (
+      <label key={k}>
+        {k === "subject" ? "Subject" : k.toUpperCase()}
+        <input
+          value={draft[k]}
+          maxLength={k === "subject" ? 180 : 900}
+          required={k === "to"}
+          type={k === "subject" ? "text" : "email"}
+          multiple
+          list={k === "subject" ? undefined : "recipients"}
+          onChange={(e) => set({ ...draft, [k]: e.target.value })}
+        />
+      </label>
+    );
+  }
   return (
     <Panel
       title="Compose message"
@@ -286,20 +302,15 @@ export function Compose({
             ))}
           </ul>
         )}
-        {(["to", "cc", "bcc", "subject"] as const).map((k) => (
-          <label key={k}>
-            {k === "subject" ? "Subject" : k.toUpperCase()}
-            <input
-              value={draft[k]}
-              maxLength={k === "subject" ? 180 : 900}
-              required={k === "to"}
-              type={k === "subject" ? "text" : "email"}
-              multiple
-              list={k === "subject" ? undefined : "recipients"}
-              onChange={(e) => set({ ...draft, [k]: e.target.value })}
-            />
-          </label>
-        ))}
+        {field("to")}
+        <details className="mx-copies" open={!!(initial.cc || initial.bcc)}>
+          <summary>
+            Cc and Bcc{draft.cc || draft.bcc ? " · recipients added" : ""}
+          </summary>
+          {field("cc")}
+          {field("bcc")}
+        </details>
+        {field("subject")}
         {draft.html !== undefined ? (
           <FormattedEditor
             html={draft.html}
@@ -496,7 +507,7 @@ export function Compose({
             follow-up for you.
           </small>
         )}
-        <small>
+        <small role="status">
           {status || "Autosaves to Gmail with a recipient and text."}
         </small>
         {(when || !!Number(delay)) && (

@@ -177,7 +177,10 @@ app.post("/connect", async (c) => {
     scope:
       (env.WORKSPACE ? "openid email " : "") + keys.map(scopeUrl).join(" "),
     login_hint: env.OWNER_EMAIL,
-    ...(requested.reconnect || existing ? { prompt: "consent" } : {}),
+    // An earlier grant at Google can outlive the local refresh credential.
+    // Only explicit connection actions reach this exchange. Valid grants
+    // return above, and ordinary sign-in uses a separate identity flow.
+    prompt: "consent",
     access_type: "offline",
     state,
     code_challenge_method: "S256",

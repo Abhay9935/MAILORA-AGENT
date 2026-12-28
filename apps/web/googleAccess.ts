@@ -1,4 +1,6 @@
 export type GoogleStatus = {
+  configured?: boolean;
+  policyReviewed?: boolean;
   email?: string;
   scopes: string[];
   error?: string;

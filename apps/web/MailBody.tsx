@@ -1,14 +1,15 @@
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
 import { useState, memo } from "react";
-import { readable } from "../mailText";
+import { ExternalLink, Square, SquareCheck } from "lucide-react";
+import { formattedText } from "../mailText";
 
 export default memo(function MailBody({ body }: { body: string }) {
   const [original, toggle] = useState(false);
-  const clean = readable(body);
+  const clean = formattedText(body);
   return (
     <>
-      <div className="mx-body">
+      <div className={original ? "mx-body" : "mx-body mx-prose"}>
         {original ? (
           body
         ) : (
@@ -43,11 +44,34 @@ export default memo(function MailBody({ body }: { body: string }) {
                     {label === children && raw !== url.hostname
                       ? " (" + url.hostname + ")"
                       : ""}{" "}
-                    ↗
+                    <ExternalLink
+                      aria-hidden="true"
+                      size={14}
+                      className="inline-block align-text-bottom"
+                    />
                   </a>
                 );
               },
-              input: ({ checked }) => <span>{checked ? "☑ " : "☐ "}</span>,
+              input: ({ checked }) => (
+                <>
+                  {checked ? (
+                    <SquareCheck
+                      className="inline-block"
+                      size={16}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Square
+                      className="inline-block"
+                      size={16}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="sr-only">
+                    {checked ? "Checked" : "Unchecked"}
+                  </span>{" "}
+                </>
+              ),
             }}
           >
             {clean || "No readable text."}

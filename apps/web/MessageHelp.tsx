@@ -1,3 +1,4 @@
+import { routineNotice } from "../attention";
 import { safeDraft, plan, type ToneProfile } from "../draftChecks";
 import { addresses } from "./MailUtils";
 import { Proof, Decision } from "./Decision";
@@ -155,7 +156,7 @@ export default function MessageHelp({
           Follow up
         </button>
       </div>
-      <Negotiation draft={draft} />
+      {!routineNotice(current) && <Negotiation draft={draft} />}
       {task !== "" && (
         <div className="card grid gap-2">
           <input

@@ -188,7 +188,8 @@ it("signs in with identity only, then connects an explicitly approved mailbox", 
   sub = "123";
   const connect = await call(env, "google/connect", session, { scopes: [] });
   const params = new URL((await connect.json()).url).searchParams;
-  expect(params.has("prompt")).toBe(false);
+  expect(params.get("prompt")).toBe("consent");
+  expect(params.get("access_type")).toBe("offline");
   const state = params.get("state");
   const oauth = connect.headers.get("set-cookie")!.split(";")[0];
   const done = await call(
