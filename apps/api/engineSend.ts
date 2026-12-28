@@ -61,8 +61,19 @@ async function deliver(env: Env, id: string) {
   let reminder: D1PreparedStatement[] = [];
   try {
     const mail = await get(env, "outbox", id);
-    if ((await get(env, "settings", "main"))?.paused) state = "cancelled";
-    else if (
+    if ((await get(env, "settings", "main"))?.paused) {
+      if (id.startsWith("send-away-")) state = "cancelled";
+      else {
+        // No request has been issued. A global pause holds explicitly queued
+        // mail; do not silently lose it or mark it as an ambiguous delivery.
+        await env.DB.prepare(
+          "UPDATE engine_jobs SET state='queued',attempts=attempts-1,lease=0,updated=? WHERE id=? AND owner=? AND state='sending'",
+        )
+          .bind(Date.now(), id, owner(env))
+          .run();
+        return;
+      }
+    } else if (
       mail &&
       id.startsWith("send-away-") &&
       !(await permitted(env, id, mail))

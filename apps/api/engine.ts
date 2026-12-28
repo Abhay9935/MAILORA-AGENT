@@ -110,10 +110,16 @@ async function record(
   env: Env,
   event: Event,
   id: string = crypto.randomUUID(),
+  claim?: { owner: string; attempts: number },
 ) {
-  return env.DB.prepare(
-    "INSERT OR IGNORE INTO records(bucket,id,value,at) VALUES('events',?,?,?)",
-  ).bind(id, await seal(env, "events", id, event), event.at);
+  const value = await seal(env, "events", id, event);
+  return claim
+    ? env.DB.prepare(
+        "INSERT OR IGNORE INTO records(bucket,id,value,at) SELECT 'events',?,?,? WHERE EXISTS (SELECT 1 FROM engine_jobs WHERE id=? AND owner=? AND state='running' AND attempts=?)",
+      ).bind(id, value, event.at, id, claim.owner, claim.attempts)
+    : env.DB.prepare(
+        "INSERT OR IGNORE INTO records(bucket,id,value,at) VALUES('events',?,?,?)",
+      ).bind(id, value, event.at);
 }
 
 async function save(env: Env, item: Item, action: string, previous?: string) {
@@ -403,11 +409,25 @@ export async function tick(env: Env) {
   )
     .bind(now + 120000, now, owner, now, now)
     .all<{ id: string; attempts: number }>();
-  for (const { id, attempts } of jobs.results) {
+  for (const [index, { id, attempts }] of jobs.results.entries()) {
     try {
       const message = await get(env, "messages", id.slice(5));
       const settings = await get(env, "settings", "main");
-      if (settings?.paused) break;
+      if (settings?.paused) {
+        // Claimed work has not started. A pause is not a processing failure:
+        // return this and the rest of the batch without spending retry budget.
+        // The attempt guard keeps a stale worker from releasing a newer lease.
+        await env.DB.batch(
+          jobs.results
+            .slice(index)
+            .map((job) =>
+              env.DB.prepare(
+                "UPDATE engine_jobs SET state='queued',attempts=attempts-1,lease=0,updated=? WHERE id=? AND owner=? AND state='running' AND attempts=?",
+              ).bind(Date.now(), job.id, owner, job.attempts),
+            ),
+        );
+        break;
+      }
       const statements: D1PreparedStatement[] = [];
       if (
         message &&
@@ -422,8 +442,15 @@ export async function tick(env: Env) {
         if (item)
           statements.push(
             env.DB.prepare(
-              "INSERT OR IGNORE INTO records(bucket,id,value,at) VALUES('items',?,?,?)",
-            ).bind(item.id, await seal(env, "items", item.id, item), now),
+              "INSERT OR IGNORE INTO records(bucket,id,value,at) SELECT 'items',?,?,? WHERE EXISTS (SELECT 1 FROM engine_jobs WHERE id=? AND owner=? AND state='running' AND attempts=?)",
+            ).bind(
+              item.id,
+              await seal(env, "items", item.id, item),
+              now,
+              id,
+              owner,
+              attempts,
+            ),
           );
         statements.push(
           await record(
@@ -442,20 +469,21 @@ export async function tick(env: Env) {
                 (decision.rule ? " • rule " + decision.rule : ""),
             },
             id,
+            { owner, attempts },
           ),
         );
       }
       statements.push(
         env.DB.prepare(
-          "UPDATE engine_jobs SET state='done',updated=?,error=NULL WHERE id=? AND attempts=?",
-        ).bind(Date.now(), id, attempts),
+          "UPDATE engine_jobs SET state='done',updated=?,error=NULL WHERE id=? AND owner=? AND state='running' AND attempts=?",
+        ).bind(Date.now(), id, owner, attempts),
       );
       await env.DB.batch(statements);
     } catch {
       await env.DB.prepare(
-        "UPDATE engine_jobs SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'queued' END,error='Processing failed',updated=?,due=? WHERE id=? AND attempts=?",
+        "UPDATE engine_jobs SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'queued' END,error='Processing failed',updated=?,due=? WHERE id=? AND owner=? AND state='running' AND attempts=?",
       )
-        .bind(now, now + 60000 * 2 ** attempts, id, attempts)
+        .bind(now, now + 60000 * 2 ** attempts, id, owner, attempts)
         .run();
     }
   }

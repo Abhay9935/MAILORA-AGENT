@@ -471,7 +471,8 @@ export async function send(
   );
   return { id, threadId };
 }
-// Fetch only IDs, labels and timestamps. Missing history cannot establish no reply.
+// Fetch only IDs, labels, timestamps and the Auto-Submitted header.
+// Missing history cannot establish no reply.
 export async function checkReply(env: Env, thread: string, source: string) {
   const g = await auth(env);
   const result = await request(
@@ -479,13 +480,17 @@ export async function checkReply(env: Env, thread: string, source: string) {
     base +
       "threads/" +
       id.parse(thread) +
-      "?format=minimal&fields=messages(id,labelIds,internalDate)",
+      "?format=metadata&metadataHeaders=Auto-Submitted&fields=messages(id,labelIds,internalDate,payload(headers))",
     undefined,
     "GET",
     true,
   );
-  const rows: { id: string; labelIds: string[]; internalDate: string }[] =
-    result?.messages || [];
+  const rows: {
+    id: string;
+    labelIds: string[];
+    internalDate: string;
+    payload?: Part;
+  }[] = result?.messages || [];
   const anchor = rows.findIndex((m) => m.id === source);
   if (anchor < 0) return "unknown";
   return rows.slice(anchor + 1).some((m) =>
@@ -494,6 +499,9 @@ export async function checkReply(env: Env, thread: string, source: string) {
       labels: m.labelIds,
       date: Number(m.internalDate),
       threadId: thread,
+      autoSubmitted: m.payload
+        ? header(m.payload, "Auto-Submitted")
+        : undefined,
     }),
   )
     ? "answered"
@@ -592,6 +600,7 @@ async function download(
     to: header(p, "To"),
     cc: header(p, "Cc"),
     replyTo: header(p, "Reply-To"),
+    autoSubmitted: header(p, "Auto-Submitted"),
     unsubscribe: unsubscribeAddress(p),
     direct: historical ? undefined : directSender(p, env.OWNER_EMAIL),
     ...readBody(p),

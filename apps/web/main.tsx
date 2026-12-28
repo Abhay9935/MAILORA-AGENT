@@ -202,6 +202,14 @@ function Shell() {
     mutationFn: () => api("/settings", { paused: !paused }),
     onSuccess: () => refreshPaths("/settings", "/engine"),
   });
+  const logout = useMutation({
+    mutationFn: () => api("/logout", {}),
+    onSuccess: () => {
+      sessionStorage.clear();
+      location.replace("/");
+      location.reload();
+    },
+  });
   function command() {
     search("");
     palette.current?.showModal();
@@ -265,14 +273,15 @@ function Shell() {
           </button>
         )}
       </div>
-      <small className="px-3 break-all">
+      <small className="workspace-account">
         {session.data?.email ? (
           <a
             onClick={() => show(false)}
             href="#Integrations"
             title="Manage Gmail accounts"
           >
-            {session.data.email} · Accounts
+            <span className="account-email">{session.data.email}</span>
+            <span className="account-action">Manage accounts</span>
           </a>
         ) : (
           "Administrator"
@@ -289,21 +298,30 @@ function Shell() {
           </details>
         ))}
       </nav>
-      <button
-        onClick={async () => {
-          await api("/logout", {});
-          sessionStorage.clear();
-          location.replace("/");
-          location.reload();
-        }}
-      >
+      {logout.error && (
+        <p role="alert" className="logout-error">
+          {logout.error.message}
+        </p>
+      )}
+      <button disabled={logout.isPending} onClick={() => logout.mutate()}>
         <LogOut size={17} />
-        Sign out
+        {logout.isPending ? "Signing out…" : "Sign out"}
       </button>
     </aside>
   );
   return (
     <div className={fold ? "shell fold" : "shell"}>
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          heading.current?.focus();
+          heading.current?.scrollIntoView({ block: "start" });
+        }}
+      >
+        Skip to main content
+      </a>
       {mobile ? (
         <dialog
           className="drawer"
@@ -380,7 +398,7 @@ function Shell() {
             {paused ? "Resume" : "Pause"} <span>agents</span>
           </button>
         </header>
-        <main className="content">
+        <main className="content" id="main-content">
           <h1 ref={heading} tabIndex={-1}>
             {page}
           </h1>
@@ -475,7 +493,22 @@ function App() {
   const session = useData("/session");
   if (session.error)
     return (
-      <p role="alert">Cannot reach Mailora. Check the Worker and reload.</p>
+      <main className="session-error">
+        <section className="card">
+          <Brand />
+          <h1>Unable to open Mailora</h1>
+          <p role="alert">
+            Cannot reach Mailora. Check your connection and try again.
+          </p>
+          <button
+            className="btn primary"
+            disabled={session.isFetching}
+            onClick={() => void session.refetch()}
+          >
+            {session.isFetching ? "Retrying…" : "Try again"}
+          </button>
+        </section>
+      </main>
     );
   if (!session.data)
     return (

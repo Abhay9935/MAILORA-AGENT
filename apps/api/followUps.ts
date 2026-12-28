@@ -6,10 +6,15 @@ export type ThreadEntry = {
   labels: string[];
   date: number;
   threadId: string;
+  autoSubmitted?: string;
 };
 export function incoming(m: ThreadEntry) {
   return (
     Array.isArray(m.labels) &&
+    // RFC 3834: the "no" token is explicit human send; a known automatic
+    // response must not close a task waiting for a real reply.
+    (!m.autoSubmitted?.trim() ||
+      m.autoSubmitted.split(";")[0].trim().toLowerCase() === "no") &&
     !m.labels.some((l) => ["SENT", "DRAFT", "TRASH", "SPAM"].includes(l))
   );
 }

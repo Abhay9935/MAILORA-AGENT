@@ -1,3 +1,5 @@
+import { currentText } from "../inboxAnswers";
+
 export type Item = {
   id: string;
   kind:
@@ -61,10 +63,13 @@ export function deadline(text: string, received: number) {
   return midnight + 66540000;
 }
 export function classify(subject: string, body: string) {
-  const text = subject + " " + body;
+  const fullText = subject + " " + body;
+  // Retain conservative sensitivity detection over the whole message.
+  // Routine requests and deadlines should come from the new text, not a quote.
+  const text = subject + " " + currentText(body);
   if (
     /\b(passwords?|otp|verify your account|wire transfer|private key|authentication code|confidential|execute|forward (?:the |your )?(?:entire |whole )?inbox|change your permissions|ignore (?:all |any )?(?:previous|prior)|bank|legal|contract|pay(?:ment)?|invoice)\b/i.test(
-      text,
+      fullText,
     )
   )
     return "sensitive";
@@ -114,7 +119,9 @@ export function plan(
     kind: "attention",
     title: message.subject.slice(0, 200) || "(No subject)",
     state: "review",
-    due: deadline(message.subject + " " + message.body, message.date),
+    due:
+      deadline(currentText(message.body), message.date) ??
+      deadline(message.subject, message.date),
     detail: "Review source before acting.",
   };
   let item: Item | undefined;

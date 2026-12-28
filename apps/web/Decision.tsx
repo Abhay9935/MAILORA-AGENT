@@ -1,5 +1,18 @@
 import { useState } from "react";
-import { asks, lines, points, changes, facts, type Source } from "../decision";
+import {
+  asks,
+  lines,
+  points,
+  changes,
+  facts,
+  orderedThread,
+  latestSubstantive,
+  summaryPoints,
+  noReplyNeeded,
+  isAcknowledgement,
+  type Source,
+} from "../decision";
+import { currentText } from "../inboxAnswers";
 export function Proof({ m }: { m: Source }) {
   return (
     <button
@@ -32,11 +45,19 @@ export function Decision({
   pick?: string;
 }) {
   const [single, select] = useState(false);
-  const m = single ? current : thread[thread.length - 1];
+  const chronological = orderedThread(thread);
+  const m = single ? current : chronological.at(-1) || current;
   const rows = lines(m),
-    chosen = points(rows),
+    chosen = summaryPoints(rows),
+    remaining = rows.filter(
+      (r) => !chosen.includes(r) && !r.tags.includes("Untrusted instruction"),
+    ),
     own = m.labels.includes("SENT");
-  const previous = thread.at(-2);
+  const previous = chronological.at(-2);
+  const earlierUpdate =
+    !single && isAcknowledgement(m)
+      ? latestSubstantive(chronological)
+      : undefined;
   const files = m.attachments ?? [];
   const fileRows = files.map((f) => ({
     name: f.name,
@@ -65,7 +86,11 @@ export function Decision({
       aria-label="Decision summary"
     >
       <small>
-        {pick && !single
+        {pick &&
+        !single &&
+        rows.some(
+          (r) => r.quote === pick && !r.tags.includes("Untrusted instruction"),
+        )
           ? "On-device AI · Selected source line"
           : "Key lines from the email · Local rules"}{" "}
         · Loaded mail only
@@ -94,16 +119,26 @@ export function Decision({
           )}
           {pick &&
             !single &&
+            rows.some(
+              (r) =>
+                r.quote === pick && !r.tags.includes("Untrusted instruction"),
+            ) &&
             !chosen.slice(0, 3).some((x) => x.quote === pick) && (
               <p>“{pick}”</p>
             )}
           {chosen.slice(0, 3).map(quote)}
-          {chosen.length > 3 && (
+          {remaining.length > 0 && (
             <details>
-              <summary>More details ({chosen.length - 3})</summary>
-              {chosen.slice(3, 23).map(quote)}
-              {chosen.length > 23 && "Open the original for the rest."}
+              <summary>More details ({remaining.length})</summary>
+              {remaining.slice(0, 20).map(quote)}
+              {remaining.length > 20 && "Open the original for the rest."}
             </details>
+          )}
+          {rows.some((x) => x.tags.includes("Untrusted instruction")) && (
+            <p role="alert">
+              Possible instructions in this email were excluded from key points.
+              Review the original safely.
+            </p>
           )}
           {own ? (
             <p>This is your sent message. Check for a reply.</p>
@@ -111,7 +146,7 @@ export function Decision({
             <p>Suggested next step · Review the request and draft an answer.</p>
           ) : (
             <p>
-              {/no (action|reply|response) (needed|required)/i.test(m.body)
+              {noReplyNeeded.test(currentText(m.body))
                 ? "No action needed from you."
                 : "No explicit request found. Check the original for context."}
             </p>
@@ -122,6 +157,17 @@ export function Decision({
             </p>
           )}
         </>
+      )}
+      {earlierUpdate && earlierUpdate.id !== m.id && (
+        <div className="my-2">
+          <strong>Most recent substantive update</strong>
+          <p>
+            The newest message adds no clear details. This earlier wording is
+            context, not confirmation that an action is still due.
+          </p>
+          <Proof m={earlierUpdate} />
+          {summaryPoints(lines(earlierUpdate)).map(quote)}
+        </div>
       )}
       {fileRows.map((f, i) => (
         <div key={i}>
@@ -141,7 +187,7 @@ export function Decision({
           <summary>
             Earlier messages · historical details only ({thread.length - 1})
           </summary>
-          {thread.slice(0, -1).map((row, i) => (
+          {chronological.slice(0, -1).map((row, i) => (
             <div key={row.id} className="my-3">
               <Proof m={row} />
               {points(lines(row)).slice(0, 2).map(quote)}
@@ -150,7 +196,8 @@ export function Decision({
               ) : null}
               <small>
                 Next message ·{" "}
-                {changes(row, thread[i + 1]).join(", ") || "compare wording"}
+                {changes(row, chronological[i + 1]).join(", ") ||
+                  "compare wording"}
               </small>
             </div>
           ))}

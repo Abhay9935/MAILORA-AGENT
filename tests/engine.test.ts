@@ -10,13 +10,16 @@ import {
   flushOutbox,
   outbox,
 } from "../apps/api/engineSend";
-import { put, list, type Env } from "../apps/api/shared";
+import { put, list, seal, type Env } from "../apps/api/shared";
 import { send, checkReply } from "../apps/api/google";
 
 vi.mock("../apps/api/google", () => ({ send: vi.fn(), checkReply: vi.fn() }));
 
 // Exercise real migration SQL and crypto with a SQLite adapter for the D1 subset used.
-function setup() {
+function setup(
+  afterClaim?: (db: DatabaseSync) => void,
+  afterSendClaim?: (db: DatabaseSync) => void,
+) {
   const db = new DatabaseSync(":memory:");
   for (const name of ["0001_core", "0002_engine"])
     db.exec(readFileSync("database/migrations/" + name + ".sql", "utf8"));
@@ -32,10 +35,16 @@ function setup() {
         return s.get(...args)?.[key];
       },
       run() {
-        return { meta: s.run(...args) };
+        const meta = s.run(...args);
+        if (sql.includes("SET state='sending'") && meta.changes)
+          afterSendClaim?.(db);
+        return { meta };
       },
       all() {
-        return { results: s.all(...args) };
+        const results = s.all(...args);
+        if (sql.includes("RETURNING id,attempts") && results.length)
+          afterClaim?.(db);
+        return { results };
       },
     };
   }
@@ -98,6 +107,37 @@ it("infers date candidates, protects sensitive and malicious content", () => {
     }),
   ).toThrow();
 });
+it("takes a deadline from new content before the old subject or quoted history", () => {
+  const revised = {
+    ...msg,
+    subject: "Assignment deadline 2026-01-02",
+    body: "Please submit by 2026-01-05.\nOn Thursday Sam wrote:\n> Due 2026-01-02",
+  };
+  expect(plan(revised, [], "Assisted").item?.due).toBe(
+    Date.parse("2026-01-05T23:59:00+05:30"),
+  );
+  expect(
+    plan(
+      {
+        ...msg,
+        subject: "Re: update",
+        body: "Thanks!\nOn Thursday Sam wrote:\n> Please submit by 2026-01-02",
+      },
+      [],
+      "Autonomous",
+    ).item,
+  ).toBeUndefined();
+  expect(
+    plan(
+      {
+        ...msg,
+        body: "Please confirm\n> wire transfer 2026-01-02",
+      },
+      [],
+      "Autonomous",
+    ).item?.state,
+  ).toBe("review");
+});
 it("leases once across concurrent ticks and recovers after a lease expires", async () => {
   const { db, env } = setup();
   await put(env, "messages", msg.id, msg);
@@ -112,6 +152,52 @@ it("leases once across concurrent ticks and recovers after a lease expires", asy
   expect(
     db.prepare("select attempts,state from engine_jobs").get(),
   ).toMatchObject({ attempts: 2, state: "done" });
+});
+it("returns all unprocessed claims on pause without spending retries", async () => {
+  let paused: string;
+  let shouldPause = true;
+  const { db, env } = setup((db) => {
+    if (!shouldPause) return;
+    db.prepare(
+      "INSERT OR REPLACE INTO records VALUES('settings','main',?,?)",
+    ).run(paused, Date.now());
+  });
+  paused = await seal(env, "settings", "main", { paused: true });
+  await put(env, "messages", msg.id, msg);
+  await put(env, "messages", "other", { ...msg, id: "other" });
+  await tick(env);
+  expect(await list(env, "items")).toHaveLength(0);
+  expect(
+    db
+      .prepare("SELECT state,attempts,lease FROM engine_jobs ORDER BY id")
+      .all(),
+  ).toEqual([
+    { state: "queued", attempts: 0, lease: 0 },
+    { state: "queued", attempts: 0, lease: 0 },
+  ]);
+  shouldPause = false;
+  await put(env, "settings", "main", { paused: false });
+  await tick(env);
+  expect(await list(env, "items")).toHaveLength(2);
+  expect(
+    db.prepare("SELECT state,attempts FROM engine_jobs ORDER BY id").all(),
+  ).toEqual([
+    { state: "done", attempts: 1 },
+    { state: "done", attempts: 1 },
+  ]);
+});
+
+it("does not publish triage results after another attempt has superseded its lease", async () => {
+  const { db, env } = setup((db) => {
+    db.exec("UPDATE engine_jobs SET attempts=attempts+1 WHERE state='running'");
+  });
+  await put(env, "messages", msg.id, msg);
+  await tick(env);
+  expect(await list(env, "items")).toHaveLength(0);
+  expect(await list(env, "events")).toHaveLength(0);
+  expect(
+    db.prepare("SELECT state,attempts FROM engine_jobs").get(),
+  ).toMatchObject({ state: "running", attempts: 2 });
 });
 it("resumes a workflow once, creating a private review", async () => {
   const { env } = setup();
@@ -197,6 +283,8 @@ it("ignores unrelated, old, draft and sent messages and completes the matching t
     { ...incoming, date: 1 },
     { ...incoming, labels: ["DRAFT"] },
     { ...incoming, labels: ["SENT"] },
+    { ...incoming, autoSubmitted: "auto-replied" },
+    { ...incoming, autoSubmitted: "AUTO-GENERATED; a=b" },
   ]);
   expect(await list(env, "items")).toMatchObject([{ state: "active" }]);
   await closeAnswered(env, [incoming]);
@@ -261,4 +349,34 @@ it("proposes one workflow step per scheduled run", async () => {
   } finally {
     clock.mockRestore();
   }
+});
+
+it("holds explicitly scheduled mail if pause wins before the send request", async () => {
+  let paused: string;
+  let shouldPause = true;
+  const { db, env } = setup(undefined, (db) => {
+    if (shouldPause)
+      db.prepare(
+        "INSERT OR REPLACE INTO records VALUES('settings','main',?,?)",
+      ).run(paused, Date.now());
+  });
+  vi.mocked(send).mockClear();
+  paused = await seal(env, "settings", "main", { paused: true });
+  await enqueueSend(env, mail, "pause-race", Date.now() + 10000);
+  db.exec("UPDATE engine_jobs SET due=0");
+  await flushOutbox(env);
+  expect(send).not.toHaveBeenCalled();
+  expect(await outbox(env)).toMatchObject([
+    { state: "queued", subject: "test" },
+  ]);
+  expect(
+    db.prepare("SELECT state,attempts,lease FROM engine_jobs").get(),
+  ).toMatchObject({ state: "queued", attempts: 0, lease: 0 });
+  shouldPause = false;
+  vi.mocked(send).mockResolvedValueOnce({ id: "sent-paused" });
+  await put(env, "settings", "main", { paused: false });
+  await flushOutbox(env);
+  await flushOutbox(env);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(await outbox(env)).toEqual([]);
 });

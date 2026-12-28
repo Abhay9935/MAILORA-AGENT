@@ -235,15 +235,33 @@ it("checks only messages after the original sent message for a reply", async () 
   const { checkReply } = await import("../apps/api/google");
   grant();
   const reply = { id: "reply", labelIds: ["INBOX"] },
-    sent = { id: "sent", labelIds: ["SENT"] };
+    sent = { id: "sent", labelIds: ["SENT"] },
+    autoReply = {
+      ...reply,
+      payload: { headers: [{ name: "auto-submitted", value: "auto-replied" }] },
+    },
+    manualReply = {
+      ...reply,
+      payload: { headers: [{ name: "Auto-Submitted", value: "no" }] },
+    };
   for (const [messages, expected] of [
     [[reply, sent, { id: "d", labelIds: ["DRAFT"] }], "waiting"],
+    [[sent, autoReply], "waiting"],
+    [[sent, autoReply, manualReply], "answered"],
     [[sent, reply], "answered"],
     [[reply], "unknown"],
   ] as const) {
     fetcher.mockResolvedValueOnce(Response.json({ messages }));
     expect(await checkReply(env, "t", "sent")).toBe(expected);
   }
+  const lookup = new URL(fetcher.mock.calls[0][0]);
+  expect(lookup.searchParams.get("format")).toBe("metadata");
+  expect(lookup.searchParams.getAll("metadataHeaders")).toEqual([
+    "Auto-Submitted",
+  ]);
+  expect(lookup.searchParams.get("fields")).toBe(
+    "messages(id,labelIds,internalDate,payload(headers))",
+  );
 });
 
 it("syncs typed Gmail changes once and skips downloads for permanent deletions", async () => {
