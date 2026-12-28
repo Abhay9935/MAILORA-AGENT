@@ -127,6 +127,11 @@ export default function Mail({ page }: { page: string }) {
           <a className="btn" href="#Integrations">
             Manage connections →
           </a>
+          {!calendar && (
+            <a className="btn" href="/demo">
+              Try sample inbox
+            </a>
+          )}
           <button className="btn" onClick={() => void status.refetch()}>
             Check access again
           </button>

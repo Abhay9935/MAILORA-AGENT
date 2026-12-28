@@ -1,3 +1,4 @@
+import { buildDemo } from "./scripts/build-demo";
 import { buildSync } from "esbuild";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { defineConfig } from "vite";
@@ -10,6 +11,7 @@ export default defineConfig({
       name: "local-ocr",
       apply: "build",
       closeBundle() {
+        buildDemo();
         buildSync({
           entryPoints: ["apps/web/offline/reader.ts"],
           bundle: true,
