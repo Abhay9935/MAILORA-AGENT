@@ -146,8 +146,10 @@ test("consent in another tab refreshes an open disconnected inbox", async ({
   const callback = await context.newPage();
   const current = await mailbox(callback);
   original.scopes = current.scopes = ["gmail"];
-  await callback.goto("/?gmail=connected#Integrations");
-  await expect(callback.getByText("Open inbox")).toBeVisible();
+  await callback.goto("/?gmail=connected#Smart%20Inbox");
+  await expect(
+    callback.getByRole("button", { name: "Compose", exact: true }),
+  ).toBeVisible();
   await page.bringToFront();
   await expect(
     page.getByRole("button", { name: "Compose", exact: true }),
@@ -169,5 +171,17 @@ test("Smart Inbox starts recovery only on request and keeps existing optional gr
     .poll(() => state.consent)
     .toEqual({ scopes: ["contacts"], reconnect: true });
   await expect(page.getByText(/Gmail connection did not start/)).toBeVisible();
+  expect(state.messages).toBe(0);
+});
+
+test("an interrupted return from Google tells the user how to recover", async ({
+  page,
+}) => {
+  const state = await mailbox(page);
+  await page.goto("/?gmail=browser#Smart%20Inbox");
+  await expect(
+    page.getByText(/Complete the Google steps in the same browser/),
+  ).toBeVisible();
+  expect(state.consent).toBeNull();
   expect(state.messages).toBe(0);
 });

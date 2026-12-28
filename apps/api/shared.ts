@@ -118,9 +118,12 @@ export async function put(
     .run();
 }
 export async function del(env: Env, bucket: string, id: string) {
-  await env.DB.prepare("DELETE FROM records WHERE bucket=? AND id=?")
+  const result = await env.DB.prepare(
+    "DELETE FROM records WHERE bucket=? AND id=?",
+  )
     .bind(bucket, id)
     .run();
+  return result.meta.changes === 1;
 }
 export async function list<T = any>(
   env: Env,

@@ -76,7 +76,9 @@ it("binds authorization to a one-use, browser-specific PKCE challenge", async ()
     .mockResolvedValueOnce(Response.json({ messages: [] }));
   const result = await google.request(path, { headers }, env);
   expect(result.status).toBe(302);
-  expect(result.headers.get("location")).toBe("/?gmail=connected#Integrations");
+  expect(result.headers.get("location")).toBe(
+    "/?gmail=connected#Smart%20Inbox",
+  );
   expect((await google.request(path, { headers }, env)).status).toBe(403);
   expect(records.get("google/grant").email).toBe(env.OWNER_EMAIL);
 });
@@ -383,4 +385,52 @@ it("recovers from a rejected refresh without losing cached mail or reconnecting 
   expect(records.has("google/error")).toBe(false);
   expect(records.has("google/retry")).toBe(false);
   expect(await (await post("connect", {})).json()).toEqual({ connected: true });
+});
+
+it("keeps two Gmail connection tabs independent, including when both cookies are sent", async () => {
+  const first = await post("connect", {}),
+    second = await post("connect", {});
+  const cookie = [first, second]
+    .map((r) => r.headers.get("set-cookie")!.split(";")[0])
+    .join("; ");
+  const state = new URL((await first.json()).url).searchParams.get("state");
+  const path = "/google/callback?state=" + state + "&code=synthetic";
+  const missing = await google.request(
+    path,
+    { headers: { accept: "text/html" } },
+    env,
+  );
+  expect(missing.headers.get("location")).toBe("/?gmail=browser#Smart%20Inbox");
+  expect(fetcher).not.toHaveBeenCalled();
+  fetcher
+    .mockResolvedValueOnce(Response.json(approved))
+    .mockResolvedValueOnce(Response.json({ emailAddress: env.OWNER_EMAIL }))
+    .mockResolvedValueOnce(Response.json({ messages: [] }));
+  const done = await google.request(
+    path,
+    { headers: { cookie, accept: "text/html" } },
+    env,
+  );
+  expect(done.headers.get("location")).toBe("/?gmail=connected#Smart%20Inbox");
+  expect(
+    (await google.request(path, { headers: { cookie } }, env)).status,
+  ).toBe(403);
+  expect(records.get("google/grant").refresh).toBe(approved.refresh_token);
+});
+it("redirects a browser out of a failed exchange without leaking callback data", async () => {
+  const start = await post("connect", {});
+  const state = new URL((await start.json()).url).searchParams.get("state");
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 502 }));
+  const result = await google.request(
+    "/google/callback?state=" + state + "&code=synthetic",
+    {
+      headers: {
+        cookie: start.headers.get("set-cookie")!.split(";")[0],
+        accept: "text/html",
+      },
+    },
+    env,
+  );
+  expect(result.headers.get("location")).toBe("/?gmail=exchange#Smart%20Inbox");
+  expect(records.has("google/grant")).toBe(false);
 });

@@ -1,4 +1,9 @@
-import { hasGmail, needsGmailConsent, type GoogleStatus } from "./googleAccess";
+import {
+  gmailIssue,
+  hasGmail,
+  needsGmailConsent,
+  type GoogleStatus,
+} from "./googleAccess";
 import { link, inboxRank, signalsFor } from "../attention";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Offline } from "./offline/Offline";
@@ -72,6 +77,8 @@ export default function Mail({ page }: { page: string }) {
       else throw new Error("Gmail connection did not start. Please try again.");
     },
   });
+  const outcome = new URLSearchParams(location.search).get("gmail");
+  const issue = status.data && gmailIssue(status.data, outcome);
   const calendar = page === "Calendar";
   const allowed = calendar
     ? status.data?.scopes.includes("calendar")
@@ -86,9 +93,10 @@ export default function Mail({ page }: { page: string }) {
           {status.error?.message ||
             (calendar
               ? "Enable Calendar in Google Workspace under Integrations."
-              : needsGmailConsent(status.data)
-                ? "Gmail permission is missing or expired. Reconnect using the same Google account."
-                : "You’re signed in to Mailora. Connect Gmail to load your inbox.")}
+              : issue ||
+                (needsGmailConsent(status.data)
+                  ? "Gmail permission is missing or expired. Reconnect using the same Google account."
+                  : "You’re signed in to Mailora. Connect Gmail to load your inbox."))}
         </p>
         {!calendar &&
           status.data?.configured &&
@@ -108,7 +116,7 @@ export default function Mail({ page }: { page: string }) {
               >
                 {connect.isPending
                   ? "Opening Google…"
-                  : needsGmailConsent(status.data)
+                  : needsGmailConsent(status.data) || !!issue
                     ? "Reconnect Gmail"
                     : "Connect Gmail"}
               </button>
@@ -128,6 +136,11 @@ export default function Mail({ page }: { page: string }) {
   if (page === "Calendar") return <Calendar />;
   return (
     <>
+      {issue && (
+        <section role="alert" className="card">
+          {issue} <a href="#Integrations">Manage connections</a>
+        </section>
+      )}
       {needsGmailConsent(status.data) && (
         <section className="card" role="alert">
           Gmail needs permission to sync. Saved messages may be out of date.{" "}

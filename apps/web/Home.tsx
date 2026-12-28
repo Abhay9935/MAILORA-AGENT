@@ -173,7 +173,7 @@ function Mailboxes({ email }: { email: string }) {
         Add Google account
       </button>
       <p>
-        Choose your other Google account. Then select Connect Gmail below if
+        Choose your other Google account. Then select Connect Gmail above if
         needed.
       </p>
       {(accounts.error || action.error) && (
@@ -220,7 +220,6 @@ function Integrations({ google: g }: { google: any }) {
   });
   return (
     <>
-      {session?.email && <Mailboxes email={session.email} />}
       {connected && <Push enabled={g.push} fast={g.fast} watch={g.watch} />}
       {session?.admin && <Members open={!!session.selfSignup} />}
       {session?.admin && <Connectors />}
@@ -414,6 +413,7 @@ function Integrations({ google: g }: { google: any }) {
       <Suspense fallback={<p>Loading file previews…</p>}>
         <Personal />
       </Suspense>
+      {session?.email && <Mailboxes email={session.email} />}
       {connected && <Away />}
       {connected && <Cleanup />}
       {g.scopes.includes("drive") && <Drive />}

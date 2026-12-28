@@ -187,6 +187,10 @@ it("signs in with identity only, then connects an explicitly approved mailbox", 
   ).toBe(403);
   sub = "123";
   const connect = await call(env, "google/connect", session, { scopes: [] });
+  const pending = await (await call(env, "google/status", session)).json();
+  expect(pending.pending).toBe(true);
+  expect(pending.scopes).toEqual([]);
+  expect(pending).not.toHaveProperty("state");
   const params = new URL((await connect.json()).url).searchParams;
   expect(params.get("prompt")).toBe("consent");
   expect(params.get("access_type")).toBe("offline");
@@ -198,6 +202,9 @@ it("signs in with identity only, then connects an explicitly approved mailbox", 
     session + "; " + oauth,
   );
   expect(done.status).toBe(302);
+  expect(
+    (await (await call(env, "google/status", session)).json()).pending,
+  ).toBe(false);
   expect((await (await call(env, "google/status", session)).json()).email).toBe(
     email,
   );
@@ -1557,7 +1564,7 @@ it("connects two member inboxes independently and persists only their own messag
         session + "; " + cookie,
       );
       expect(done.headers.get("location")).toBe(
-        "/?gmail=connected#Integrations",
+        "/?gmail=connected#Smart%20Inbox",
       );
       return session;
     }),
@@ -1571,4 +1578,38 @@ it("connects two member inboxes independently and persists only their own messag
     expect(status.lastSync).toBeGreaterThan(0);
     expect(status).not.toHaveProperty("refresh");
   }
+});
+
+it("consumes a Gmail callback once even with racing returns and a newer pending tab", async () => {
+  const env = database();
+  const address = "callback@example.org";
+  await invite(env, address);
+  const session = "mailos=" + (await signIn(env, address, "callback"));
+  const first = await call(env, "google/connect", session, {});
+  const second = await call(env, "google/connect", session, {});
+  const state = new URL((await first.json()).url).searchParams.get("state");
+  const cookies = [
+    session,
+    first.headers.get("set-cookie")!.split(";")[0],
+    second.headers.get("set-cookie")!.split(";")[0],
+  ].join("; ");
+  const exchange = vi.fn(async () =>
+    Response.json({
+      access_token: "fixture",
+      expires_in: 3600,
+      scope: "openid email",
+    }),
+  );
+  vi.stubGlobal("fetch", exchange);
+  const finish = () =>
+    call(env, "google/callback?state=" + state + "&code=fixture", cookies);
+  const responses = await Promise.all([finish(), finish()]);
+  expect(responses.map((r) => r.status).sort()).toEqual([302, 403]);
+  expect(exchange).toHaveBeenCalledTimes(1);
+  expect(responses.find((r) => r.status === 302)?.headers.get("location")).toBe(
+    "/?gmail=permissions#Smart%20Inbox",
+  );
+  const status = await (await call(env, "google/status", session)).json();
+  expect(status.pending).toBe(true);
+  expect(status.scopes).toEqual([]);
 });

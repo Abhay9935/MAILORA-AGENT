@@ -112,6 +112,14 @@ export async function readGoogleStatus(env: Env) {
     policyReviewed: env.GOOGLE_POLICY_REVIEWED === "true",
     configured: configured(env),
     email: g?.email,
+    // Only expose a flag. Never send OAuth challenge data to the browser.
+    pending:
+      !g?.refresh &&
+      !!(await env.DB.prepare(
+        "SELECT 1 AS pending FROM records WHERE bucket='google' AND (id='state' OR id GLOB 'state.*') AND at>? LIMIT 1",
+      )
+        .bind(Date.now() - 600000)
+        .first()),
     // An address alone cannot authorize a mailbox or renew an expired token.
     scopes:
       g?.refresh && g.email.toLowerCase() === env.OWNER_EMAIL?.toLowerCase()
@@ -156,14 +164,21 @@ app.post("/connect", async (c) => {
   const state = random(),
     verifier = random(),
     browser = random();
-  await put(env, "google", "state", {
+  // Each tab gets its own short-lived proof. A second click must not
+  // invalidate the first callback. Bound abandoned attempts per workspace.
+  await env.DB.prepare(
+    "DELETE FROM records WHERE bucket='google' AND (id='state' OR id GLOB 'state.*') AND (at<? OR id IN (SELECT id FROM records WHERE bucket='google' AND id GLOB 'state.*' ORDER BY at DESC LIMIT -1 OFFSET 4))",
+  )
+    .bind(Date.now() - 600000)
+    .run();
+  await put(env, "google", "state." + (await digest(state)), {
     state,
     verifier,
     browser,
     keys,
     expires: Date.now() + 600000,
   });
-  setCookie(c, "mailosOAuth", browser, {
+  setCookie(c, "mailosOAuth_" + state, browser, {
     httpOnly: true,
     secure: env.ORIGIN.startsWith("https:"),
     sameSite: "Lax",
@@ -203,70 +218,95 @@ app.get("/callback", async (c) => {
       "Review Google terms and data handling before connecting. See docs/google.md",
       403,
     );
-  const env = c.env,
-    challenge = await get(env, "google", "state"),
-    code = c.req.query("code");
-  if (
-    !challenge ||
-    challenge.expires < Date.now() ||
-    challenge.state !== c.req.query("state") ||
-    challenge.browser !== getCookie(c, "mailosOAuth")
-  )
-    return fail("Invalid or expired OAuth flow", 403);
-  await del(env, "google", "state");
-  deleteCookie(c, "mailosOAuth", { path: "/api/google/callback" });
-  if (!code) return c.redirect("/?gmail=permissions#Integrations");
-  const t = await exchange(env, {
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: callback(env),
-    code_verifier: challenge.verifier,
-  });
-  // Google lets people decline individual optional permissions. Store only
-  // the intersection and never infer Gmail access from an identity token.
-  const returned = new Set(t.scope?.split(/\s+/));
-  const granted = (challenge.keys as (keyof typeof scopes)[]).filter((key) =>
-    returned.has(scopeUrl(key)),
-  );
-  if (!granted.includes("gmail"))
-    return c.redirect("/?gmail=permissions#Integrations");
-  if (!t.refresh_token) return c.redirect("/?gmail=offline#Integrations");
-  if (env.WORKSPACE) {
-    const identity = await googleIdentity(t.access_token);
-    if (
-      (await digest(identity.sub)) !== env.SUBJECT_HASH ||
-      identity.email !== env.OWNER_EMAIL
-    )
-      return fail("Use the Google account you signed in with", 403);
-  }
-  const profile = await request(t.access_token, base + "profile");
-  if (profile.emailAddress.toLowerCase() !== env.OWNER_EMAIL.toLowerCase())
-    return fail("Wrong Google account", 403);
-  await put(env, "google", "grant", {
-    email: profile.emailAddress,
-    refresh: t.refresh_token,
-    connection: random(),
-    token: t.access_token,
-    expires: Date.now() + t.expires_in * 1000,
-    scopes: granted,
-  });
-  await del(env, "google", "error");
-  await del(env, "google", "retry");
-  await audit(env, "Google connected", granted.join(", "));
-  // Keep authorization even if the initial bounded read fails. The existing
-  // scheduler and manual sync can retry without asking for consent again.
+  const env = c.env;
+  const state = c.req.query("state") || "";
+  const browserNavigation = c.req.header("Accept")?.includes("text/html");
+  const reject = (reason: string, message: string) =>
+    browserNavigation
+      ? c.redirect("/?gmail=" + reason + "#Smart%20Inbox")
+      : fail(message, 403);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(state))
+    return reject("expired", "Invalid or expired OAuth flow");
+  const name = "mailosOAuth_" + state;
+  const legacy = !getCookie(c, name) && !!getCookie(c, "mailosOAuth");
+  const key = legacy ? "state" : "state." + (await digest(state));
+  const cookie = legacy ? "mailosOAuth" : name;
+  const challenge = await get(env, "google", key);
+  if (!challenge || challenge.expires < Date.now() || challenge.state !== state)
+    return reject("expired", "Invalid or expired OAuth flow");
+  if (challenge.browser !== getCookie(c, cookie))
+    return reject("browser", "Invalid or expired OAuth flow");
+  // Only one callback may consume this proof even if two reads raced.
+  if (!(await del(env, "google", key)))
+    return reject("expired", "Invalid or expired OAuth flow");
+  deleteCookie(c, cookie, { path: "/api/google/callback" });
+  const code = c.req.query("code");
+  if (!code) return c.redirect("/?gmail=permissions#Smart%20Inbox");
+  let stage = "exchange";
   try {
-    if ((await usage(env)).defer)
-      return c.redirect("/?gmail=deferred#Integrations");
-    await syncMailbox(env, false, false, true);
-  } catch {
-    return c.redirect("/?gmail=sync#Integrations");
+    const t = await exchange(env, {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: callback(env),
+      code_verifier: challenge.verifier,
+    });
+    // Google lets people decline individual optional permissions. Store only
+    // the intersection and never infer Gmail access from an identity token.
+    const returned = new Set(t.scope?.split(/\s+/));
+    const granted = (challenge.keys as (keyof typeof scopes)[]).filter((key) =>
+      returned.has(scopeUrl(key)),
+    );
+    if (!granted.includes("gmail"))
+      return c.redirect("/?gmail=permissions#Smart%20Inbox");
+    if (!t.refresh_token) return c.redirect("/?gmail=offline#Smart%20Inbox");
+    if (env.WORKSPACE) {
+      stage = "identity";
+      const identity = await googleIdentity(t.access_token);
+      if (
+        (await digest(identity.sub)) !== env.SUBJECT_HASH ||
+        identity.email !== env.OWNER_EMAIL
+      )
+        return reject("account", "Use the Google account you signed in with");
+    }
+    stage = "profile";
+    const profile = await request(t.access_token, base + "profile");
+    if (profile.emailAddress.toLowerCase() !== env.OWNER_EMAIL.toLowerCase())
+      return reject("account", "Wrong Google account");
+    stage = "save";
+    await put(env, "google", "grant", {
+      email: profile.emailAddress,
+      refresh: t.refresh_token,
+      connection: random(),
+      token: t.access_token,
+      expires: Date.now() + t.expires_in * 1000,
+      scopes: granted,
+    });
+    stage = "sync";
+    await del(env, "google", "error");
+    await del(env, "google", "retry");
+    await audit(env, "Google connected", granted.join(", "));
+    // Keep authorization even if the initial bounded read fails. The existing
+    // scheduler and manual sync can retry without asking for consent again.
+    try {
+      if ((await usage(env)).defer)
+        return c.redirect("/?gmail=deferred#Integrations");
+      await syncMailbox(env, false, false, true);
+    } catch {
+      return c.redirect("/?gmail=sync#Integrations");
+    }
+    return c.redirect(
+      granted.length < challenge.keys.length
+        ? "/?gmail=partial#Integrations"
+        : "/?gmail=connected#Smart%20Inbox",
+    );
+  } catch (error) {
+    if (!browserNavigation) throw error;
+    return c.redirect(
+      "/?gmail=" +
+        stage +
+        (stage === "sync" ? "#Integrations" : "#Smart%20Inbox"),
+    );
   }
-  return c.redirect(
-    granted.length < challenge.keys.length
-      ? "/?gmail=partial#Integrations"
-      : "/?gmail=connected#Integrations",
-  );
 });
 app.post("/disconnect", async (c) => {
   const g = await grant(c.env);
