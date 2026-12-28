@@ -1,3 +1,4 @@
+import { hasGmail, type GoogleStatus } from "./googleAccess";
 import { isBatchPath } from "../readBatch";
 import { readQueue } from "./readQueue";
 import {
@@ -185,7 +186,9 @@ export async function api<T = any>(
 }
 export function useData<T = any>(path: string) {
   const period = refreshPeriod(path);
-  return useQuery({
+  const freshness =
+    period === 1800000 ? 300000 : period === 900000 ? 120000 : 60000;
+  return useQuery<T>({
     queryKey: [path],
     queryFn: ({ signal }) =>
       batchReads && isBatchPath(path)
@@ -204,7 +207,13 @@ export function useData<T = any>(path: string) {
                 ? (false as const)
                 : period,
             staleTime:
-              period === 1800000 ? 300000 : period === 900000 ? 120000 : 60000,
+              path === "/google/status"
+                ? // Consent can finish in another tab while this view is open.
+                  (query) =>
+                    hasGmail(query.state.data as GoogleStatus | undefined)
+                      ? freshness
+                      : 0
+                : freshness,
           }
         : {}),
   });

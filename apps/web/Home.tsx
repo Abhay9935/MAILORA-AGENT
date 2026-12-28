@@ -1,3 +1,4 @@
+import { hasGmail, needsGmailConsent } from "./googleAccess";
 import { lazy as loadComponent, Suspense } from "react";
 const Personal = loadComponent(() => import("./integrations/Personal"));
 import { Connectors } from "./Connectors";
@@ -60,7 +61,7 @@ import {
   Server,
 } from "lucide-react";
 import { Orbit } from "./Brand";
-import { api, refresh, useData } from "./shared";
+import { api, refresh, refreshPaths, useData } from "./shared";
 import Drive from "./Drive";
 import type { EngineSnapshot } from "../api/enginePolicy";
 const date = (n?: number) =>
@@ -187,21 +188,27 @@ function Mailboxes({ email }: { email: string }) {
 function Integrations({ google: g }: { google: any }) {
   const session = useData("/session").data;
   const [scopes, set] = useState<string[]>(
-    g.scopes.filter((x: string) => x !== "gmail"),
+    g.scopes.filter((x: string) =>
+      ["calendar", "contacts", "drive"].includes(x),
+    ),
   );
   const outcome = new URLSearchParams(location.search).get("gmail");
   const changed =
     scopes.length !== g.scopes.filter((s: string) => s !== "gmail").length ||
     scopes.some((s) => !g.scopes.includes(s));
+  const connected = hasGmail(g);
   const reconnect =
-    outcome === "offline" ||
-    /permission|authorization|reconnect/i.test(g.error || "");
+    needsGmailConsent(g) ||
+    (!connected && (outcome === "offline" || outcome === "permissions"));
   const request = useMutation({
+    onError: async (_, action) => {
+      if (action === "sync") await refreshPaths("/google/status");
+    },
     mutationFn: async (action: string) => {
       const result = await api(
-        "/google/" + action,
-        action === "connect"
-          ? { scopes, reconnect }
+        "/google/" + (action === "reconnect" ? "connect" : action),
+        action === "connect" || action === "reconnect"
+          ? { scopes, reconnect: reconnect || action === "reconnect" }
           : action === "backfill"
             ? { enabled: !g.importing }
             : {},
@@ -213,14 +220,15 @@ function Integrations({ google: g }: { google: any }) {
   return (
     <>
       {session?.email && <Mailboxes email={session.email} />}
-      {g.email && <Push enabled={g.push} fast={g.fast} watch={g.watch} />}
+      {connected && <Push enabled={g.push} fast={g.fast} watch={g.watch} />}
       {session?.admin && <Members open={!!session.selfSignup} />}
       {session?.admin && <Connectors />}
       {(!session?.admin || g.configured) && (
         <section className="card">
           <h2>Google Workspace</h2>
           <p>
-            {g.email || "Gmail is disconnected"} · Last sync {date(g.lastSync)}
+            {connected ? g.email : "Gmail is disconnected"} · Last sync{" "}
+            {date(g.lastSync)}
           </p>
           <p>
             Gmail access lets Mailora read, organize, draft and send email. Only
@@ -247,7 +255,7 @@ function Integrations({ google: g }: { google: any }) {
               </label>
             ))}
           </div>
-          {g.email && (
+          {connected && (
             <div>
               <h3>Older mail</h3>
               <p>
@@ -296,7 +304,14 @@ function Integrations({ google: g }: { google: any }) {
             </p>
           )}
           <div className="row">
-            {outcome === "offline" && (
+            {g.email && !connected && (
+              <p role="alert">
+                Your Google account is signed in, but Gmail permission is
+                missing. Reconnect Gmail with the same account.
+              </p>
+            )}
+            {g.error && <p role="alert">{g.error}</p>}
+            {!connected && outcome === "offline" && (
               <p>
                 Google needs your permission for background sync. Choose
                 Reconnect Gmail once to allow it.
@@ -308,7 +323,7 @@ function Integrations({ google: g }: { google: any }) {
                 and try again.
               </p>
             )}
-            {g.email && !changed && !reconnect ? (
+            {connected && !changed && !reconnect ? (
               <a className="btn primary" href="#Smart%20Inbox">
                 Open inbox
               </a>
@@ -329,9 +344,28 @@ function Integrations({ google: g }: { google: any }) {
             )}
             {g.email && (
               <>
-                <button className="btn" onClick={() => request.mutate("sync")}>
-                  Sync now
-                </button>
+                {connected && !reconnect && (
+                  <>
+                    <button
+                      className="btn"
+                      disabled={request.isPending}
+                      onClick={() => request.mutate("sync")}
+                    >
+                      {request.isPending && request.variables === "sync"
+                        ? "Syncing…"
+                        : "Sync now"}
+                    </button>
+                    {!changed && g.configured && g.policyReviewed && (
+                      <button
+                        className="btn"
+                        disabled={request.isPending}
+                        onClick={() => request.mutate("reconnect")}
+                      >
+                        Reconnect Gmail
+                      </button>
+                    )}
+                  </>
+                )}
                 <button
                   className="btn"
                   onClick={() =>
@@ -345,14 +379,22 @@ function Integrations({ google: g }: { google: any }) {
               </>
             )}
           </div>
+          {request.isSuccess &&
+            request.variables === "sync" &&
+            connected &&
+            !g.error && (
+              <p role="status">
+                Sync finished. <a href="#Smart%20Inbox">View messages</a>
+              </p>
+            )}
           {request.error && <p role="alert">{request.error.message}</p>}
         </section>
       )}
       <Suspense fallback={<p>Loading file previews…</p>}>
         <Personal />
       </Suspense>
-      {g.email && <Away />}
-      {g.email && <Cleanup />}
+      {connected && <Away />}
+      {connected && <Cleanup />}
       {g.scopes.includes("drive") && <Drive />}
       {session?.admin && (
         <section className="card">
@@ -363,7 +405,31 @@ function Integrations({ google: g }: { google: any }) {
     </>
   );
 }
+function Connections() {
+  const google = useData("/google/status");
+  if (google.error)
+    return (
+      <section role="alert">
+        {google.error.message}{" "}
+        <button className="btn" onClick={() => void google.refetch()}>
+          Retry
+        </button>
+      </section>
+    );
+  if (!google.data) return <p>Checking Google access…</p>;
+  return (
+    <div className="home">
+      <Integrations google={google.data} />
+    </div>
+  );
+}
+
 export default function Home({ page }: { page: string }) {
+  if (page === "Integrations") return <Connections />;
+  return <Overview page={page} />;
+}
+
+function Overview({ page }: { page: string }) {
   const google = useData("/google/status"),
     engine = useData<EngineSnapshot>("/engine"),
     ai = useData("/ai"),
@@ -427,7 +493,7 @@ export default function Home({ page }: { page: string }) {
       <p>
         Gmail ·{" "}
         {g.error ||
-          (g.email ? "Last synced " + date(g.lastSync) : "Disconnected")}
+          (hasGmail(g) ? "Last synced " + date(g.lastSync) : "Disconnected")}
       </p>
       <p>
         Local AI · {a.online ? "Online" : a.paired ? "Offline" : "Not paired"}
@@ -443,7 +509,7 @@ export default function Home({ page }: { page: string }) {
       {mutate.error && <p role="alert">{mutate.error.message}</p>}
       {page === "Command Center" ? (
         <>
-          {!g.email ? (
+          {!hasGmail(g) ? (
             <section className="intro card">
               <article>
                 <h2>Welcome to Mailora</h2>
@@ -499,14 +565,14 @@ export default function Home({ page }: { page: string }) {
               <a href="#Calendar">Check upcoming meetings →</a>
             </section>
           )}
-          {g.email && <Briefing />}
+          {hasGmail(g) && <Briefing />}
           <div className="metrics">
             {(
               [
                 ["Attention Center", e.stats.decisions, Bell],
                 ["Tasks", count("task"), SquareCheckBig],
                 ["Workflows", count("workflow"), Workflow],
-                ["Smart Inbox", g.email ? "Open" : "Offline", Inbox],
+                ["Smart Inbox", hasGmail(g) ? "Open" : "Offline", Inbox],
               ] as const
             ).map(([name, value, Icon]) => (
               <a href={"#" + name} className="card" key={name}>
@@ -559,8 +625,6 @@ export default function Home({ page }: { page: string }) {
             </section>
           </div>
         </>
-      ) : page === "Integrations" ? (
-        <Integrations google={g} />
       ) : page === "Settings" ? (
         <>
           <Modes page={page} />

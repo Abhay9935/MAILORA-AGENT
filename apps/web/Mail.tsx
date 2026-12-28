@@ -1,3 +1,4 @@
+import { hasGmail, needsGmailConsent, type GoogleStatus } from "./googleAccess";
 import { inboxRank, signalsFor } from "../attention";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Offline } from "./offline/Offline";
@@ -53,29 +54,51 @@ const source = () =>
   new URLSearchParams(location.hash.split("?")[1]).get("message") || "";
 const date = (t: number) => new Date(t).toLocaleString();
 export default function Mail({ page }: { page: string }) {
-  const status = useData<{ email?: string; scopes: string[] }>(
-    "/google/status",
-  );
-  const scope = page === "Calendar" ? "calendar" : "gmail";
-  if (status.isPending)
-    return (
-      <p>Checking Google access. If this takes too long, refresh the page.</p>
-    );
-  if (!status.data?.scopes.includes(scope))
+  const status = useData<GoogleStatus>("/google/status");
+  const calendar = page === "Calendar";
+  const allowed = calendar
+    ? status.data?.scopes.includes("calendar")
+    : hasGmail(status.data);
+  if (status.isPending || (!allowed && status.isFetching))
+    return <p>Checking Google access…</p>;
+  if (!status.data || !allowed)
     return (
       <section className="card mx">
-        {status.error?.message || "Google access required for " + scope + "."}{" "}
-        <a href="#Integrations">Manage connections →</a>
+        <h2>{calendar ? "Connect Google Calendar" : "Check Gmail access"}</h2>
+        <p>
+          {status.error?.message ||
+            (calendar
+              ? "Enable Calendar in Google Workspace under Integrations."
+              : needsGmailConsent(status.data)
+                ? "Gmail permission is missing or expired. Choose Reconnect Gmail under Integrations and use the same Google account."
+                : "You’re signed in to Mailora. Choose Connect Gmail under Integrations to give Mailora access to your inbox.")}
+        </p>
+        <div className="row">
+          <a className="btn primary" href="#Integrations">
+            Manage connections →
+          </a>
+          <button className="btn" onClick={() => void status.refetch()}>
+            Check access again
+          </button>
+        </div>
       </section>
     );
   if (page === "Calendar") return <Calendar />;
   return (
-    <Mailbox
-      key={page}
-      page={page}
-      owner={status.data.email!}
-      contacts={status.data.scopes.includes("contacts")}
-    />
+    <>
+      {needsGmailConsent(status.data) && (
+        <section className="card" role="alert">
+          Gmail needs permission to sync. Saved messages may be out of date.{" "}
+          <a href="#Integrations">Reconnect Gmail</a>
+        </section>
+      )}
+      <Mailbox
+        key={page}
+        page={page}
+        owner={status.data.email!}
+        contacts={status.data.scopes.includes("contacts")}
+      />
+    </>
   );
 }
 function Mailbox({
@@ -451,14 +474,16 @@ function Inbox({
       check([]);
       open("ALL");
       if (!token) submit(q);
+      if (q === "in:inbox" && r.messages.length)
+        void refreshPaths("/google/messages");
     },
   });
-  function searchGmail(token: string) {
+  function searchGmail(token: string, term = query) {
     pendingSearch.current?.abort();
     pendingSearch.current = new AbortController();
     find.mutate({
       token,
-      q: token ? submitted : query,
+      q: token ? submitted : term,
       signal: pendingSearch.current.signal,
     });
   }
@@ -480,6 +505,9 @@ function Inbox({
   const action = useMutation({
     mutationFn: ([path, body]: [string, object]) =>
       api("/google/" + path, body),
+    onError: async (_, [path]) => {
+      if (path === "sync") await refreshPaths("/google/status");
+    },
     onSuccess: async (_, [path]) => {
       check([]);
       if (path === "labels") {
@@ -607,7 +635,14 @@ function Inbox({
           Sync
         </button>
       </div>
-      {issue && <p role="alert">{issue.message}</p>}
+      {issue && (
+        <p role="alert">
+          {issue.message}{" "}
+          {/permission|authorization|reconnect|connect (google|gmail)/i.test(
+            issue.message,
+          ) && <a href="#Integrations">Check Gmail access</a>}
+        </p>
+      )}
       {(action.isPending || find.isPending) && (
         <p role="status">Updating Gmail…</p>
       )}
@@ -689,13 +724,31 @@ function Inbox({
               {cached.isPending ? (
                 <p>Loading mail…</p>
               ) : (
-                !filtered.length && (
-                  <p>
-                    {term
-                      ? "No matches on this page. Press Enter to search Gmail."
-                      : "No messages here. Search Gmail for older mail."}
-                  </p>
-                )
+                !filtered.length &&
+                !cached.error &&
+                (search ? (
+                  <p>No messages matched your Gmail search.</p>
+                ) : term ? (
+                  <p>No matches on this page. Press Enter to search Gmail.</p>
+                ) : folder === "INBOX" && !offset ? (
+                  <div>
+                    <p>
+                      No inbox messages in the recent mail saved by Mailora.
+                    </p>
+                    <button
+                      className="btn"
+                      disabled={find.isPending || action.isPending}
+                      onClick={() => {
+                        setQuery("in:inbox");
+                        searchGmail("", "in:inbox");
+                      }}
+                    >
+                      Search Gmail inbox
+                    </button>
+                  </div>
+                ) : (
+                  <p>No messages here. Search Gmail for older mail.</p>
+                ))
               )}
               {missing && original.error && (
                 <p role="alert">{original.error.message}</p>
