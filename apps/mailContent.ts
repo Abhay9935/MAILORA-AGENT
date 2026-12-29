@@ -80,7 +80,14 @@ export function mailContent(input: string, keepSignature = false) {
       : input;
   const parts: { text: string; links: string[] }[] = [];
   const seen = new Map<string, string[]>();
-  for (const rawLine of raw.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/)) {
+  // Outlook includes an unquoted header block after the current message.
+  const current = raw.split(
+    /\r?\n(?:_{4,}\s*)?From:[^\n]*\r?\nSent:[^\n]*\r?\nTo:[^\n]*\r?\n(?:Cc:[^\n]*\r?\n)?Subject:/i,
+    1,
+  )[0];
+  for (const rawLine of current
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .split(/\r?\n/)) {
     let line = rawLine.trim().replace(/[\u200b\u200e\u200f\ufeff]/g, "");
     if (
       /^(?:on .{1,400} wrote:|--+\s*(?:original|forwarded) message\s*--+|begin forwarded message:|--\s*$|le .{1,300} a écrit\s*:|el .{1,300} escribió:)/i.test(

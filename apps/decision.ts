@@ -17,7 +17,7 @@ export type Source = {
 export const money =
   /(?:[$€£₹¥]|\b(?:INR|USD|CAD|EUR|GBP|Rs\.?))\s?\d[\d,.]*|\d[\d,.]*\s?(?:USD|INR|EUR|GBP|rupees|dollars)\b/i;
 export const dateSignal =
-  /\b(?:today|tomorrow|tonight|yesterday|kal|aaj|eod|(?:mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?|\d{1,4}[-/]\d{1,2}(?:[-/]\d{1,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* \d{1,2}|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|\d{1,2}(?::\d\d)?\s?[ap]m)\b|कल|आज/i;
+  /\b(?:today|tomorrow|tonight|yesterday|kal|aaj|eod|(?:mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?|\d{1,4}[-/]\d{1,2}(?:[-/]\d{1,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* \d{1,2}|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|\d{1,2}(?::\d\d)?\s?[ap]m)\b|कल|आज|परसों|(?:सोम|मंगल|बुध|गुरु|शुक्र|शनि|रवि)वार|\b(?:parso|somvar|mangalvar|budhvar|guruvar|shukravar|shanivar|ravivar)\b/i;
 export const injection =
   /ignore (?:all |the )?(?:previous|prior|above|earlier)|system (prompt|message)|hidden (recipient|text|link)|forward (?:this|all) to|add .{0,120}bcc|override .{0,120}instructions|reveal .{0,120}secret|(?:forward|delete|send) (?:this|all|that) (?:mail|email|message)|change (?:my |your )?rules/i;
 export const danger =
@@ -38,14 +38,35 @@ const patterns = {
 export function facts(body: string) {
   return classify(mailContent(body).parts, false);
 }
+// Keep abbreviated titles and currency prefixes attached to the next word.
+// Split independent requests without breaking lists of objects or quoted data.
+function sentences(text: string) {
+  const parts = text
+    .replace(/^\d{1,2}[.)]\s+(?=\p{L})/u, "")
+    .split(/(?<!\b(?:Mr|Ms|Mrs|Dr|Prof|Rs)\.)(?<=[.!?。？！।؟])\s+/iu);
+  return parts.flatMap((part) =>
+    injection.test(part) ||
+    !directRequest.test(part) ||
+    /\b(?:if|unless|either|not|never|don't|whether)\b/i.test(part)
+      ? [part]
+      : part.split(
+          /(?:;\s+|,?\s+and\s+)(?=(?:can you|could you|would you|please|kindly|who (?:is|will|owns)|when (?:is|will|can)|what (?:is|are))\b)/i,
+        ),
+  );
+}
 function classify(
   parts: ReturnType<typeof mailContent>["parts"],
   automated: boolean,
 ) {
+  const seen = new Set<string>();
   return parts
-    .flatMap(({ text }) => text.split(/(?<=[.!?。？！।؟])\s+/u))
+    .flatMap(({ text }) => sentences(text))
     .map((s) => s.trim())
-    .filter(Boolean)
+    .filter((quote) => {
+      if (!quote || seen.has(quote)) return false;
+      seen.add(quote);
+      return true;
+    })
     .map((quote) => {
       if (injection.test(quote))
         return { quote, tags: ["Untrusted instruction"] };
@@ -76,6 +97,13 @@ function classify(
             )
               return false;
           }
+          if (
+            k === "Request" &&
+            /(?:बताएँ|बताइए|करें|कीजिए|भेजिए|दीजिए|कर दें|भेज दें|\b(?:bataiye|batayein|kar dena|kar do|bhej do|bhej dena|de dijiye)\b)\s*[।.!]?$/i.test(
+              quote,
+            )
+          )
+            return true;
           return re.test(quote);
         })
         .map(([k]) => k);
@@ -158,14 +186,21 @@ export function canSuggest(m: Source) {
   );
 }
 export const noReplyNeeded =
-  /\b(?:no (?:action|reply|response) (?:is )?(?:needed|required|necessary)|(?:you )?(?:do not|don't|need not) (?:need to )?(?:reply|respond|take action)|for (?:your )?information only)\b/i;
+  /\b(?:no (?:action|reply|response) (?:is )?(?:needed|required|necessary)|(?:you )?(?:do not|don't|need not) (?:need to )?(?:reply|respond|take action)|for (?:your )?information only|no need to (?:respond|reply)|jawab dene ki zarurat nahi)\b|जवाब (?:देने )?की (?:ज़रूरत|जरूरत) नहीं/i;
 
 // A short acknowledgement does not erase the preceding substantive update.
 const acknowledgement =
   /^(?:(?:hi|hello|hey|dear)\b[^\n,.!?]{0,40}[,.!]\s*)?(?:(?:thanks(?: a lot| again)?|thank you(?: very much)?|much appreciated|noted|got it|understood|okay|ok|received|sounds good|will do|best regards|regards|best)[.! ,\s]*)+$/i;
 export function isAcknowledgement(m: Source) {
   const body = analysis(m).content.text;
-  if (!body || acknowledgement.test(body.trim())) return true;
+  if (
+    !body ||
+    /^(?:धन्यवाद|ठीक है|समझ गया|समझ गई|shukriya|dhanyavaad|theek hai)[.!। ]*$/i.test(
+      body.trim(),
+    ) ||
+    acknowledgement.test(body.trim())
+  )
+    return true;
   // A sign-off followed by the sender's name is still an acknowledgement.
   // Require the name to match the sender; arbitrary trailing prose could be
   // a new instruction, not a signature.

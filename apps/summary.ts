@@ -24,19 +24,30 @@ function concise(s: string) {
       /^(?:just (?:a )?(?:quick )?reminder|quick update|action required)\s*[:—-]\s*/i,
       "",
     );
-  return text.length <= 162
-    ? text
-    : text.slice(0, 159).replace(/\s+\S*$/, "") + "…";
+  if (
+    text.length <= 200 ||
+    (text.length <= 800 &&
+      (dateSignal.test(text) ||
+        money.test(text) ||
+        /\b(?:unless|except|not|never|only if|however|but)\b/i.test(text)))
+  )
+    return text;
+  // Don't crop a trailing deadline, exception or amount off a long request.
+  return (
+    text.slice(0, 96).replace(/\s+\S*$/, "") +
+    " … " +
+    text.slice(-96).replace(/^\S*\s+/, "")
+  );
 }
 export function digest(m: Source, detail: Detail) {
   const a = analysis(m);
   const requests = a.security || m.labels.includes("SENT") ? [] : asks(m);
   const requested = new Set(requests);
-  const rows = a.rows.filter(
+  let rows = a.rows.filter(
     (r) =>
       !(
         a.security &&
-        /password|passcode|\botp\b|verification code|was this you|confirm your|click here|private key/i.test(
+        /password|passcode|\botp\b|verification code|recovery code|^\d{4,8}$|was this you|confirm your|click here|private key/i.test(
           r.quote,
         )
       ) &&
@@ -50,6 +61,25 @@ export function digest(m: Source, detail: Detail) {
         )) &&
       (!marketing.test(r.quote) || requested.has(r)),
   );
+  // Only supersede a plain deadline when the message explicitly revises
+  // that same unqualified deadline. Preserve independent tasks and doubts.
+  const revision = rows.findLastIndex(
+    (r) =>
+      /^(?:the )?(?:(?:new|revised|updated) deadline|deadline (?:was |has been )?(?:moved|changed|extended) to)\b/i.test(
+        r.quote,
+      ) &&
+      dateSignal.test(r.quote) &&
+      !r.tags.includes("Uncertain") &&
+      !/[?]|\bor\b/i.test(r.quote),
+  );
+  if (revision > 0)
+    rows = rows.filter(
+      (r, i) =>
+        i >= revision ||
+        !/^(?:the )?(?:(?:new|revised|updated) )?deadline(?: is| was|:| moved to)\s+(?:today|tomorrow|\w+day)(?: at \d{1,2}(?::\d\d)?\s*[ap]m)?[.]?$/i.test(
+          r.quote,
+        ),
+    );
   const included = new Set(rows);
   const tasks = requests.filter(
     (r) => assignment.test(r.quote) && included.has(r),
@@ -57,8 +87,11 @@ export function digest(m: Source, detail: Detail) {
   const due = rows.filter(
     (r) =>
       dateSignal.test(r.quote) &&
+      !/\b(?:no deadline|no longer due|deadline (?:was |is )?(?:cancelled|removed|lifted)|not due|previously due|was due)\b/i.test(
+        r.quote,
+      ) &&
       (dueContext.test(r.quote) ||
-        (requested.has(r) && /\b(?:by|before)\b/i.test(r.quote))),
+        (requested.has(r) && /(?:\b(?:by|before|tak)\b|तक)/i.test(r.quote))),
   );
   const totals = new Set(
     rows
@@ -68,12 +101,26 @@ export function digest(m: Source, detail: Detail) {
       .map((r) => r.quote.match(money)?.[0])
       .filter(Boolean),
   );
+  const deadlines = due.filter((r) => /\bdeadline\b/i.test(r.quote));
+  // Two dates for the same request need review. Separate tasks can
+  // legitimately have different due dates.
+  const timings = new Map<string, string>();
   const conflict =
     totals.size > 1 ||
-    (due.length > 1 &&
-      new Set(due.map((r) => r.quote.match(dateSignal)?.[0].toLowerCase()))
-        .size > 1 &&
-      !due.some((r) => /new deadline|updated|moved to|instead/i.test(r.quote)));
+    due.some((r) => {
+      const key = /\bdeadline\b/i.test(r.quote)
+        ? "deadline"
+        : r.quote
+            .toLowerCase()
+            .replace(/\b(?:by|before|due)\b.*$/i, "")
+            .trim();
+      const date =
+        r.quote.match(new RegExp(dateSignal, "ig"))?.join(" ").toLowerCase() ||
+        "";
+      const previous = timings.get(key);
+      timings.set(key, date);
+      return previous !== undefined && previous !== date;
+    });
   const uncertain =
     conflict ||
     rows.some(
@@ -91,6 +138,7 @@ export function digest(m: Source, detail: Detail) {
   );
   const focus =
     event ||
+    deadlines.at(-1) ||
     due.at(-1) ||
     tasks[0] ||
     rows.find(
@@ -138,7 +186,9 @@ export function digest(m: Source, detail: Detail) {
         ? "Review the workflow run and its logs."
         : reply
           ? requests.length === 1
-            ? "Respond to the sender’s request."
+            ? requests[0].tags.includes("Question")
+              ? "Answer the sender’s question."
+              : "Reply with what you can confirm."
             : `Respond to the sender’s ${requests.length} requests.`
           : actionRow
             ? action(concise(actionRow.quote))
@@ -149,6 +199,11 @@ export function digest(m: Source, detail: Detail) {
   const ranked = [
     ...new Set([
       focus,
+      ...rows.filter(
+        (r) =>
+          r.tags.includes("Blocker") ||
+          /\b(?:rescheduled|postponed|cancelled|canceled)\b/i.test(r.quote),
+      ),
       ...due.slice().reverse(),
       ...requests.filter((r) => included.has(r)),
       ...rows.filter(
@@ -178,6 +233,20 @@ export function digest(m: Source, detail: Detail) {
         !m.labels.includes("SENT")
       )
         variants.unshift(action(raw));
+      if (requested.has(r) && !a.automated && !m.labels.includes("SENT")) {
+        const request =
+          /^(?:can|could|would) you (?:please )?(share|send|confirm|provide|submit|review|check|upload|approve|complete) (.{1,120})\?$/i.exec(
+            raw,
+          );
+        if (request && !/\b(?:my|your|our|me|us|you)\b/i.test(request[2]))
+          variants.unshift(
+            "The sender asks you to " +
+              request[1].toLowerCase() +
+              " " +
+              request[2] +
+              ".",
+          );
+      }
       const schedule =
         /^(?:can|could) we (?:meet|schedule a meeting) (.{1,84})\?$/i.exec(raw);
       if (schedule && !m.labels.includes("SENT"))
@@ -195,7 +264,7 @@ export function digest(m: Source, detail: Detail) {
         !m.labels.includes("SENT") &&
         /^can you (?:please )?[a-z].*\?$/i.test(raw)
       )
-        variants.unshift(
+        variants.push(
           "The sender asks if you can " +
             raw.replace(/^can you (?:please )?/i, "").slice(0, -1) +
             ".",
@@ -236,7 +305,10 @@ export function digest(m: Source, detail: Detail) {
     security: a.security,
     workflow: a.workflow,
     automated: a.automated,
-    deadline: !a.security && !uncertain ? due.at(-1)?.quote : undefined,
+    deadline:
+      !a.security && !uncertain
+        ? (deadlines.at(-1) || due.at(-1))?.quote
+        : undefined,
   };
 }
 type Digest = ReturnType<typeof digest>;

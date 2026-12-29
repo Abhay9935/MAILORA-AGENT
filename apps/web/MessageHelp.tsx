@@ -13,7 +13,7 @@ import { defaults, tones, type ReplyStyle } from "../replyStyle";
 import { keyLines } from "../inboxAnswers";
 
 import { api, refreshPaths, useData } from "./shared";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useId } from "react";
 
 // No remote model or tools. Show drafts only in the normal review flow.
 export function highlights(body: string) {
@@ -36,10 +36,10 @@ export default function MessageHelp({
   subject: string;
   draft: (s: string) => void;
 }) {
-  const [text, show] = useState("");
+  const requestId = useId();
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState(false);
-  const [note, setNote] = useState("");
+
   const paused = useData("/settings").data?.paused;
   const commercialContext = subject + " " + analysis(current).content.text;
   const hasNegotiation =
@@ -69,47 +69,36 @@ export default function MessageHelp({
   const suggest = canSuggest(current);
   const [ackOnly, setAckOnly] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [variant, setVariant] = useState(0);
+
   const keyFor = (quote: string, i: number) => `${i}:${quote}`;
   const entered =
     info?.questions.map((x, i) => answers[keyFor(x.quote, i)] || "") || [];
   const answered = entered.filter((value) => value.trim()).length;
+  const preferences = {
+    ...style,
+    ...profile,
+    tone,
+    greeting: profile?.greeting || style.greeting,
+    closing: profile?.closing || style.closing,
+  };
   const preview =
-    text && reply && !ackOnly && info
-      ? safeDraft(
-          info,
-          { ...style, ...profile, tone },
-          sender,
-          variant,
-          entered,
-        )
-      : text;
+    !info || !suggest
+      ? ""
+      : ackOnly
+        ? acknowledgementDraft(preferences, sender, info.last.body)
+        : safeDraft(
+            info,
+            preferences,
+            sender,
+            tone === "Friendly" ? 1 : 0,
+            entered,
+          );
   function run(isReply: boolean) {
     setReply(isReply);
-    setAckOnly(false);
-    // Keep answers to unchanged requests on this message when switching
-    // between summary and reply. The parent keys this component by message.
-    setVariant(0);
-    show("");
     brief(!isReply);
     if (!isReply || !suggest) return;
     const context = analyze();
-    const choice = tone === "Friendly" ? 1 : 0;
-    if (context.acknowledgement && context.questions.length === 0) {
-      setAckOnly(true);
-      show(
-        acknowledgementDraft(
-          { ...style, ...profile, tone },
-          sender,
-          context.last.body,
-        ),
-      );
-      setNote("Optional acknowledgement only · Review before sending.");
-      return;
-    }
-    setVariant(choice);
-    show(safeDraft(context, { ...style, ...profile, tone }, sender, choice));
-    setNote("Editable template · Fill in every bracket before sending.");
+    setAckOnly(context.acknowledgement && !context.questions.length);
   }
   async function save() {
     setBusy(true);
@@ -223,14 +212,16 @@ export default function MessageHelp({
           </button>
         </>
       )}
-      {text && suggest && (
+      {preview && suggest && (
         <div className="card mt-3">
           <small>
             {!ackOnly && answered > 0
               ? answered === info?.questions.length
                 ? "All requests have your answers · Review before sending."
                 : "Partial draft · Fill remaining brackets before sending."
-              : note}
+              : ackOnly
+                ? "Optional acknowledgement only · Review before sending."
+                : "Editable template · Fill in every bracket before sending."}
           </small>
           {info && (
             <div className="break-words">
@@ -253,17 +244,6 @@ export default function MessageHelp({
                   questions or accept terms.
                 </p>
               )}
-              {info.questions.length ? (
-                info.questions.map((x, i) => (
-                  <p key={i}>
-                    <mark>Request {i + 1}</mark> {x.quote}
-                  </p>
-                ))
-              ) : (
-                <p>
-                  No clear question found. Check the original before drafting.
-                </p>
-              )}
               {!ackOnly && info.questions.length > 0 && (
                 <fieldset
                   className="card grid gap-2 my-2"
@@ -272,14 +252,14 @@ export default function MessageHelp({
                   <legend>
                     Complete this reply ({answered}/{info.questions.length})
                   </legend>
-                  <p>
-                    Write your own answers. Mailora will put them into the
-                    editable draft without inventing commitments.
-                  </p>
+
                   {info.questions.map((x, i) => (
-                    <label key={keyFor(x.quote, i)} className="grid gap-1">
-                      Answer {i + 1} · {x.quote}
+                    <div key={keyFor(x.quote, i)} className="grid gap-1">
+                      <p id={requestId + i}>
+                        <mark>Request {i + 1}</mark> {x.quote}
+                      </p>
                       <textarea
+                        aria-describedby={requestId + i}
                         aria-label={`Answer ${i + 1}`}
                         value={entered[i] || ""}
                         maxLength={2000}
@@ -292,20 +272,24 @@ export default function MessageHelp({
                           }))
                         }
                       />
-                    </label>
+                    </div>
                   ))}
                 </fieldset>
               )}
-              <details>
-                <summary>
-                  Conversation context · check earlier decisions and promises
-                </summary>
-                {info.history.map(({ m, quote }, i) => (
-                  <p key={i}>
-                    <Proof m={m} /> {quote}
-                  </p>
-                ))}
-              </details>
+              {info.history.some((x) => x.m.id !== current.id) && (
+                <details>
+                  <summary>
+                    Conversation context · check earlier decisions and promises
+                  </summary>
+                  {info.history
+                    .filter((x) => x.m.id !== current.id)
+                    .map(({ m, quote }, i) => (
+                      <p key={i}>
+                        <Proof m={m} /> {quote}
+                      </p>
+                    ))}
+                </details>
+              )}
             </div>
           )}
           <p className="whitespace-pre-wrap break-words">
@@ -315,36 +299,12 @@ export default function MessageHelp({
           </p>
           <div className="row">
             {reply && !ackOnly && (
-              <button
-                className="btn"
-                onClick={() => {
-                  setAckOnly(true);
-                  show(
-                    acknowledgementDraft(
-                      { ...style, ...profile, tone },
-                      sender,
-                      info?.last.body || body,
-                    ),
-                  );
-                  setNote(
-                    "Optional acknowledgement only · Review before sending.",
-                  );
-                }}
-              >
+              <button className="btn" onClick={() => setAckOnly(true)}>
                 Use acknowledgement instead
               </button>
             )}
             {reply && ackOnly && info && info.questions.length > 0 && (
-              <button
-                className="btn"
-                onClick={() => {
-                  setAckOnly(false);
-                  show(safeDraft(info, { ...style, ...profile, tone }, sender));
-                  setNote(
-                    "Editable template · Fill in every bracket before sending.",
-                  );
-                }}
-              >
+              <button className="btn" onClick={() => setAckOnly(false)}>
                 Return to detailed reply
               </button>
             )}
@@ -353,7 +313,7 @@ export default function MessageHelp({
                 Edit reply
               </button>
             )}
-            <button className="btn" onClick={() => show("")}>
+            <button className="btn" onClick={() => setReply(false)}>
               Dismiss
             </button>
           </div>

@@ -11,13 +11,15 @@ export function useComposer(m: Source, paused: boolean) {
   const labels = m.labels.join();
   return useMemo(() => {
     const cache = new Map<string, Promise<ReturnType<typeof validated>>>();
+    const briefs = new Map<Detail, ReturnType<typeof digest>>();
     return (detail: Detail, format: Format) => {
-      const data = digest(m, detail);
+      const data = briefs.get(detail) ?? digest(m, detail);
+      briefs.set(detail, data);
       const key = detail + format;
       return {
         data,
         compose() {
-          if (paused || data.security || !data.local.length)
+          if (paused || data.security || data.uncertain || !data.local.length)
             return Promise.resolve(null);
           let pending = cache.get(key);
           if (!pending) {
