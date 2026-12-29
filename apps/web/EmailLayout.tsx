@@ -1,4 +1,5 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
+import { hiddenMail, destination } from "../mailContent";
 import { parseDocument } from "htmlparser2";
 
 // Build a new React tree from inert tokens. Never attach the sender's HTML,
@@ -14,7 +15,7 @@ const omit = new Set(
   ),
 );
 const properties = new Set(
-  "color background-color font-family font-size font-weight font-style text-align text-decoration line-height letter-spacing vertical-align border border-color border-radius border-collapse border-spacing border-top border-bottom border-left border-right padding padding-left padding-right padding-top padding-bottom margin margin-left margin-right margin-top margin-bottom width max-width white-space".split(
+  "color background-color font-family font-size font-weight font-style text-align text-decoration line-height vertical-align border border-color border-radius border-collapse border-spacing border-top border-bottom border-left border-right padding padding-left padding-right padding-top padding-bottom margin-top margin-bottom".split(
     " ",
   ),
 );
@@ -26,7 +27,6 @@ function styles(a: Record<string, string>) {
     ["text-align", a.align],
     ["vertical-align", a.valign],
     ["font-family", a.face],
-    ["width", /^\d+$/.test(a.width) ? a.width + "px" : a.width],
     ...(a.style || "").split(";").map((rule) => rule.split(":")),
   ];
   for (const [key, value] of declarations) {
@@ -48,6 +48,17 @@ function styles(a: Record<string, string>) {
       )
     )
       continue;
+    if (
+      /^(padding|margin|border)/.test(prop) &&
+      /\d/.test(v) &&
+      !v
+        .split(/\s+/)
+        .every((x) =>
+          /^([a-z]+|#[0-9a-f]{3,8}|0|(?:\d|1\d|2[0-4])px)$/i.test(x),
+        )
+    )
+      continue;
+    if (prop === "line-height" && !/^[12](?:\.\d+)?$/.test(v)) continue;
     out[prop.replace(/-([a-z])/g, (_, x) => x.toUpperCase())] = v;
   }
   return out as CSSProperties;
@@ -57,7 +68,7 @@ export function plainLayout(body: string) {
     const props = i % 2 ? safeLink(part) : null;
     return props ? (
       <a key={i} {...props} href={props.href}>
-        {part}
+        {part.length > 64 || part.includes("?") ? props.title : part}
       </a>
     ) : (
       part
@@ -65,19 +76,15 @@ export function plainLayout(body: string) {
   });
 }
 function safeLink(raw: string) {
-  try {
-    const url = new URL(raw);
-    if (/^https?:$/.test(url.protocol) && !url.username && !url.password)
-      return {
-        href: url.href,
-        title: url.hostname,
-        target: "_blank",
-        rel: "noopener noreferrer nofollow",
-        referrerPolicy: "no-referrer" as const,
-      };
-  } catch {
-    /* Leave the label as text. */
-  }
+  const url = destination(raw);
+  if (url)
+    return {
+      href: url.href,
+      title: url.hostname,
+      target: "_blank",
+      rel: "noopener noreferrer nofollow",
+      referrerPolicy: "no-referrer" as const,
+    };
 }
 export function emailLayout(html: string) {
   if (!html || html.length > 250000) return null;
@@ -88,6 +95,7 @@ export function emailLayout(html: string) {
     n: (typeof doc.children)[number],
     key: number,
     depth = 0,
+    inAnchor = false,
   ): ReactNode {
     if (--budget < 0 || depth > 50) {
       budget = -1;
@@ -95,18 +103,22 @@ export function emailLayout(html: string) {
     }
     if (n.type === "text") {
       if (n.data.trim()) readable = true;
-      return n.data;
+      return !n.data.includes("://")
+        ? n.data
+        : inAnchor
+          ? n.data.replace(
+              /https?:\/\/[^\s<>"]+/gi,
+              (raw) => destination(raw)?.hostname || "[link]",
+            )
+          : plainLayout(n.data);
     }
     if (n.type !== "tag" || omit.has(n.name)) return null;
     const a = n.attribs;
-    if (
-      "hidden" in a ||
-      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all)/i.test(
-        a.style || "",
-      )
-    )
-      return null;
-    if (n.name === "img") return a.alt ? "[" + a.alt + "]" : null;
+    if (hiddenMail(a)) return null;
+    if (n.name === "img")
+      return a.alt
+        ? "[" + a.alt.replace(/https?:\/\/\S+/gi, "[link]").slice(0, 160) + "]"
+        : null;
     const tag = allowed.has(n.name)
       ? n.name
       : n.name === "font"
@@ -122,8 +134,22 @@ export function emailLayout(html: string) {
       if (+a.rowspan > 0 && +a.rowspan <= 100) props.rowSpan = +a.rowspan;
     }
     if (tag === "a") Object.assign(props, safeLink(a.href));
-    const children = n.children.map((child, i) => render(child, i, depth + 1));
-    if (tag === "a" && props.title)
+    const children = n.children.map((child, i) =>
+      render(child, i, depth + 1, inAnchor || tag === "a"),
+    );
+    if (tag === "table")
+      return (
+        <div
+          key={key}
+          className="mx-table"
+          tabIndex={0}
+          role="region"
+          aria-label="Email table"
+        >
+          {createElement(tag, props, children)}
+        </div>
+      );
+    if (tag === "a" && props.title && String(children) !== props.title)
       children.push(
         <small key="domain" dir="ltr">
           {" "}

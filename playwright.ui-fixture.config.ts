@@ -5,7 +5,11 @@ import { defineConfig } from "@playwright/test";
 process.env.UI_FIXTURE_ONLY = "1";
 export default defineConfig({
   testDir: "tests",
-  testMatch: ["**/uxRecovery.spec.ts", "**/summaryReply.spec.ts"],
+  testMatch: [
+    "**/readerQuality.spec.ts",
+    "**/uxRecovery.spec.ts",
+    "**/summaryReply.spec.ts",
+  ],
   workers: 1,
   use: {
     baseURL: "http://127.0.0.1:8794",

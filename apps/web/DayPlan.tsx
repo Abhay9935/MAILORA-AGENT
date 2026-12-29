@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { routineNotice, dayPlan, link, signalsFor } from "../attention";
 import { api, useData, refreshPaths } from "./shared";
 import type { Item } from "../api/enginePolicy";
-import type { Source } from "../decision";
+import { canSuggest, type Source } from "../decision";
 export default function DayPlan({ items }: { items: Item[] }) {
   const messages = useData<Source[]>("/google/messages");
   const away = useData("/away");
@@ -27,7 +27,7 @@ export default function DayPlan({ items }: { items: Item[] }) {
           m.labels.includes("INBOX") &&
           !m.labels.includes("SENT") &&
           !routineNotice(m) &&
-          !signalsFor(m).bulk &&
+          canSuggest(m) &&
           signalsFor(m).ask
         );
       });

@@ -1,17 +1,15 @@
 import {
   danger,
   dateSignal,
+  analysis,
+  asks,
+  canSuggest,
   facts,
   injection,
   money,
   type Source,
 } from "./decision";
-import {
-  currentText,
-  topicTerms,
-  wordPositions,
-  type Evidence,
-} from "./inboxAnswers";
+import { topicTerms, wordPositions, type Evidence } from "./inboxAnswers";
 import type { Item } from "./api/enginePolicy";
 type Mail = Source & { threadId?: string; to?: string };
 type Signals = {
@@ -22,21 +20,16 @@ type Signals = {
   ask?: string;
   date?: string;
 };
-const cache = new WeakMap<Mail, Signals>();
+const cache = new WeakMap<ReturnType<typeof analysis>, Signals>();
 export function signalsFor(m: Mail) {
-  const known = cache.get(m);
+  const parsed = analysis(m);
+  const known = cache.get(parsed);
   if (known) return known;
   const text = m.subject + "\n" + (m.body || "").slice(0, 5000);
-  const active = currentText(text);
-  const rows = facts(active),
-    reasons: string[] = [];
-  const bulk =
-    m.labels.some((x) =>
-      ["CATEGORY_PROMOTIONS", "CATEGORY_FORUMS"].includes(x),
-    ) || /newsletter|unsubscribe|mailing list/i.test(active);
-  const ask = rows.find(
-    (x) => x.tags.includes("Question") || x.tags.includes("Request"),
-  )?.quote;
+  const { rows, bulk, content } = parsed;
+  const active = m.subject + "\n" + content.text;
+  const reasons: string[] = [];
+  const ask = asks(m)[0]?.quote;
   const promise = rows.find((x) => x.tags.includes("Promise"))?.quote;
   const date = rows.find((x) => x.tags.includes("Date"))?.quote;
   if (danger.test(text)) reasons.push("Sensitive wording");
@@ -54,16 +47,22 @@ export function signalsFor(m: Mail) {
   if (m.labels.includes("IMPORTANT")) reasons.push("Marked important in Gmail");
   if (m.labels.includes("STARRED")) reasons.push("Starred");
   if (bulk) reasons.unshift("Bulk / newsletter");
-  const quiet = routineNotice(m);
+  const quiet = routineNotice(m) && !ask;
   const value = {
     reasons: quiet ? [] : reasons,
     ask,
     promise,
     bulk,
     date,
-    weight: quiet ? -10 : risk ? 100 : bulk ? -10 : reasons.length,
+    weight: quiet
+      ? -10
+      : risk || (bulk && ask)
+        ? 100
+        : bulk
+          ? -10
+          : reasons.length,
   };
-  cache.set(m, value);
+  cache.set(parsed, value);
   return value;
 }
 export const link = (id: string) =>
@@ -75,7 +74,7 @@ export function routineNotice(m: Mail) {
     injection.test(m.subject)
   )
     return false;
-  const text = m.subject + "\n" + currentText((m.body || "").slice(0, 2000));
+  const text = m.subject + "\n" + analysis(m).content.text.slice(0, 2000);
   if (
     /security alert|suspicious activity|account compromised|reset your password|new sign.in|unusual activity|password reset|unauthori[sz]ed|action required|payment due|invoice due|deadline today|verification code/i.test(
       text,
@@ -144,13 +143,12 @@ export function dayPlan(
   for (const m of current.values()) {
     if (!m.labels.includes("INBOX") || m.labels.includes("SENT")) continue;
     const sig = signalsFor(m);
-    if (routineNotice(m) || sig.weight < 1 || (sig.bulk && sig.weight < 100))
-      continue;
+    if (sig.weight < 1 || (sig.bulk && sig.weight < 100)) continue;
     const alert =
         /security alert|suspicious activity|action required|payment due|invoice due/i.test(
           m.subject,
         ),
-      reply = sig.ask && !sig.bulk;
+      reply = sig.ask && canSuggest(m);
     focus.push({
       title: m.subject,
       badge: alert ? "Alert" : reply ? "Reply requested" : "Review",

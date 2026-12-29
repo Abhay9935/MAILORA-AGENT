@@ -1,4 +1,10 @@
-import { currentText } from "./inboxAnswers";
+import {
+  directRequest,
+  mailContent,
+  assignment,
+  marketing,
+} from "./mailContent";
+
 export type Source = {
   id: string;
   date: number;
@@ -17,9 +23,8 @@ export const injection =
 export const danger =
   /payment|invoice|wire transfer|refund|bank|pay\b|lawsuit|legal|attorney|sue\b|\botp\b|password|verification code|security|suspicious|login|log in|sign.in|resign|termination|payroll|\bhr\b|fired|angry|furious|outrage|unacceptable|disgust|terrible|hate|scam|threat|urgent complaint|outraged|disappointed|ridiculous|two.factor|passcode|human resources|salary|harassment|phishing|breach|paisa|paise|भुगतान/i;
 const patterns = {
-  Question: /[?？]/,
-  Request:
-    /\b(please|could you|can you|kindly|send|submit|approve|confirm|need you|batao|bhej\w*|karo|kijiye)\b|कृपया|भेज/i,
+  Question: /[?？؟]/,
+  Request: directRequest,
   Date: dateSignal,
   Amount: money,
   Decision:
@@ -31,27 +36,126 @@ const patterns = {
     /\b(maybe|perhaps|tentative|possibly|unconfirmed|tbd|might|not sure|not confirmed)\b/i,
 };
 export function facts(body: string) {
-  return currentText(body)
-    .split(/\n+|(?<=[.!?。？！।])\s+/u)
+  return classify(mailContent(body).parts, false);
+}
+function classify(
+  parts: ReturnType<typeof mailContent>["parts"],
+  automated: boolean,
+) {
+  return parts
+    .flatMap(({ text }) => text.split(/(?<=[.!?。？！।؟])\s+/u))
     .map((s) => s.trim())
     .filter(Boolean)
-    .map((quote) => ({
-      quote,
-      tags: injection.test(quote)
-        ? ["Untrusted instruction"]
-        : Object.entries(patterns)
-            .filter(([, re]) => re.test(quote))
-            .map(([k]) => k),
-    }));
+    .map((quote) => {
+      if (injection.test(quote))
+        return { quote, tags: ["Untrusted instruction"] };
+      const task =
+        assignment.test(quote) &&
+        (directRequest.test(quote) ||
+          /^(?:finish|sign|return|accept|verify|fill|activate|register|start|action required|your (?:task|assignment)|onboarding|to get started)\b|\b(?:due|must|need to)\b|पूरा करें|जमा करें/i.test(
+            quote,
+          )) &&
+        !/(?:we help|learn (?:how|to)|you can|already|has been|we will|do not|no need to)\b/i.test(
+          quote,
+        );
+      const informational =
+        marketing.test(quote) ||
+        /^(?:send us feedback|check out|please click here to subscribe|want more|did you know|was this you|need help|interested in|have questions|questions|looking for|why wait|please do not reply|please note\b)/i.test(
+          quote,
+        );
+      const tags = Object.entries(patterns)
+        .filter(([k, re]) => {
+          if (k === "Request" || k === "Question") {
+            if (k === "Request" && task) return true;
+            if (
+              informational ||
+              (automated &&
+                !/^(?:please|kindly|you must|you need to|action required)\b/i.test(
+                  quote,
+                ))
+            )
+              return false;
+          }
+          return re.test(quote);
+        })
+        .map(([k]) => k);
+      return { quote, tags };
+    });
 }
-const cache = new WeakMap<Source, ReturnType<typeof facts>>();
+// The message object belongs to its workspace query. Don't put mail or URLs
+// in query keys or persistent storage. Guard against in-place updates too.
+const cache = new WeakMap<Source, ReturnType<typeof analyze>>();
+function analyze(m: Source) {
+  const content = mailContent(m.body);
+  const text = (m.subject || "") + "\n" + content.text;
+  const bulk =
+    m.labels?.some((l) => /CATEGORY_(PROMOTIONS|FORUMS)/.test(l)) ||
+    /newsletter|mailing list|unsubscribe/i.test(m.body);
+  const workflow =
+    /\b(?:workflow|github actions|ci run|build job)\b/i.test(text) &&
+    /failed|failure|cancelled|succeeded|completed|run #/i.test(text);
+  const security =
+    /security alert|suspicious (?:activity|login)|new (?:device|sign.in|login)|unusual activity|unauthori[sz]ed (?:access|login)|password reset|verification code|\b(?:password|otp|passcode|recovery code|private key)\b/i.test(
+      text,
+    );
+  const receipt =
+    /\b(?:payment received|order confirmation|your receipt|receipt for|purchase receipt|payment successful)\b/i.test(
+      text,
+    );
+  const automated =
+    workflow ||
+    security ||
+    receipt ||
+    bulk ||
+    /(?:^|<)(?:no[._-]?reply|notifications?|mailer-daemon|donotreply)@/i.test(
+      m.from,
+    ) ||
+    /automated (?:message|notification)|do not reply|automatic reply|out of office/i.test(
+      text,
+    );
+  const rows = classify(content.parts, automated && !security);
+  // Retain a source-only reference even for a footer-only mail.
+  if (!rows.length && /^unsubscribe\b/i.test(m.body))
+    rows.push({ quote: m.body.slice(0, 11), tags: ["Footer"] });
+  return {
+    body: m.body,
+    from: m.from,
+    subject: m.subject,
+    labels: m.labels?.join(),
+    content,
+    rows,
+    automated,
+    bulk,
+    security,
+    workflow,
+    receipt,
+  };
+}
+export function analysis(m: Source) {
+  const old = cache.get(m);
+  if (
+    old &&
+    old.body === m.body &&
+    old.from === m.from &&
+    old.subject === m.subject &&
+    old.labels === m.labels?.join()
+  )
+    return old;
+  const result = analyze(m);
+  cache.set(m, result);
+  return result;
+}
 export function lines(m: Source) {
-  let v = cache.get(m);
-  if (!v) {
-    v = facts(m.body);
-    cache.set(m, v);
-  }
-  return v;
+  return analysis(m).rows;
+}
+export function canSuggest(m: Source) {
+  const a = analysis(m);
+  return (
+    !a.automated &&
+    !m.labels.includes("SENT") &&
+    !noReplyNeeded.test(a.content.text) &&
+    (asks(m).length > 0 || (!!a.content.text && isAcknowledgement(m)))
+  );
 }
 export const noReplyNeeded =
   /\b(?:no (?:action|reply|response) (?:is )?(?:needed|required|necessary)|(?:you )?(?:do not|don't|need not) (?:need to )?(?:reply|respond|take action)|for (?:your )?information only)\b/i;
@@ -60,7 +164,7 @@ export const noReplyNeeded =
 const acknowledgement =
   /^(?:(?:hi|hello|hey|dear)\b[^\n,.!?]{0,40}[,.!]\s*)?(?:(?:thanks(?: a lot| again)?|thank you(?: very much)?|much appreciated|noted|got it|understood|okay|ok|received|sounds good|will do|best regards|regards|best)[.! ,\s]*)+$/i;
 export function isAcknowledgement(m: Source) {
-  const body = currentText(m.body);
+  const body = analysis(m).content.text;
   if (!body || acknowledgement.test(body.trim())) return true;
   // A sign-off followed by the sender's name is still an acknowledgement.
   // Require the name to match the sender; arbitrary trailing prose could be

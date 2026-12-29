@@ -968,7 +968,13 @@ function Inbox({
                 </button>
               )}
             </div>
-            <div className="mx-reader" key={id}>
+            <div
+              className="mx-reader"
+              key={JSON.stringify([
+                sessionStorage.getItem("currentWorkspace"),
+                id,
+              ])}
+            >
               {selected && (
                 <button ref={back} onClick={returnToList}>
                   <ArrowLeft />

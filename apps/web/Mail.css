@@ -624,7 +624,7 @@
   color: #202124;
   color-scheme: light;
   font:
-    14px/1.45 Arial,
+    1rem/1.45 Arial,
     sans-serif;
   margin: 20px 0;
   padding: 12px;
@@ -704,4 +704,112 @@
   width: 24px;
   height: 24px;
   flex-shrink: 0;
+}
+
+/* Give the panes their own scrollports. Only tables need inline scrolling. */
+.mx-shell,
+.mx-shell > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+@media (min-width: 1101px) {
+  .mx-reading > .mx-reader {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .mx-shell > * {
+    overscroll-behavior-y: contain;
+  }
+}
+.mx-reader {
+  width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.mx-reader
+  :where(
+    article,
+    section,
+    header,
+    details,
+    summary,
+    div,
+    fieldset,
+    legend,
+    label,
+    p,
+    button,
+    a,
+    input,
+    textarea,
+    select,
+    pre,
+    ul,
+    li,
+    strong,
+    small
+  ) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+.mx-reader :is(.grid, fieldset.grid) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mx-reader :is(.row, .mx-row) {
+  flex-wrap: wrap;
+}
+.mx .mx-reader :is(button, .btn, legend, summary) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+}
+.mx-reader pre {
+  white-space: pre-wrap;
+}
+.mx-reader .mx-table {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  margin-block: 0.5em;
+}
+.mx-reader .mx-table > table {
+  display: table;
+  table-layout: auto;
+  max-width: none;
+  width: auto;
+  white-space: normal;
+}
+.mx-reader .mx-table :is(th, td) {
+  min-inline-size: 7ch;
+  overflow-wrap: normal;
+  word-break: normal;
+  padding: 0.35em 0.5em;
+}
+.mx-reader .mx-table a {
+  overflow-wrap: anywhere;
+}
+.mx-reader .mx-summary p {
+  margin-block: 0.35em;
+}
+.mx-reader .mx-summary summary {
+  font-size: 1rem;
+}
+.mx-reader .mx-summary .row {
+  gap: 0.4rem;
+}
+.mx-reader .mx-summary ul {
+  list-style: disc;
+  padding-inline-start: 1.3em;
+}
+.mx-reader .mx-summary li + li {
+  margin-block-start: 0.35em;
+}
+@media (max-width: 600px) {
+  .mx-reader .card {
+    padding: 0.65rem;
+  }
+  .mx-reading > .mx-reader {
+    padding: 10px;
+  }
 }

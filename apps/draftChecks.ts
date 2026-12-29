@@ -1,5 +1,6 @@
 import {
   asks,
+  canSuggest,
   lines,
   injection,
   money,
@@ -74,7 +75,7 @@ export function plan(thread: Source[], target: Source) {
   );
   return {
     last,
-    questions: last.labels.includes("SENT") ? [] : asks(last),
+    questions: canSuggest(last) ? asks(last) : [],
     newer,
     acknowledgement:
       isAcknowledgement(last) || noReplyNeeded.test(currentText(last.body)),
@@ -175,6 +176,11 @@ const responses = {
     ["समय के बारे में ", "तारीख या दूसरा समय सुझाएँ"],
     ["Timing ke liye ", "date ya doosra time batayein"],
   ],
+  owner: [
+    ["The point of contact is ", "name and role"],
+    ["संपर्क के लिए ", "नाम और भूमिका"],
+    ["Contact ke liye ", "naam aur role"],
+  ],
   other: [
     ["", "your response"],
     ["", "अपना उत्तर लिखें"],
@@ -183,6 +189,8 @@ const responses = {
 };
 function replyTopic(text: string, tags: string[]): keyof typeof responses {
   if (injection.test(text)) return "other";
+  if (/^who (?:owns|handles|is responsible|will lead)/i.test(text))
+    return "owner";
   if (/\b(approve|approval|authori[sz]e|sign off)\b|मंज़?ूरी|स्वीकृति/i.test(text))
     return "decision";
   if (

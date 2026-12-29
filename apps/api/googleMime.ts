@@ -1,5 +1,5 @@
 import { formattedMail } from "../formattedMail";
-import { Parser } from "htmlparser2";
+import { htmlText } from "../mailContent";
 import { z } from "zod";
 
 export function base64(data: Uint8Array) {
@@ -35,59 +35,6 @@ export function header(p: Part, name: string) {
     p.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())
       ?.value || ""
   );
-}
-function htmlText(markup: string) {
-  let text = "",
-    hidden = 0;
-  const hiddenTags = new Set([
-    "head",
-    "style",
-    "script",
-    "noscript",
-    "template",
-    "svg",
-  ]);
-  const blocks = new Set([
-    "p",
-    "div",
-    "br",
-    "li",
-    "tr",
-    "h1",
-    "h2",
-    "h3",
-    "section",
-    "blockquote",
-  ]);
-  const links: string[] = [];
-  const parser = new Parser({
-    onopentag(name, attrs) {
-      if (hiddenTags.has(name)) hidden++;
-      if (hidden) return;
-      if (blocks.has(name)) text += "\n";
-      if (name === "li") text += "- ";
-      if (name === "a") links.push(attrs.href || "");
-    },
-    ontext(value) {
-      if (!hidden) text += value.replace(/\s+/g, " ");
-    },
-    onclosetag(name) {
-      if (hiddenTags.has(name)) {
-        hidden--;
-        return;
-      }
-      if (hidden) return;
-      if (name === "a") {
-        const link = links.pop();
-        if (link && /^https?:\/\/[^\s<>]+$/i.test(link) && !text.endsWith(link))
-          text += " <" + link + "> ";
-      }
-      if (name === "td") text += " ";
-      if (blocks.has(name) && name !== "br") text += "\n";
-    },
-  });
-  parser.end(markup);
-  return text.replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n");
 }
 // Only the open reader may request markup. Keep the inbox, search and AI
 // text-only, including messages cached before layout support.

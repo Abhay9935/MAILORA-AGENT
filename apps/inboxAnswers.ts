@@ -1,17 +1,6 @@
-// Extractive mode works without a language model. Quotes stay tied to the source.
-// Keep older quoted requests out of current action and deadline suggestions.
+import { mailContent, directRequest, marketing } from "./mailContent";
 export function currentText(text: string) {
-  const lines: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (
-      /^\s*(?:on .{1,400} wrote:|--+\s*(?:original|forwarded) message\s*--+|begin forwarded message:|--\s*$)/i.test(
-        line,
-      )
-    )
-      break;
-    if (!/^\s*>/.test(line)) lines.push(line);
-  }
-  return lines.join("\n").trim();
+  return mailContent(text).text;
 }
 export type Evidence = {
   id: string;
@@ -29,8 +18,15 @@ const namedDate = new RegExp(
 );
 const dates =
   /\b(deadlines?|due|before|no later than|end of day|\d{4}-\d{2}-\d{2}|by (?:the |next |this )?\w+day|today|tomorrow|tonight|eod|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|saturday|sunday|\d{1,2}[/-]\d{1,2}|\d{1,2}(?::\d\d)?\s?[ap]m)\b/i;
-const tasks =
-  /\b(please|could you|can you|would you|need you|action required|confirm|review|submit|complete|respond|request|approve|send|sign|follow up)\b|\?$/i;
+function taskLine(line: string) {
+  return (
+    !marketing.test(line) &&
+    !/^(?:want more|was this you|did you know|need help|please note)/i.test(
+      line,
+    ) &&
+    (directRequest.test(line) || /[?？؟]$/.test(line))
+  );
+}
 const skip = new Set(
   "find the what when who which from about all unread summarize show please draft reply response messages message email emails latest inbox recent received this should need respond action summary follow next tasks with for and did have any are that tell write give does must answer required can you which needs mine was how newest last one create help suggest regarding could would".split(
     " ",
@@ -94,7 +90,7 @@ export function signals(kind: ReturnType<typeof intent>, line: string) {
   return kind === "dates"
     ? dates.test(line) || namedDate.test(line)
     : kind === "tasks"
-      ? tasks.test(line)
+      ? taskLine(line)
       : false;
 }
 export function keyLines(body: string, question: string, limit = 2) {
@@ -117,7 +113,7 @@ export function keyLines(body: string, question: string, limit = 2) {
         weight:
           (signals(kind, s) ? 10 : 0) +
           terms.filter((w) => words.has(w)).length * 3 +
-          Number(tasks.test(s)) +
+          Number(taskLine(s)) +
           Number(signals("dates", s)) +
           Number(i === 0),
       };
@@ -150,7 +146,7 @@ export function replyTemplate(subject: string, body: string, tone: string) {
         ? "I haven’t confirmed my availability yet."
         : "Which time zone should I use for the proposed time?"
       : "Could you suggest a time and time zone?"
-    : tasks.test(request)
+    : taskLine(request)
       ? "I need to check a few details before I can answer."
       : "I’ve received the information.";
   return (

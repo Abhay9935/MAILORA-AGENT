@@ -1,4 +1,4 @@
-import { currentText } from "./inboxAnswers";
+import { mailContent } from "./mailContent";
 export const tones = ["Friendly", "Formal", "Brief"] as const;
 export type ReplyStyle = {
   tone: (typeof tones)[number];
@@ -21,7 +21,7 @@ export function inferStyle(bodies: string[]) {
     signoffs: string[] = [],
     lengths: number[] = [];
   for (const raw of bodies) {
-    const body = currentText(raw);
+    const body = mailContent(raw, true).text;
     if (!body) continue;
     lengths.push(body.split(/\s+/).length);
     const first = /^(hi|hey|hello|dear|good morning)\b/i.exec(body)?.[1];

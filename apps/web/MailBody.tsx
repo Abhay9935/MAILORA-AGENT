@@ -75,6 +75,16 @@ export default memo(function MailBody({
           <Markdown
             remarkPlugins={[gfm]}
             components={{
+              table: ({ children }) => (
+                <div
+                  className="mx-table"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Email table"
+                >
+                  <table>{children}</table>
+                </div>
+              ),
               img: ({ alt }) =>
                 alt ? "[Image: " + alt + "]" : "[Image blocked]",
               a: ({ href, children }) => {

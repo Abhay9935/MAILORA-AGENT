@@ -1,3 +1,4 @@
+import { dueContext } from "../mailContent";
 import { currentText } from "../inboxAnswers";
 
 export type Item = {
@@ -45,8 +46,12 @@ export type EngineSnapshot = {
 
 // A date without a time is a review target at 23:59 in the initial India timezone.
 export function deadline(text: string, received: number) {
+  const candidate = text
+    .split(/\n+|(?<=[.!?])\s+/)
+    .findLast((line) => dueContext.test(line));
+  if (!candidate) return null;
   const match = /\b(20\d\d-\d\d-\d\d|tomorrow|today)\b/i
-    .exec(text)?.[0]
+    .exec(candidate)?.[0]
     .toLowerCase();
   if (!match) return null;
   const date = /^20/.test(match)
@@ -87,7 +92,7 @@ export function classify(subject: string, body: string) {
     )
   )
     return "task";
-  if (/\b(newsletter|unsubscribe|mailing list)\b/i.test(text))
+  if (/\b(newsletter|unsubscribe|mailing list)\b/i.test(fullText))
     return "subscription";
   return "other";
 }

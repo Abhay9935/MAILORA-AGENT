@@ -8,7 +8,7 @@ test("untrusted markup stays inert while viewing and replying to mail", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const unsafe =
-    '<img src="https://example.invalid/tracker" onerror="alert(1)">';
+    '<img src="https://example.invalid/tracker" onerror="alert(1)"> Can you review the outline?';
   const routes: Record<string, unknown> = {
     status: { email: "test@example.com", scopes: ["gmail"] },
     messages: [
