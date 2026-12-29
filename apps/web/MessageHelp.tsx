@@ -88,7 +88,8 @@ export default function MessageHelp({
     setBusy(true);
     setReply(isReply);
     setAckOnly(false);
-    setAnswers({});
+    // Keep answers to unchanged requests on this message when switching
+    // between summary and reply. The parent keys this component by message.
     setVariant(0);
     show("");
     brief(!isReply);

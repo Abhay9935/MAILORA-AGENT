@@ -250,17 +250,35 @@ test("guided replies preserve user answers and reveal revisions across an acknow
     .getByLabel("Answer 1", { exact: true })
     .fill("Monday afternoon works for me.");
   await expect(selected.getByText(/Partial draft/)).toBeVisible();
+  await selected
+    .getByRole("button", { name: "Summarize", exact: true })
+    .click();
+  await expect(summary).toBeVisible();
+  await selected.getByRole("button", { name: "Suggest reply" }).click();
+  await expect(builder.getByLabel("Answer 1", { exact: true })).toHaveValue(
+    "Monday afternoon works for me.",
+  );
+  await selected.getByRole("button", { name: "Suggest reply" }).click();
+  await expect(builder.getByLabel("Answer 1", { exact: true })).toHaveValue(
+    "Monday afternoon works for me.",
+  );
+  await expect(builder.getByLabel("Answer 2", { exact: true })).toHaveValue("");
   messages.unshift({
     ...source,
     id: "later",
     date: 4000,
-    body: "Thursday is being considered instead.",
+    body: "Thursday is being considered instead. Can you confirm a meeting?",
   });
   await page.getByRole("button", { name: "Sync", exact: true }).click();
   await expect(selected.getByText(/Newer loaded messages exist/)).toBeVisible();
   await expect(builder.getByLabel("Answer 1", { exact: true })).toHaveValue(
     "Monday afternoon works for me.",
   );
+  const later = page.locator("#original-later");
+  await later.locator("summary").first().click();
+  await later.getByRole("button", { name: "Suggest reply" }).click();
+  await expect(later.getByLabel("Answer 1", { exact: true })).toHaveValue("");
+  await later.locator("summary").first().click();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
