@@ -7,10 +7,10 @@ import {
 } from "../draftChecks";
 import { addresses } from "./MailUtils";
 import { Proof, Decision } from "./Decision";
-import { lines, orderedThread, type Source } from "../decision";
+import { lines, money, orderedThread, type Source } from "../decision";
 import Negotiation from "./Negotiation";
 import { defaults, tones, type ReplyStyle } from "../replyStyle";
-import { keyLines } from "../inboxAnswers";
+import { currentText, keyLines } from "../inboxAnswers";
 import { generate } from "./device";
 import { api, refreshPaths, useData } from "./shared";
 import { useState, useMemo } from "react";
@@ -41,6 +41,12 @@ export default function MessageHelp({
   const [reply, setReply] = useState(false);
   const [note, setNote] = useState("");
   const paused = useData("/settings").data?.paused;
+  const commercialContext = subject + " " + currentText(body);
+  const hasNegotiation =
+    money.test(commercialContext) ||
+    /\b(?:counteroffer|negotiat\w*|pric(?:e|ing)|quotation|discount|budget|quote)\b/i.test(
+      commercialContext,
+    );
   const style = useData<ReplyStyle>("/reply-style").data || defaults;
   const [override, setTone] = useState<ReplyStyle["tone"]>();
   const profiles = useData<ToneProfile[]>("/contact-tones");
@@ -196,7 +202,9 @@ export default function MessageHelp({
           Follow up
         </button>
       </div>
-      {!routineNotice(current) && <Negotiation draft={draft} />}
+      {hasNegotiation && !routineNotice(current) && (
+        <Negotiation draft={draft} />
+      )}
       {task !== "" && (
         <div className="card grid gap-2">
           <input

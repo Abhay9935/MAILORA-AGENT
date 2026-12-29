@@ -914,31 +914,17 @@ it("uses a local time zone for recurring events and patches only the chosen occu
     "recurrence",
   );
 });
-it("shares only confirmed public search terms with Crossref", async () => {
+it("retired standalone research never makes an external request", async () => {
   const { env, cookie } = await connected();
-  const mock = vi.fn(async (_url: string) =>
-    Response.json({
-      message: { items: [{ title: ["Solar"], DOI: "10.1000/test" }] },
-    }),
-  );
+  const mock = vi.fn(async () => Response.json({}));
   vi.stubGlobal("fetch", mock);
-  expect((await call(env, "research", cookie, { query: "solar" })).status).toBe(
-    400,
-  );
-  expect(mock).not.toHaveBeenCalled();
   const response = await call(env, "research", cookie, {
     query: "solar",
     approved: true,
-    body: "private",
   });
-  expect(await response.json()).toEqual([
-    {
-      title: "Solar",
-      url: "https://doi.org/10.1000/test",
-      publisher: "Unknown publisher",
-    },
-  ]);
-  expect(mock.mock.calls[0][0]).not.toContain("private");
+  expect(response.status).toBe(410);
+  expect((await response.json()).error).toContain("retired");
+  expect(mock).not.toHaveBeenCalled();
 });
 it("learns only when enabled, leaves saved style alone and clears suggestions", async () => {
   const { env, cookie, member } = await connected();

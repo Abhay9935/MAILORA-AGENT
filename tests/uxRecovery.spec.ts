@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { staticFixture } from "./uiFixture";
 import axe from "axe-core";
+import { defaults } from "../apps/replyStyle";
 
 const message = {
   id: "first",
@@ -30,24 +31,48 @@ async function fixtures(page: Page) {
         json: { error: "Service unavailable" },
       });
     const json =
-      path === "/api/session"
-        ? {
-            authenticated: true,
-            workspace: "synthetic-ui",
-            batchReads: false,
-            email: "demo@example.org",
-          }
-        : path === "/api/google/status"
-          ? { email: "demo@example.org", scopes: ["gmail"] }
-          : path === "/api/google/messages"
-            ? [message]
-            : path === "/api/settings"
-              ? { paused: false, mode: "Shadow" }
-              : path === "/api/priority"
-                ? { enabled: false, senders: [] }
-                : path === "/api/google/labels" || path === "/api/relationships"
+      path === "/api/services"
+        ? [
+            { name: "GitHub", ready: false, active: false, linked: false },
+            { name: "Notion", ready: true, active: false, linked: false },
+            { name: "Slack", ready: false, active: false, linked: true },
+          ]
+        : path === "/api/mailboxes"
+          ? []
+          : path === "/api/engine"
+            ? { items: [], activity: [], stats: {} }
+            : path === "/api/ai"
+              ? {
+                  jobs: [],
+                  paired: false,
+                  online: false,
+                  cloud: false,
+                  used: 0,
+                  limit: 0,
+                }
+              : path === "/api/reply-style"
+                ? defaults
+                : path === "/api/memory" || path === "/api/contact-tones"
                   ? []
-                  : {};
+                  : path === "/api/session"
+                    ? {
+                        authenticated: true,
+                        workspace: "synthetic-ui",
+                        batchReads: false,
+                        email: "demo@example.org",
+                      }
+                    : path === "/api/google/status"
+                      ? { email: "demo@example.org", scopes: ["gmail"] }
+                      : path === "/api/google/messages"
+                        ? [message]
+                        : path === "/api/settings"
+                          ? { paused: false, mode: "Shadow" }
+                          : path === "/api/priority"
+                            ? { enabled: false, senders: [] }
+                            : path === "/api/google/labels" ||
+                                path === "/api/relationships"
+                              ? []
+                              : {};
     return route.fulfill({ json });
   });
   return {
@@ -179,3 +204,84 @@ for (const width of [320, 1280]) {
     }
   });
 }
+
+test("focused navigation removes redundant entries while preserving related views and deep links", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await fixtures(page);
+  await page.goto("/#AI%20Assistant");
+  await expect(
+    page.getByRole("heading", { name: "Ask your inbox" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Research a public topic", { exact: true }),
+  ).toHaveCount(0);
+  const sidebar = page.getByRole("navigation", { name: "All pages" });
+  await expect(sidebar.getByRole("link")).toHaveCount(15);
+  for (const name of [
+    "Relationship Graph",
+    "Opportunities",
+    "Commitments",
+    "Analytics",
+    "AI Memory",
+  ]) {
+    await expect(sidebar.getByRole("link", { name, exact: true })).toHaveCount(
+      0,
+    );
+  }
+  const views = page.getByRole("navigation", { name: "Related views" });
+  await views.getByRole("link", { name: "Reply preferences & memory" }).click();
+  await expect(
+    page.getByRole("heading", { name: "AI Memory", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Communication preferences" }),
+  ).toBeVisible();
+  await sidebar.getByRole("link", { name: "Attention Center" }).click();
+  await views.getByRole("link", { name: "Commitments" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Commitments", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Potential promises from conversations/),
+  ).toBeVisible();
+  await views.getByRole("link", { name: "Opportunities" }).click();
+  await expect(page.getByText(/Review potential offers/)).toBeVisible();
+  await page.goto("/#Analytics");
+  await expect(
+    page.getByRole("heading", { name: "Activity report" }),
+  ).toBeVisible();
+  await expect(
+    views.getByRole("link", { name: "Agent Activity" }),
+  ).toBeVisible();
+  await page.goto("/#Relationship%20Graph");
+  await expect(
+    page.getByRole("heading", { name: "Relationship Graph", exact: true }),
+  ).toBeVisible();
+  await expect(views.getByRole("link", { name: "Contacts" })).toBeVisible();
+  await page.getByRole("button", { name: "Search pages" }).click();
+  await page.getByRole("textbox", { name: "Page name" }).fill("AI Memory");
+  await expect(
+    page
+      .getByRole("dialog", { name: "Command palette" })
+      .getByRole("link", { name: "AI Memory" }),
+  ).toBeVisible();
+});
+
+test("integrations hide unconfigured placeholders but retain connection and disconnect controls", async ({
+  page,
+}) => {
+  await fixtures(page);
+  await page.goto("/#Integrations");
+  await expect(
+    page.getByRole("button", { name: "Connect Notion" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Disconnect Slack" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "GitHub · Available" }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel("Export source")).toBeVisible();
+});

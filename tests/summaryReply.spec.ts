@@ -59,6 +59,9 @@ test("summary preserves revised deadline and keeps the reply editable", async ({
     await page.getByText("Unlock workspace", { exact: true }).click();
   }
   const selected = page.locator("#original-latest");
+  await expect(
+    selected.getByText("Prepare a counteroffer", { exact: true }),
+  ).toHaveCount(0);
   await selected
     .getByRole("button", { name: "Summarize", exact: true })
     .click();
@@ -147,6 +150,11 @@ test("thread proof, hostile model output and cancelling the placeholder warning 
     await page.getByText("Unlock workspace", { exact: true }).click();
   }
   await page.locator(".mx-item button").first().click();
+  await expect(
+    page
+      .locator("#original-second")
+      .getByText("Prepare a counteroffer", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Summarize", exact: true }).click();
   const summary = page.getByRole("region", { name: "Decision summary" });
   await expect(summary).toContainText("Rejected $130 by Monday");
