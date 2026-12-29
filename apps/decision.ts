@@ -61,7 +61,22 @@ const acknowledgement =
   /^(?:(?:hi|hello|hey|dear)\b[^\n,.!?]{0,40}[,.!]\s*)?(?:(?:thanks(?: a lot| again)?|thank you(?: very much)?|much appreciated|noted|got it|understood|okay|ok|received|sounds good|will do|best regards|regards|best)[.! ,\s]*)+$/i;
 export function isAcknowledgement(m: Source) {
   const body = currentText(m.body);
-  return !body || acknowledgement.test(body.trim());
+  if (!body || acknowledgement.test(body.trim())) return true;
+  // A sign-off followed by the sender's name is still an acknowledgement.
+  // Require the name to match the sender; arbitrary trailing prose could be
+  // a new instruction, not a signature.
+  const signature =
+    /(?:^|\n)(?:thanks|thank you|best(?: regards)?|kind regards|regards|sincerely)[,.]?\s*\n([\p{L}][\p{L} .’'-]{0,60})$/iu.exec(
+      body,
+    );
+  if (!signature) return false;
+  const normalize = (s: string) =>
+    s.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  const sender = normalize(m.from.split("<")[0].replace(/^"|"$/g, ""));
+  const name = normalize(signature[1]);
+  if (!sender || ![sender, sender.split(" ")[0]].includes(name)) return false;
+  const withoutSignoff = body.slice(0, signature.index).trim();
+  return !withoutSignoff || acknowledgement.test(withoutSignoff);
 }
 export function asks(m: Source) {
   return lines(m).filter(

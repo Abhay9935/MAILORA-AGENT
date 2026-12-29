@@ -54,6 +54,11 @@ export function Decision({
     ),
     own = m.labels.includes("SENT");
   const previous = chronological.at(-2);
+  const previousUpdate = latestSubstantive(chronological.slice(0, -1));
+  const revised =
+    !single && previousUpdate && !isAcknowledgement(m)
+      ? changes(previousUpdate, m)
+      : [];
   const earlierUpdate =
     !single && isAcknowledgement(m)
       ? latestSubstantive(chronological)
@@ -111,10 +116,12 @@ export function Decision({
         </p>
       ) : (
         <>
-          {!single && previous && changes(previous, m).length > 0 && (
+          {revised.length > 0 && previousUpdate && (
             <p>
-              Compare with previous wording · {changes(previous, m).join(", ")}.
-              Check the timeline before relying on older details.
+              Compare with earlier substantive wording · {revised.join(", ")}.
+              Check the earlier source before relying on older details.
+              <br />
+              <Proof m={previousUpdate} />
             </p>
           )}
           {pick &&

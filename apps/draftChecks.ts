@@ -45,7 +45,7 @@ export function reviewWarnings(
       )
     )
       warnings.push(
-        label + " differs from the latest message. Check the original.",
+        label + " differs from the selected source. Check the original.",
       );
   }
   return warnings;
@@ -87,6 +87,7 @@ export function safeDraft(
   style: ReplyStyle,
   sender: string,
   variant = 0,
+  answers: readonly string[] = [],
 ) {
   const body = currentText(info.last.body);
   const hindi = /[\u0900-\u097f]/.test(body),
@@ -110,6 +111,10 @@ export function safeDraft(
       ? info.questions
       : [{ quote: body, tags: [] as string[] }]
   ).map(({ quote, tags }, i) => {
+    // The user supplies the answer, not the email or local model. Leave
+    // unanswered requests visibly incomplete instead of guessing.
+    const answer = answers[i]?.trim();
+    if (answer && info.questions.length) return answer;
     const topic = replyTopic(quote, tags);
     const [lead, detail] = responses[topic][language];
     const prefix = style.tone === "Brief" ? "" : lead;

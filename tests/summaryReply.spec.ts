@@ -28,7 +28,7 @@ test("summary preserves revised deadline and keeps the reply editable", async ({
       ...base,
       id: "latest",
       date: 3000,
-      body: "Thanks.\n> Please submit by Friday.",
+      body: "Thanks,\nAlex\n> Please submit by Friday.",
     },
     {
       ...base,
@@ -178,5 +178,113 @@ test("thread proof, hostile model output and cancelling the placeholder warning 
   expect(dialog.message()).toContain("placeholder");
   await dialog.dismiss();
   await submit;
+  expect(sent).toBe(0);
+});
+
+test("guided replies preserve user answers and reveal revisions across an acknowledgement", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "LanguageModel", { value: undefined }),
+  );
+  const source = {
+    threadId: "guided-thread",
+    from: "Alex Example <alex@example.invalid>",
+    to: "owner@example.invalid",
+    cc: "",
+    labels: ["INBOX"],
+    attachments: [],
+    subject: "Synthetic project meeting",
+  };
+  const messages = [
+    {
+      ...source,
+      id: "revision",
+      date: 3000,
+      body: "The deadline moved to Monday. Can you confirm a meeting? Please share the report.",
+    },
+    { ...source, id: "ack", date: 2000, body: "Noted.\nRegards,\nAlex" },
+    { ...source, id: "old", date: 1000, body: "The deadline is Friday." },
+  ];
+  let sent = 0;
+  await page.route("**/api/google/**", (route) => {
+    const path = new URL(route.request().url()).pathname.split("/").pop();
+    if (path === "send") sent++;
+    return route.fulfill({
+      json:
+        path === "status"
+          ? { email: source.to, scopes: ["gmail"] }
+          : path === "messages"
+            ? messages
+            : [],
+    });
+  });
+  await page.goto("/#Smart%20Inbox?message=revision");
+  if (!fixtureOnly) {
+    await page
+      .getByLabel("Owner password", { exact: true })
+      .fill(process.env.TEST_PASSWORD!);
+    await page.getByText("Unlock workspace", { exact: true }).click();
+  }
+  const selected = page.locator("#original-revision");
+  await selected
+    .getByRole("button", { name: "Summarize", exact: true })
+    .click();
+  const summary = selected.getByRole("region", { name: "Decision summary" });
+  await expect(
+    summary.getByText(/Compare with earlier substantive wording · Date/),
+  ).toBeVisible();
+  await selected.getByRole("button", { name: "Suggest reply" }).click();
+  const builder = selected.getByRole("group", { name: "Answer requests" });
+  await expect(builder).toBeVisible();
+  await builder
+    .getByLabel("Answer 1", { exact: true })
+    .fill("Monday afternoon works for me.");
+  await expect(selected.getByText(/Partial draft/)).toBeVisible();
+  messages.unshift({
+    ...source,
+    id: "later",
+    date: 4000,
+    body: "Thursday is being considered instead.",
+  });
+  await page.getByRole("button", { name: "Sync", exact: true }).click();
+  await expect(selected.getByText(/Newer loaded messages exist/)).toBeVisible();
+  await expect(builder.getByLabel("Answer 1", { exact: true })).toHaveValue(
+    "Monday afternoon works for me.",
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await builder
+    .getByLabel("Answer 2", { exact: true })
+    .fill("The report is not ready yet.");
+  await expect(
+    selected.getByText(/All requests have your answers/),
+  ).toBeVisible();
+  await selected
+    .getByRole("button", { name: "Use acknowledgement instead" })
+    .click();
+  await expect(builder).toBeHidden();
+  await selected
+    .getByRole("button", { name: "Return to detailed reply" })
+    .click();
+  await expect(builder.getByLabel("Answer 1", { exact: true })).toHaveValue(
+    "Monday afternoon works for me.",
+  );
+  await selected.getByRole("button", { name: "Edit reply" }).click();
+  const body = page.getByLabel("Message", { exact: true });
+  await expect(body).toHaveValue(
+    /Monday afternoon works for me.[\s\S]*The report is not ready yet./,
+  );
+  await expect(body).not.toHaveValue(/\[/);
+  await expect(
+    page.getByText(/Date or time differs from the selected source/),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("dialog").getByText(/Newer loaded messages exist/),
+  ).toBeVisible();
   expect(sent).toBe(0);
 });

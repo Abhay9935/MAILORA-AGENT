@@ -200,3 +200,55 @@ test("recognizes an explicit no-reply notice without treating it as a request", 
   expect(plan([notice], notice).questions).toHaveLength(0);
   expect(plan([notice], notice).acknowledgement).toBe(true);
 });
+
+test("guided reply uses only authored answers and leaves missing requests as placeholders", () => {
+  const mail = {
+    ...m,
+    body: "Can we meet tomorrow? Please share the report.\n> Please approve the invoice.",
+  };
+  const context = plan([mail], mail);
+  const partial = safeDraft(context, defaults, mail.from, 0, [
+    "Tuesday afternoon works for me.",
+    " ",
+  ]);
+  expect(partial).toContain("Tuesday afternoon works for me.");
+  expect(partial).toMatch(/\[how and when you can share it 2\]/);
+  expect(partial).not.toContain("invoice");
+  const complete = safeDraft(context, defaults, mail.from, 0, [
+    "Tuesday afternoon works for me.",
+    "The report is not ready yet.",
+  ]);
+  expect(complete).toContain("The report is not ready yet.");
+  expect(placeholder.test(complete)).toBe(false);
+});
+
+test("short acknowledgements with ordinary signatures do not replace substantive updates", () => {
+  expect(
+    isAcknowledgement({
+      ...m,
+      from: "Alex Example <alex@example.invalid>",
+      body: "Thanks,\nAlex",
+    }),
+  ).toBe(true);
+  expect(
+    isAcknowledgement({
+      ...m,
+      from: "Alex Example <alex@example.invalid>",
+      body: "Got it.\nKind regards,\nAlex Example",
+    }),
+  ).toBe(true);
+  expect(
+    isAcknowledgement({
+      ...m,
+      from: "Alex Example <alex@example.invalid>",
+      body: "Please review the report.\nThanks,\nAlex",
+    }),
+  ).toBe(false);
+  expect(
+    isAcknowledgement({
+      ...m,
+      from: "Alex Example <alex@example.invalid>",
+      body: "Thanks,\nPlease send the report",
+    }),
+  ).toBe(false);
+});

@@ -62,10 +62,28 @@ export default function MessageHelp({
   const [summary, brief] = useState(false);
   const [pick, choose] = useState<string>();
   const [ackOnly, setAckOnly] = useState(false);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [variant, setVariant] = useState(0);
+  const keyFor = (quote: string, i: number) => `${i}:${quote}`;
+  const entered =
+    info?.questions.map((x, i) => answers[keyFor(x.quote, i)] || "") || [];
+  const answered = entered.filter((value) => value.trim()).length;
+  const preview =
+    text && reply && !ackOnly && info
+      ? safeDraft(
+          info,
+          { ...style, ...profile, tone },
+          sender,
+          variant,
+          entered,
+        )
+      : text;
   async function run(isReply: boolean) {
     setBusy(true);
     setReply(isReply);
     setAckOnly(false);
+    setAnswers({});
+    setVariant(0);
     show("");
     brief(!isReply);
     try {
@@ -105,6 +123,7 @@ export default function MessageHelp({
         setNote("Optional acknowledgement only · Review before sending.");
         return;
       }
+      setVariant(choice === "1" ? 1 : 0);
       show(
         safeDraft(
           context,
@@ -229,7 +248,13 @@ export default function MessageHelp({
       )}
       {text && (
         <div className="card mt-3">
-          <small>{note}</small>
+          <small>
+            {!ackOnly && answered > 0
+              ? answered === info?.questions.length
+                ? "All requests have your answers · Review before sending."
+                : "Partial draft · Fill remaining brackets before sending."
+              : note}
+          </small>
           {info && (
             <div className="break-words">
               {info.unsafe && (
@@ -262,6 +287,38 @@ export default function MessageHelp({
                   No clear question found. Check the original before drafting.
                 </p>
               )}
+              {!ackOnly && info.questions.length > 0 && (
+                <fieldset
+                  className="card grid gap-2 my-2"
+                  aria-label="Answer requests"
+                >
+                  <legend>
+                    Complete this reply ({answered}/{info.questions.length})
+                  </legend>
+                  <p>
+                    Write your own answers. Mailora will put them into the
+                    editable draft without inventing commitments.
+                  </p>
+                  {info.questions.map((x, i) => (
+                    <label key={keyFor(x.quote, i)} className="grid gap-1">
+                      Answer {i + 1} · {x.quote}
+                      <textarea
+                        aria-label={`Answer ${i + 1}`}
+                        value={entered[i] || ""}
+                        maxLength={2000}
+                        rows={2}
+                        placeholder="Your answer (optional)"
+                        onChange={(e) =>
+                          setAnswers((old) => ({
+                            ...old,
+                            [keyFor(x.quote, i)]: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                  ))}
+                </fieldset>
+              )}
               <details>
                 <summary>
                   Conversation context · check earlier decisions and promises
@@ -275,7 +332,7 @@ export default function MessageHelp({
             </div>
           )}
           <p className="whitespace-pre-wrap break-words">
-            {text
+            {preview
               .split(/(\[[^\]\n]+\])/g)
               .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
           </p>
@@ -315,7 +372,7 @@ export default function MessageHelp({
               </button>
             )}
             {reply && (
-              <button className="btn primary" onClick={() => draft(text)}>
+              <button className="btn primary" onClick={() => draft(preview)}>
                 Edit reply
               </button>
             )}

@@ -568,7 +568,6 @@ function Inbox({
         : [],
     [selected, messages],
   );
-  const version = thread.map((x) => x.id + "-" + x.date).join(",");
   useEffect(() => preview({}), [selected?.threadId]);
   const pendingSearch = useRef<AbortController | null>(null);
   useEffect(() => () => pendingSearch.current?.abort(), []);
@@ -683,6 +682,8 @@ function Inbox({
       subject: m.subject.replace(/^(?!Re:)/i, "Re: "),
       threadId: m.threadId,
       context: thread,
+      sourceBody: m.body,
+      sourceId: m.id,
     });
   }
   useEffect(() => {
@@ -1136,7 +1137,7 @@ function Inbox({
                     thread={thread}
                     previews={previews}
                     sender={m.labels.includes("SENT") ? m.to : m.from}
-                    key={version}
+                    key={m.id + "-" + m.date}
                     body={m.body}
                     subject={m.subject}
                     draft={(text) => reply(m, false, text)}
