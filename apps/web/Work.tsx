@@ -77,7 +77,9 @@ function Control() {
         <h2>Inbox autonomy</h2>
         <p>
           These settings affect newly processed messages. Try Shadow first and
-          review Agent Activity before enabling automatic task creation.
+          review Agent Activity before enabling automatic task creation. Shadow
+          does not pause previously scheduled deliveries or other background
+          work. Use Pause above to stop pending deliveries and agent work.
         </p>
         <div className="wk-charts">
           {(Object.keys(modes) as Array<keyof typeof modes>).map((name) => (

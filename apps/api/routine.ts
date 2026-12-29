@@ -143,62 +143,14 @@ app.post("/priority", async (c) => {
   return c.json({ ok: true });
 });
 
-app.post("/research", async (c) => {
-  const { query } = z
-    .object({
-      query: z
-        .string()
-        .trim()
-        .min(2)
-        .max(140)
-        .regex(/^[\p{L}\p{N} ,'’()-]+$/u),
-      approved: z.literal(true),
-    })
-    .parse(await c.req.json());
-  const params = new URLSearchParams({
-    "query.title": query,
-    rows: "5",
-    select: "title,DOI,published,publisher,abstract",
-  });
-  const res = await fetch("https://api.crossref.org/works?" + params, {
-    redirect: "manual",
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!res.ok)
-    return c.json({ error: "Research is unavailable. Try again later." }, 502);
-  const response = z
-    .object({
-      message: z.object({
-        items: z.array(
-          z.object({
-            title: z.array(z.string()).optional(),
-            DOI: z.string(),
-            publisher: z.string().optional(),
-            abstract: z.string().optional(),
-            published: z
-              .object({ "date-parts": z.array(z.array(z.number())) })
-              .optional(),
-          }),
-        ),
-      }),
-    })
-    .parse(await res.json());
-  return c.json(
-    response.message.items
-      .filter((x) => x.title?.length && /^10\.\d+\//.test(x.DOI))
-      .map((x) => ({
-        title: x.title![0].slice(0, 300),
-        publisher: x.publisher || "Unknown publisher",
-        year: x.published?.["date-parts"][0]?.[0],
-        url:
-          "https://doi.org/" +
-          x.DOI.split("/").map(encodeURIComponent).join("/"),
-        abstract: x.abstract
-          ?.slice(0, 2500)
-          .replace(/<[^>]*>/g, " ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 500),
-      })),
-  );
-});
+// Retired: public academic search is unrelated to inbox management. Keep a
+// clear response for older cached clients without contacting a third party.
+app.post("/research", (c) =>
+  c.json(
+    {
+      error:
+        "Public research has been retired. Use Ask your inbox for email research.",
+    },
+    410,
+  ),
+);

@@ -677,3 +677,31 @@
   border-inline-start: 2px solid #ccc;
   padding-inline-start: 1em;
 }
+
+.mx-shortcuts {
+  margin-top: 8px;
+  color: var(--muted);
+}
+.mx-shortcuts summary {
+  width: fit-content;
+  padding: 6px 4px;
+}
+.mx-shortcuts[open] {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+.mx-shortcuts label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+.mx-shortcuts p {
+  margin-top: 6px;
+}
+.mx-shortcuts input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}

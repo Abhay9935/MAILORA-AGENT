@@ -1,6 +1,7 @@
 import { WriteLocal } from "./WriteLocal";
 import { PersonTone } from "./PersonTone";
 import { placeholder, reviewWarnings } from "../draftChecks";
+import { currentText } from "../inboxAnswers";
 import { addresses } from "./MailUtils";
 import type { ContactRecord } from "../api/relationships";
 import { useQuery } from "@tanstack/react-query";
@@ -19,7 +20,15 @@ export type Draft = {
   body: string;
   html?: string;
   threadId?: string;
-  context?: { body: string; from: string; to: string; cc: string }[];
+  context?: {
+    id?: string;
+    body: string;
+    from: string;
+    to: string;
+    cc: string;
+  }[];
+  sourceBody?: string;
+  sourceId?: string;
 };
 export const empty: Draft = { to: "", cc: "", bcc: "", subject: "", body: "" };
 export type Contact = { name: string; email: string };
@@ -75,7 +84,7 @@ export function Compose({
   notify: (text: string) => void;
 }) {
   const account = useData("/session").data;
-  const { context, ...mail } = initial;
+  const { context, sourceBody, sourceId, ...mail } = initial;
   const [draft, setDraft] = useState(mail);
   function edited() {
     revision.current++;
@@ -106,10 +115,15 @@ export function Compose({
   const [files, setFiles] = useState<File[]>([]);
   const warnings = reviewWarnings(
     content,
-    context?.at(-1)?.body || "",
+    currentText(sourceBody ?? context?.at(-1)?.body ?? ""),
     files.length,
     extra,
   );
+  const latestSource = context?.at(-1);
+  if (sourceId && latestSource?.id && latestSource.id !== sourceId)
+    warnings.push(
+      "Newer loaded messages exist. Review them before sending this reply to an earlier message.",
+    );
   const [busy, lock] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");

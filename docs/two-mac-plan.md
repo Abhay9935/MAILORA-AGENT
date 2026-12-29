@@ -24,7 +24,7 @@ Changes in this area must preserve sign-in and existing workspace data.
 - [x] A16 Voice commands with confirmation for changes
 - [x] A17 Optional ongoing style learning with user review and deletion
 - [x] A18 Negotiation assistance within user-defined limits and approval before sending
-- [x] A19 Independent research with sources and explicit approval for sharing data
+- [x] A19 Independent research with sources and explicit approval for sharing data (retired in the focused inbox release)
 
 ### Part A usage and limits
 
@@ -42,7 +42,7 @@ Changes in this area must preserve sign-in and existing workspace data.
 - AI Assistant → Use your own local model. Load a compatible, trusted GGUF chat model or an embedding model under 1.5 GB each. Models are user supplied. Search by meaning uses the cached inbox, not uncached messages or attachments. Speed and quality depend on the model and device. A tiny test model verified execution in Chromium only.
 - AI Assistant → Dictate locally. On browsers with local speech support try “open Smart Inbox” or “create task call Alex”. Task creation requires confirmation.
 - AI Memory → Enable daily suggestions. Review and save explicitly. Stop and delete suggestions to clear. Restore defaults separately for saved preferences.
-- Open a message → Prepare a counteroffer. Set the offer, target and private price limit. Review the draft before sending. AI Assistant → Research a public topic. Approve public search terms for Crossref. Returns up to five cited publications with excerpts when available. No browsing arbitrary sites.
+- Open a message → Prepare a counteroffer. Set the offer, target and private price limit. Review the draft before sending. Standalone public publication search has been retired; the AI Assistant focuses on inbox evidence.
 - Normal sign-in lets Google choose whether to show the account picker. Returning connected accounts open Smart Inbox. Use another Google account explicitly requests the picker. Google controls security warnings, consent and verification.
 - Checked items indicate implemented beta functionality within the limits above. External delivery, device compatibility and live Google grants still need user testing.
 

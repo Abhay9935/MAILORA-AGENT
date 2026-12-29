@@ -13,6 +13,10 @@ Use this guide to choose what to test. A feature can depend on browser support, 
 | [Connections](docs/personal-connections.md) | Preview imports and review suggested tasks | Live provider connections depend on registration and configuration. |
 | Devices | Install the web app in supported browsers and opt into offline reading | Local copies require care on shared devices. Native mobile builds are experimental. |
 
+## Focused workspace
+
+The primary navigation emphasizes inbox, tasks, attention, contacts and automation. Relationship Graph is available inside Contacts; Commitments and Opportunities inside Attention Center; Analytics inside Agent Activity; and reply preferences/AI Memory inside AI Assistant. Existing bookmarks and saved records remain available. Standalone public publication search is retired because it does not help manage email and adds an unrelated external query path. Counteroffer tools appear only for mail with commercial signals; disconnected, unconfigured optional services no longer create empty integration cards.
+
 ## Release priorities
 
 - Validate Google consent, mailbox isolation, reconnection and data deletion with dedicated test accounts.

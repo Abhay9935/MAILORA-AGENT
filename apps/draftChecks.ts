@@ -4,6 +4,9 @@ import {
   injection,
   money,
   dateSignal,
+  orderedThread,
+  isAcknowledgement,
+  noReplyNeeded,
   type Source,
 } from "./decision";
 import { currentText } from "./inboxAnswers";
@@ -42,17 +45,18 @@ export function reviewWarnings(
       )
     )
       warnings.push(
-        label + " differs from the latest message. Check the original.",
+        label + " differs from the selected source. Check the original.",
       );
   }
   return warnings;
 }
 export function plan(thread: Source[], target: Source) {
-  const incoming = thread.filter(
-    (m) => !m.labels.includes("SENT") && m.from === target.from,
-  );
-  const last = incoming.at(-1) || target;
-  const history = thread.flatMap((m) =>
+  // The edit action replies to the selected message. Keep its requests
+  // aligned with that recipient, even when another message came later.
+  const ordered = orderedThread(thread);
+  const last = target;
+  const newer = ordered.filter((m) => m.date > target.date);
+  const history = ordered.flatMap((m) =>
     lines(m)
       .filter((x) =>
         x.tags.some((k) =>
@@ -70,7 +74,10 @@ export function plan(thread: Source[], target: Source) {
   );
   return {
     last,
-    questions: asks(last),
+    questions: last.labels.includes("SENT") ? [] : asks(last),
+    newer,
+    acknowledgement:
+      isAcknowledgement(last) || noReplyNeeded.test(currentText(last.body)),
     history,
     unsafe: thread.some((m) => injection.test(m.body + " " + m.subject)),
   };
@@ -80,6 +87,7 @@ export function safeDraft(
   style: ReplyStyle,
   sender: string,
   variant = 0,
+  answers: readonly string[] = [],
 ) {
   const body = currentText(info.last.body);
   const hindi = /[\u0900-\u097f]/.test(body),
@@ -103,6 +111,10 @@ export function safeDraft(
       ? info.questions
       : [{ quote: body, tags: [] as string[] }]
   ).map(({ quote, tags }, i) => {
+    // The user supplies the answer, not the email or local model. Leave
+    // unanswered requests visibly incomplete instead of guessing.
+    const answer = answers[i]?.trim();
+    if (answer && info.questions.length) return answer;
     const topic = replyTopic(quote, tags);
     const [lead, detail] = responses[topic][language];
     const prefix = style.tone === "Brief" ? "" : lead;
@@ -197,4 +209,33 @@ function replyTopic(text: string, tags: string[]): keyof typeof responses {
   if (tags.includes("Date") || /\b(when|deadline|kab)\b|कब|तारीख/i.test(text))
     return "timing";
   return "other";
+}
+
+// A ready-to-edit acknowledgement is an alternative, not an answer to the
+// questions in the source. It makes no claim about availability, payment,
+// completed work, attachments or promises.
+export function acknowledgementDraft(
+  style: ReplyStyle,
+  sender: string,
+  body: string,
+) {
+  const current = currentText(body);
+  const hindi = /[\u0900-\u097f]/.test(current);
+  const mixed = /\b(kal|aaj|bhej\w*|karo|hai|kya)\b/i.test(current);
+  const text = hindi
+    ? "आपका संदेश मिला, धन्यवाद।"
+    : mixed
+      ? "Aapka message mila, dhanyavaad."
+      : style.tone === "Formal"
+        ? "Thank you for your message. I acknowledge receipt."
+        : "Thanks for your message.";
+  return wrapReply(
+    text,
+    {
+      ...style,
+      greeting: style.greeting || (hindi ? "नमस्ते" : mixed ? "Namaste" : ""),
+      closing: style.closing || (hindi ? "सादर" : mixed ? "Dhanyavaad" : ""),
+    },
+    sender,
+  );
 }

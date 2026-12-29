@@ -53,10 +53,75 @@ export function lines(m: Source) {
   }
   return v;
 }
+export const noReplyNeeded =
+  /\b(?:no (?:action|reply|response) (?:is )?(?:needed|required|necessary)|(?:you )?(?:do not|don't|need not) (?:need to )?(?:reply|respond|take action)|for (?:your )?information only)\b/i;
+
+// A short acknowledgement does not erase the preceding substantive update.
+const acknowledgement =
+  /^(?:(?:hi|hello|hey|dear)\b[^\n,.!?]{0,40}[,.!]\s*)?(?:(?:thanks(?: a lot| again)?|thank you(?: very much)?|much appreciated|noted|got it|understood|okay|ok|received|sounds good|will do|best regards|regards|best)[.! ,\s]*)+$/i;
+export function isAcknowledgement(m: Source) {
+  const body = currentText(m.body);
+  if (!body || acknowledgement.test(body.trim())) return true;
+  // A sign-off followed by the sender's name is still an acknowledgement.
+  // Require the name to match the sender; arbitrary trailing prose could be
+  // a new instruction, not a signature.
+  const signature =
+    /(?:^|\n)(?:thanks|thank you|best(?: regards)?|kind regards|regards|sincerely)[,.]?\s*\n([\p{L}][\p{L} .’'-]{0,60})$/iu.exec(
+      body,
+    );
+  if (!signature) return false;
+  const normalize = (s: string) =>
+    s.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  const sender = normalize(m.from.split("<")[0].replace(/^"|"$/g, ""));
+  const name = normalize(signature[1]);
+  if (!sender || ![sender, sender.split(" ")[0]].includes(name)) return false;
+  const withoutSignoff = body.slice(0, signature.index).trim();
+  return !withoutSignoff || acknowledgement.test(withoutSignoff);
+}
 export function asks(m: Source) {
-  return lines(m).filter((x) =>
-    x.tags.some((k) => k === "Request" || k === "Question"),
+  return lines(m).filter(
+    (x) =>
+      !noReplyNeeded.test(x.quote) &&
+      x.tags.some((k) => k === "Request" || k === "Question"),
   );
+}
+export function orderedThread(thread: Source[]) {
+  return [...thread].sort((a, b) => a.date - b.date);
+}
+export function latestSubstantive(thread: Source[]) {
+  return orderedThread(thread).findLast((m) => !isAcknowledgement(m));
+}
+// Prioritize requests, decisions and precise facts over a greeting or footer.
+// Still show exact source wording, never a model paraphrase.
+export function summaryPoints(rows: ReturnType<typeof facts>, limit = 3) {
+  return rows
+    .map((row, index) => ({
+      row,
+      index,
+      weight:
+        row.tags.reduce(
+          (n, tag) =>
+            n +
+            (tag === "Untrusted instruction"
+              ? -100
+              : ["Question", "Request", "Decision", "Blocker"].includes(tag)
+                ? 8
+                : ["Date", "Amount", "Promise"].includes(tag)
+                  ? 5
+                  : 2),
+          0,
+        ) -
+        (/^(?:hi|hello|hey|dear|thanks|thank you|best|regards)\b[^.!?]{0,50}$/i.test(
+          row.quote,
+        )
+          ? 5
+          : 0),
+    }))
+    .filter(({ row }) => !row.tags.includes("Untrusted instruction"))
+    .sort((a, b) => b.weight - a.weight || a.index - b.index)
+    .slice(0, limit)
+    .sort((a, b) => a.index - b.index)
+    .map(({ row }) => row);
 }
 export function points(rows: ReturnType<typeof facts>) {
   const tagged = rows.filter((x) => x.tags.length);

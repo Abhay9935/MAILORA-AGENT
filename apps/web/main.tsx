@@ -88,6 +88,15 @@ const groups = [
   ["System", "Integrations", "Security", "Settings"],
 ];
 const pages = groups.flatMap((g) => g.slice(1));
+// Keep stable deep links and command-search results, but put alternate views
+// beside the primary workflow rather than repeating them in the sidebar.
+const relatedViews = [
+  ["Contacts", "Relationship Graph"],
+  ["Attention Center", "Commitments", "Opportunities"],
+  ["Agent Activity", "Analytics"],
+  ["AI Assistant", "AI Memory"],
+];
+const secondaryViews = new Set(relatedViews.flatMap((group) => group.slice(1)));
 const shortcuts = [
   ["Command Center", "Home"],
   ["Smart Inbox", "Inbox"],
@@ -202,6 +211,14 @@ function Shell() {
     mutationFn: () => api("/settings", { paused: !paused }),
     onSuccess: () => refreshPaths("/settings", "/engine"),
   });
+  const logout = useMutation({
+    mutationFn: () => api("/logout", {}),
+    onSuccess: () => {
+      sessionStorage.clear();
+      location.replace("/");
+      location.reload();
+    },
+  });
   function command() {
     search("");
     palette.current?.showModal();
@@ -235,7 +252,7 @@ function Shell() {
     applyTheme(next);
     localStorage.theme = next ? "light" : "dark";
   }
-  function link(p: string) {
+  function link(p: string, section = false) {
     const Icon = icons[pages.indexOf(p)];
     return (
       <a
@@ -245,7 +262,17 @@ function Shell() {
           show(false);
           palette.current?.close();
         }}
-        aria-current={page === p ? "page" : undefined}
+        aria-current={
+          page === p
+            ? "page"
+            : section &&
+                relatedViews.some(
+                  ([parent, ...children]) =>
+                    parent === p && children.includes(page),
+                )
+              ? "location"
+              : undefined
+        }
       >
         <Icon size={17} />
         {p}
@@ -255,6 +282,7 @@ function Shell() {
   const matches = pages.filter((p) =>
     p.toLowerCase().includes(query.trim().toLowerCase()),
   );
+  const views = relatedViews.find((group) => group.includes(page));
   const sidebar = (
     <aside id="sidebar" className="sidebar">
       <div className="sidebar-top">
@@ -265,14 +293,15 @@ function Shell() {
           </button>
         )}
       </div>
-      <small className="px-3 break-all">
+      <small className="workspace-account">
         {session.data?.email ? (
           <a
             onClick={() => show(false)}
             href="#Integrations"
             title="Manage Gmail accounts"
           >
-            {session.data.email} · Accounts
+            <span className="account-email">{session.data.email}</span>
+            <span className="account-action">Manage accounts</span>
           </a>
         ) : (
           "Administrator"
@@ -285,25 +314,36 @@ function Shell() {
               {g}
               <ChevronDown size={14} />
             </summary>
-            {links.map(link)}
+            {links
+              .filter((p) => !secondaryViews.has(p))
+              .map((p) => link(p, true))}
           </details>
         ))}
       </nav>
-      <button
-        onClick={async () => {
-          await api("/logout", {});
-          sessionStorage.clear();
-          location.replace("/");
-          location.reload();
-        }}
-      >
+      {logout.error && (
+        <p role="alert" className="logout-error">
+          {logout.error.message}
+        </p>
+      )}
+      <button disabled={logout.isPending} onClick={() => logout.mutate()}>
         <LogOut size={17} />
-        Sign out
+        {logout.isPending ? "Signing out…" : "Sign out"}
       </button>
     </aside>
   );
   return (
     <div className={fold ? "shell fold" : "shell"}>
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          heading.current?.focus();
+          heading.current?.scrollIntoView({ block: "start" });
+        }}
+      >
+        Skip to main content
+      </a>
       {mobile ? (
         <dialog
           className="drawer"
@@ -380,10 +420,24 @@ function Shell() {
             {paused ? "Resume" : "Pause"} <span>agents</span>
           </button>
         </header>
-        <main className="content">
+        <main className="content" id="main-content">
           <h1 ref={heading} tabIndex={-1}>
             {page}
           </h1>
+          {views && (
+            <nav className="row" aria-label="Related views">
+              {views.map((view) => (
+                <a
+                  className="btn"
+                  key={view}
+                  href={"#" + encodeURIComponent(view)}
+                  aria-current={page === view ? "page" : undefined}
+                >
+                  {view === "AI Memory" ? "Reply preferences & memory" : view}
+                </a>
+              ))}
+            </nav>
+          )}
           {paused && (
             <p role="status">
               Agents paused, including automatic replies · In-flight requests
@@ -459,7 +513,7 @@ function Shell() {
         {!matches.length && (
           <p role="status">No matching pages. Try another name.</p>
         )}
-        {matches.map(link)}
+        {matches.map((p) => link(p))}
         <button className="btn" onClick={() => palette.current?.close()}>
           Close
         </button>
@@ -475,7 +529,22 @@ function App() {
   const session = useData("/session");
   if (session.error)
     return (
-      <p role="alert">Cannot reach Mailora. Check the Worker and reload.</p>
+      <main className="session-error">
+        <section className="card">
+          <Brand />
+          <h1>Unable to open Mailora</h1>
+          <p role="alert">
+            Cannot reach Mailora. Check your connection and try again.
+          </p>
+          <button
+            className="btn primary"
+            disabled={session.isFetching}
+            onClick={() => void session.refetch()}
+          >
+            {session.isFetching ? "Retrying…" : "Try again"}
+          </button>
+        </section>
+      </main>
     );
   if (!session.data)
     return (

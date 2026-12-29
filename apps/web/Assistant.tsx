@@ -1,7 +1,6 @@
 import { deviceContext } from "./deviceContext";
 import { answerFrom } from "../attention";
 import { safeDraft, plan } from "../draftChecks";
-import Research from "./Research";
 import LocalSetup from "./LocalSetup";
 import { semantic, loaded } from "./localModels";
 import ReplySettings from "./ReplySettings";
@@ -390,7 +389,6 @@ function Chat() {
   }
   return (
     <div className="grid gap-5 max-w-4xl">
-      <Research />
       <form
         className="card grid gap-4"
         onSubmit={(e) => {

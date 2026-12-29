@@ -429,6 +429,13 @@ function Inbox({
   const [id, select] = useState(source);
   const [checked, check] = useState<string[]>([]);
   const [query, setQuery] = useState("");
+  const [shortcuts, setShortcuts] = useState(() => {
+    try {
+      return localStorage.getItem("mailora.inbox-shortcuts") !== "off";
+    } catch {
+      return true;
+    }
+  });
   const [search, results] = useState<Message[]>();
   const [next, page] = useState<string>();
   const [submitted, submit] = useState("");
@@ -561,7 +568,6 @@ function Inbox({
         : [],
     [selected, messages],
   );
-  const version = thread.map((x) => x.id + "-" + x.date).join(",");
   useEffect(() => preview({}), [selected?.threadId]);
   const pendingSearch = useRef<AbortController | null>(null);
   useEffect(() => () => pendingSearch.current?.abort(), []);
@@ -676,6 +682,8 @@ function Inbox({
       subject: m.subject.replace(/^(?!Re:)/i, "Re: "),
       threadId: m.threadId,
       context: thread,
+      sourceBody: m.body,
+      sourceId: m.id,
     });
   }
   useEffect(() => {
@@ -684,16 +692,20 @@ function Inbox({
         e.ctrlKey ||
         e.metaKey ||
         e.altKey ||
+        e.isComposing ||
+        e.shiftKey ||
         document.querySelector("dialog[open]") ||
         (e.target as HTMLElement)?.isContentEditable ||
         (e.target as Element)?.matches("input,textarea,select")
       )
         return;
-      if (e.key === "c") compose(empty);
       if (e.key === "Escape") {
         if (selected) returnToList();
         else check([]);
+        return;
       }
+      if (!shortcuts || e.repeat) return;
+      if (e.key === "c") compose(empty);
       if (e.key === "r" && selected) reply(selected);
       if (e.key === "j" || e.key === "k") {
         const next =
@@ -770,6 +782,32 @@ function Inbox({
           Sync
         </button>
       </div>
+      <details className="mx-shortcuts">
+        <summary>Keyboard shortcuts</summary>
+        <label>
+          <input
+            type="checkbox"
+            checked={shortcuts}
+            onChange={(event) => {
+              const enabled = event.target.checked;
+              setShortcuts(enabled);
+              try {
+                localStorage.setItem(
+                  "mailora.inbox-shortcuts",
+                  enabled ? "on" : "off",
+                );
+              } catch {
+                // The current session still honors the user's choice.
+              }
+            }}
+          />
+          Enable single-key inbox shortcuts
+        </label>
+        <p>
+          J / K: next or previous message · C: compose · R: reply · Esc: return
+          to list
+        </p>
+      </details>
       {issue && (
         <p role="alert">
           {issue.message}{" "}
@@ -939,9 +977,10 @@ function Inbox({
               )}
               {!checked.length && !selected && (
                 <p>
-                  {id
-                    ? "Message unavailable."
-                    : "Select a message to read. Use J / K to navigate and C to compose."}
+                  {id ? "Message unavailable." : "Select a message to read."}
+                  {!id &&
+                    shortcuts &&
+                    " Use J / K to navigate and C to compose."}
                 </p>
               )}
               {checked.length > 0 && (
@@ -1098,7 +1137,7 @@ function Inbox({
                     thread={thread}
                     previews={previews}
                     sender={m.labels.includes("SENT") ? m.to : m.from}
-                    key={version}
+                    key={m.id + "-" + m.date}
                     body={m.body}
                     subject={m.subject}
                     draft={(text) => reply(m, false, text)}

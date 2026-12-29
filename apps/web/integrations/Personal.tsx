@@ -279,9 +279,11 @@ export default function Personal() {
         </p>
       )}
       {q.error && <p role="alert">Could not load your connections.</p>}
-      {q.data?.map((link) => (
-        <Connection key={link.name} link={link} refresh={q.refetch} />
-      ))}
+      {q.data
+        ?.filter((link) => link.ready || link.linked || link.active)
+        .map((link) => (
+          <Connection key={link.name} link={link} refresh={q.refetch} />
+        ))}
       <Imports />
     </>
   );

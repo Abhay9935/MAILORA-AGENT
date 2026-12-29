@@ -216,8 +216,16 @@ for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 740 });
     await page.goto("/");
     await expect(page.getByText("Welcome to Mailora")).toBeVisible();
-    const routes = await page.locator("#sidebar nav a").allTextContents();
+    // Sidebar now contains only primary workflows. The command palette still
+    // exposes every route, including related views; continue auditing all 20.
+    await expect(page.locator("#sidebar nav a")).toHaveCount(15);
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await expect(palette).toBeVisible();
+    const routes = await palette.getByRole("link").allTextContents();
     expect(routes).toHaveLength(20);
+    expect(new Set(routes).size).toBe(20);
+    await palette.getByRole("button", { name: "Close" }).click();
     for (const theme of ["light", "dark"]) {
       if (theme === "dark")
         await page.getByRole("button", { name: "Change theme" }).click();
