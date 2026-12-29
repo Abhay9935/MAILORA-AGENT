@@ -261,6 +261,8 @@ test("focused navigation removes redundant entries while preserving related view
   ).toBeVisible();
   await expect(views.getByRole("link", { name: "Contacts" })).toBeVisible();
   await page.getByRole("button", { name: "Search pages" }).click();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette.getByRole("link")).toHaveCount(20);
   await page.getByRole("textbox", { name: "Page name" }).fill("AI Memory");
   await expect(
     page
