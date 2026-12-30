@@ -224,9 +224,6 @@ export default function Relationships({
             <Plus size={16} /> Add contact
           </button>
         )}
-        <a href={graph ? "#Contacts" : "#Relationship%20Graph"}>
-          {graph ? "Contacts" : "Relationship graph"} →
-        </a>
       </div>
       <p>
         Based on {mail.length} recently cached messages
@@ -247,6 +244,7 @@ export default function Relationships({
           <button
             key={key}
             aria-current={key === filter}
+            aria-pressed={key === filter}
             onClick={() => {
               show(key);
               pick("");
@@ -260,7 +258,7 @@ export default function Relationships({
       {note && <p role="status">{note}</p>}
       {!editor && update.error && <p role="alert">{update.error.message}</p>}
       {saved.isPending || (google && book.isPending) ? (
-        <p>Loading contacts…</p>
+        <p role="status">Loading contacts…</p>
       ) : !current ? (
         <p className="card">
           {filter === "Suggestions"
@@ -360,8 +358,9 @@ export default function Relationships({
               ) : null;
             })}
             <small>
-              Review suggestions against the original. Saved notes and tasks
-              remain after disconnect. Remove them here or erase the workspace.
+              Check suggestions against the original email. Notes and tasks stay
+              in Mailora after disconnect. Remove saved details before
+              disconnecting and manage tasks in <a href="#Tasks">Tasks</a>.
             </small>
             {profile?.notes && (
               <p className="whitespace-pre-wrap">{profile.notes}</p>

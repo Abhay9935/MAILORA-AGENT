@@ -124,11 +124,11 @@ export default function Cover({
               </ul>
             </>
           )}
-          <div className="flex flex-wrap gap-4 text-sm mt-3">
+          <nav aria-label="About Mailora" className="cover-links">
             <a href="/about">About Mailora</a>
             <a href="/terms">Terms</a>
             <a href="/pricing">Pricing</a>
-          </div>
+          </nav>
           <Install />
           {admin && (
             <details open>

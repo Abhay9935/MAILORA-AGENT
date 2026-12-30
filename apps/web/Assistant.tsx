@@ -1,3 +1,4 @@
+import "./Assistant.css";
 import { deviceContext } from "./deviceContext";
 import { answerFrom } from "../attention";
 import { safeDraft, plan } from "../draftChecks";
@@ -90,15 +91,21 @@ function MemoryView() {
           placeholder="For professors, use a formal greeting and a short closing."
           required
           maxLength={500}
+          disabled={busy}
           value={text}
           onChange={(e) => edit(e.target.value)}
         />
-        <div className="flex gap-2">
+        <div className="row">
           <button className="btn primary" disabled={busy || !text.trim()}>
-            Save preference
+            {busy ? "Saving…" : "Save preference"}
           </button>
           {id && (
-            <button className="btn" type="button" onClick={reset}>
+            <button
+              className="btn"
+              type="button"
+              disabled={busy}
+              onClick={reset}
+            >
               Cancel
             </button>
           )}
@@ -140,6 +147,7 @@ function MemoryView() {
             <button
               className="btn"
               aria-label="Edit preference"
+              disabled={busy}
               onClick={() => {
                 edit(m.text);
                 select(m.id);
@@ -185,6 +193,21 @@ function Chat() {
   const [support, check] = useState("checking");
   const [pending, showPending] = useState<{ text: string; href: string }[]>([]);
   const [answer, displayAnswer] = useState<Job>();
+  const [edited, setEdited] = useState(false);
+  const prompt = useRef<HTMLTextAreaElement>(null);
+  function canDiscard() {
+    return !edited || confirm("Discard the edits to this reply suggestion?");
+  }
+  function reviewSource(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !canDiscard()
+    )
+      event.preventDefault();
+  }
   useEffect(() => {
     void availability().then(check);
   }, []);
@@ -216,6 +239,8 @@ function Chat() {
     return () => clearInterval(timer);
   }, [data]);
   async function submit(action: string) {
+    if (busy || (action === "ask" && listening)) return;
+    if ((action === "ask" || action === "clear") && !canDiscard()) return;
     lock(true);
     fail("");
     try {
@@ -225,8 +250,6 @@ function Chat() {
         return;
       }
       if (action === "clear" || action === "ask") {
-        displayAnswer(undefined);
-        showPending([]);
         window.speechSynthesis?.cancel();
       }
       if (action === "ask" && cloud) agree(false);
@@ -261,6 +284,8 @@ function Chat() {
           body: first.excerpt,
           labels: [],
         };
+        // Replace the visible answer and its references together, only after success.
+        let references: typeof pending = [];
         if (/pending|still open|owe/i.test(question)) {
           const [{ items }, contacts] = await Promise.all([
             api("/engine"),
@@ -274,7 +299,7 @@ function Chat() {
               ),
           );
           const ids = new Set(evidence.map((e) => e.id));
-          showPending([
+          references = [
             ...people
               .filter((p: any) => p.profile.source && p.profile.notes)
               .map((p: any) => ({
@@ -292,8 +317,10 @@ function Chat() {
                 text: "Open task · " + t.title,
                 href: "#Smart%20Inbox?message=" + encodeURIComponent(t.source),
               })),
-          ]);
+          ];
         }
+        setEdited(false);
+        showPending(references);
         displayAnswer({
           id: "device",
           state: pick ? "device" : "rules",
@@ -313,6 +340,11 @@ function Chat() {
         "/ai/" + action,
         action === "ask" ? { question, mode, consent: cloud && consent } : {},
       );
+      if (action === "ask" || action === "clear") {
+        displayAnswer(undefined);
+        showPending([]);
+        setEdited(false);
+      }
       if (action === "ask") {
         write("");
         agree(false);
@@ -388,9 +420,10 @@ function Chat() {
     speechSynthesis.speak(output);
   }
   return (
-    <div className="grid gap-5 max-w-4xl">
+    <div className="assistant grid gap-5">
       <form
         className="card grid gap-4"
+        aria-busy={busy}
         onSubmit={(e) => {
           e.preventDefault();
           submit("ask");
@@ -401,11 +434,10 @@ function Chat() {
           Ask your inbox
         </h2>
         <p>
-          Search the latest 100 cached messages or add a Gmail search to find
-          older mail. Review the sources before using a draft or recommendation.
-          The assistant cannot send mail.
+          Search the last 100 cached messages or filter Gmail for older mail.
+          Review sources before acting. The assistant cannot send mail.
         </p>
-        <div className="row">
+        <div className="ask-prompts">
           {[
             "Summarize unread messages",
             "Show deadlines",
@@ -416,22 +448,76 @@ function Chat() {
               type="button"
               className="btn"
               key={q}
-              onClick={() => write(q)}
+              disabled={busy || listening}
+              onClick={() => {
+                write(q);
+                prompt.current?.focus();
+              }}
             >
               {q}
             </button>
           ))}
         </div>
+        <textarea
+          ref={prompt}
+          readOnly={busy}
+          required
+          rows={3}
+          placeholder="Summarize unread messages…"
+          aria-label="Question"
+          maxLength={1200}
+          value={question}
+          onChange={(e) => write(e.target.value)}
+        />
+        <div className="flex flex-wrap gap-3">
+          <select
+            aria-label="Processing mode"
+            disabled={busy}
+            value={mode}
+            onChange={(e) => {
+              choose(e.target.value);
+              agree(false);
+            }}
+          >
+            <option value="device">On-device assistant</option>
+            <option value="rules">Excerpts only</option>
+            {data?.paired && <option value="local">Local Ollama</option>}
+            {data?.cloud && settings.data?.cloudAI && (
+              <>
+                <option value="cloud">Workers AI</option>
+                <option value="hybrid">Hybrid</option>
+              </>
+            )}
+          </select>
+          {Recognition && "processLocally" in Recognition.prototype && (
+            <button
+              className="btn"
+              type="button"
+              disabled={busy}
+              onClick={dictate}
+            >
+              <Mic size={16} />
+              {listening
+                ? "Stop"
+                : "Dictate locally · Try “open Smart Inbox” or “create task buy groceries”"}
+            </button>
+          )}
+          <button
+            className="btn primary ml-auto"
+            disabled={
+              !data ||
+              busy ||
+              listening ||
+              !question.trim() ||
+              (cloud && !consent)
+            }
+          >
+            <ArrowUp size={17} />
+            {busy ? "Working…" : "Ask"}
+          </button>
+        </div>
         {mode === "device" && (
           <>
-            <LocalSetup
-              changed={() => {
-                modelChanged((n) => n + 1);
-                byMeaning(false);
-                check(loaded().chat ? "available" : "checking");
-                void availability().then(check);
-              }}
-            />
             {loaded().vector && (
               <label>
                 <input
@@ -468,52 +554,16 @@ function Chat() {
             </small>
           </label>
         )}
-        <textarea
-          required
-          rows={3}
-          placeholder="Summarize unread messages…"
-          aria-label="Question"
-          maxLength={1200}
-          value={question}
-          onChange={(e) => write(e.target.value)}
-        />
-        <div className="flex flex-wrap gap-3">
-          <select
-            aria-label="Processing mode"
-            value={mode}
-            onChange={(e) => {
-              choose(e.target.value);
-              agree(false);
-            }}
-          >
-            <option value="device">On-device assistant</option>
-            <option value="rules">Excerpts only</option>
-            {data?.paired && <option value="local">Local Ollama</option>}
-            {data?.cloud && settings.data?.cloudAI && (
-              <>
-                <option value="cloud">Workers AI</option>
-                <option value="hybrid">Hybrid</option>
-              </>
-            )}
-          </select>
-          {Recognition && "processLocally" in Recognition.prototype && (
-            <button className="btn" type="button" onClick={dictate}>
-              <Mic size={16} />
-              {listening
-                ? "Stop"
-                : "Dictate locally · Try “open Smart Inbox” or “create task buy groceries”"}
-            </button>
-          )}
-          <button
-            className="btn primary ml-auto"
-            disabled={!data || busy || !question.trim() || (cloud && !consent)}
-          >
-            <ArrowUp size={17} />
-            {busy ? "Working…" : "Ask"}
-          </button>
-        </div>
         {mode === "device" && (
-          <div>
+          <div className="ask-support">
+            <LocalSetup
+              changed={() => {
+                modelChanged((n) => n + 1);
+                byMeaning(false);
+                check(loaded().chat ? "available" : "checking");
+                void availability().then(check);
+              }}
+            />
             {support === "available" ? (
               "Your browser can answer using up to five matching messages. Check the sources before acting."
             ) : support === "downloadable" ? (
@@ -536,6 +586,7 @@ function Chat() {
           <label>
             <input
               type="checkbox"
+              disabled={busy}
               checked={consent}
               onChange={(e) => agree(e.target.checked)}
             />
@@ -547,6 +598,63 @@ function Chat() {
       </form>
       {(error || query.error) && (
         <p role="alert">{error || query.error?.message}</p>
+      )}
+      <span className="sr-only" role="status">
+        {busy ? "Working…" : answer ? "Answer ready" : ""}
+      </span>
+      {answer && (
+        <article className="ask-answer card grid gap-3 min-w-0 break-words">
+          <small>
+            {answer.state === "device"
+              ? "On-device AI · Review the sources"
+              : "Key lines and templates · No model used"}{" "}
+            · Only visible in this view
+          </small>
+          <h3>{answer.question}</h3>
+          {intent(answer.question) === "draft" && answer.sources.length ? (
+            <label className="grid gap-2">
+              Review and edit the suggestion before copying it
+              <textarea
+                rows={7}
+                readOnly={busy}
+                value={answer.answer}
+                onChange={(e) => {
+                  setEdited(true);
+                  displayAnswer({ ...answer, answer: e.target.value });
+                }}
+              />
+            </label>
+          ) : (
+            <p className="whitespace-pre-wrap">{answer.answer}</p>
+          )}
+          {pending.map((x, i) => (
+            <a key={i} href={x.href} onClick={reviewSource}>
+              {x.text}
+            </a>
+          ))}
+          {answer.sources.map((s, i) => (
+            <a
+              key={s.id}
+              onClick={reviewSource}
+              href={"#Smart%20Inbox?message=" + encodeURIComponent(s.id)}
+            >
+              [{i + 1}] {s.subject || "No subject"}
+            </a>
+          ))}
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              if (!canDiscard()) return;
+              setEdited(false);
+              displayAnswer(undefined);
+              showPending([]);
+              prompt.current?.focus();
+            }}
+          >
+            Dismiss answer
+          </button>
+        </article>
       )}
       {session?.admin && data && (
         <details className="card">
@@ -590,49 +698,8 @@ function Chat() {
           )}
         </details>
       )}
-      {answer && (
-        <article className="card grid gap-3 min-w-0 break-words">
-          <small>
-            {answer.state === "device"
-              ? "On-device AI · Review the sources"
-              : "Key lines and templates · No model used"}{" "}
-            · Only visible in this view
-          </small>
-          <h3>{answer.question}</h3>
-          {intent(answer.question) === "draft" && answer.sources.length ? (
-            <label className="grid gap-2">
-              Review and edit the suggestion before copying it
-              <textarea
-                rows={7}
-                value={answer.answer}
-                onChange={(e) =>
-                  displayAnswer({ ...answer, answer: e.target.value })
-                }
-              />
-            </label>
-          ) : (
-            <p className="whitespace-pre-wrap">{answer.answer}</p>
-          )}
-          {pending.map((x, i) => (
-            <a key={i} href={x.href}>
-              {x.text}
-            </a>
-          ))}
-          {answer.sources.map((s, i) => (
-            <a
-              key={s.id}
-              href={"#Smart%20Inbox?message=" + encodeURIComponent(s.id)}
-            >
-              [{i + 1}] {s.subject || "No subject"}
-            </a>
-          ))}
-          <button className="btn" onClick={() => displayAnswer(undefined)}>
-            Dismiss answer
-          </button>
-        </article>
-      )}
       {!!data?.jobs.length && (
-        <div className="flex items-center justify-between">
+        <div className="row justify-between">
           <h3>Last 24 hours</h3>
           <button
             className="btn"
@@ -646,7 +713,10 @@ function Chat() {
         </div>
       )}
       {data?.jobs.map((j) => (
-        <article className="card grid gap-3 min-w-0 break-words" key={j.id}>
+        <article
+          className="ask-answer card grid gap-3 min-w-0 break-words"
+          key={j.id}
+        >
           <small>
             {
               (
@@ -666,13 +736,14 @@ function Chat() {
           {j.sources.map((s, i) => (
             <a
               key={s.id}
+              onClick={reviewSource}
               href={"#Smart%20Inbox?message=" + encodeURIComponent(s.id)}
             >
               [{i + 1}] {s.subject || "No subject"}
             </a>
           ))}
           {window.speechSynthesis && j.answer && (
-            <div className="flex gap-3">
+            <div className="row">
               <button className="btn" onClick={() => read(j.answer!)}>
                 <Volume2 size={16} />
                 Read locally

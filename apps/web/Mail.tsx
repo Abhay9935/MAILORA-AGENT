@@ -182,8 +182,10 @@ function Mailbox({
           </a>
         </p>
       )}
-      {error && <p role="alert">{error.message}</p>}
-      {isPending && <p>Loading messages…</p>}
+      {page !== "Smart Inbox" && error && <p role="alert">{error.message}</p>}
+      {page !== "Smart Inbox" && isPending && (
+        <p role="status">Loading messages…</p>
+      )}
       {page === "Contacts" || page === "Relationship Graph" ? (
         <Relationships
           graph={page === "Relationship Graph"}
@@ -194,11 +196,10 @@ function Mailbox({
         />
       ) : page === "Smart Inbox" ? (
         <>
-          <Offline mail={data} />
           <Inbox owner={owner} data={data} compose={compose} />
         </>
       ) : (
-        <Groups data={data} />
+        !error && !isPending && <Groups data={data} />
       )}
       {draft && (
         <Compose
@@ -532,6 +533,7 @@ function Inbox({
     if (source()) history.replaceState(null, "", "#Smart%20Inbox");
     select("");
   }
+  const bulk = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const selectedId = selected?.id;
   useEffect(() => {
@@ -754,6 +756,7 @@ function Inbox({
           <input
             type="search"
             value={query}
+            maxLength={500}
             placeholder="Search Gmail"
             title="Search Gmail with from: or has:attachment"
             aria-label="Search Gmail"
@@ -782,32 +785,35 @@ function Inbox({
           Sync
         </button>
       </div>
-      <details className="mx-shortcuts">
-        <summary>Keyboard shortcuts</summary>
-        <label>
-          <input
-            type="checkbox"
-            checked={shortcuts}
-            onChange={(event) => {
-              const enabled = event.target.checked;
-              setShortcuts(enabled);
-              try {
-                localStorage.setItem(
-                  "mailora.inbox-shortcuts",
-                  enabled ? "on" : "off",
-                );
-              } catch {
-                // The current session still honors the user's choice.
-              }
-            }}
-          />
-          Enable single-key inbox shortcuts
-        </label>
-        <p>
-          J / K: next or previous message · C: compose · R: reply · Esc: return
-          to list
-        </p>
-      </details>
+      <div className="mx-options">
+        <Offline mail={data} />
+        <details className="mx-shortcuts">
+          <summary>Keyboard shortcuts</summary>
+          <label>
+            <input
+              type="checkbox"
+              checked={shortcuts}
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                setShortcuts(enabled);
+                try {
+                  localStorage.setItem(
+                    "mailora.inbox-shortcuts",
+                    enabled ? "on" : "off",
+                  );
+                } catch {
+                  // The current session still honors the user's choice.
+                }
+              }}
+            />
+            Enable single-key inbox shortcuts
+          </label>
+          <p>
+            J / K: next or previous message · C: compose · R: reply · Esc:
+            return to list
+          </p>
+        </details>
+      </div>
       {issue && (
         <p role="alert">
           {issue.message}{" "}
@@ -820,7 +826,7 @@ function Inbox({
         <p role="status">Updating Gmail…</p>
       )}
       <div className={"mx-shell " + (selected ? "mx-reading" : "")}>
-        <div className="mx-folders">
+        <div className="mx-folders" role="group" aria-label="Mail folders">
           <small>{owner}</small>
           <select
             aria-label="Mail folder"
@@ -862,7 +868,18 @@ function Inbox({
         ) : (
           <>
             <div className="mx-list" ref={list}>
-              <small>
+              {checked.length > 0 && (
+                <button
+                  className="btn mx-jump"
+                  onClick={() => {
+                    bulk.current?.focus({ preventScroll: true });
+                    bulk.current?.scrollIntoView({ block: "start" });
+                  }}
+                >
+                  Actions for {checked.length} selected
+                </button>
+              )}
+              <small className="mx-count">
                 {term
                   ? "On this page · Enter searches all Gmail"
                   : search
@@ -903,12 +920,23 @@ function Inbox({
               {!search && offset > 0 && (
                 <button onClick={() => browse(offset - 150)}>Newer mail</button>
               )}
-              {cached.error && <p role="alert">{cached.error.message}</p>}
-              {cached.isPending ? (
-                <p>Loading mail…</p>
+              {cached.error && !search && (
+                <div role="alert">
+                  {cached.error.message}
+                  <button
+                    disabled={cached.isFetching}
+                    onClick={() => void cached.refetch()}
+                  >
+                    Retry loading mail
+                  </button>
+                </div>
+              )}
+              {cached.isPending && !search ? (
+                <p role="status">Loading mail…</p>
               ) : (
                 !filtered.length &&
-                !cached.error &&
+                !find.isPending &&
+                (!cached.error || search) &&
                 (search ? (
                   <p>No messages matched your Gmail search.</p>
                 ) : term ? (
@@ -933,9 +961,6 @@ function Inbox({
                   <p>No messages here. Search Gmail for older mail.</p>
                 ))
               )}
-              {missing && original.error && (
-                <p role="alert">{original.error.message}</p>
-              )}
               {filtered.map((m) => (
                 <MessageRow
                   key={m.id}
@@ -956,7 +981,7 @@ function Inbox({
                   }}
                 />
               ))}
-              {!search && messages.length === 150 && (
+              {!search && loaded.length === 150 && (
                 <button onClick={() => browse(offset + 150)}>Older mail</button>
               )}
               {next && (
@@ -981,16 +1006,31 @@ function Inbox({
                   Back to list
                 </button>
               )}
-              {!checked.length && !selected && (
-                <p>
-                  {id ? "Message unavailable." : "Select a message to read."}
-                  {!id &&
-                    shortcuts &&
-                    " Use J / K to navigate and C to compose."}
-                </p>
+              {missing && original.isPending ? (
+                <p role="status">Loading message…</p>
+              ) : missing && original.error ? (
+                <div role="alert">
+                  {original.error.message}
+                  <button
+                    disabled={original.isFetching}
+                    onClick={() => void original.refetch()}
+                  >
+                    Retry loading message
+                  </button>
+                </div>
+              ) : (
+                !checked.length &&
+                !selected && (
+                  <p className="mx-empty">
+                    {id ? "Message unavailable." : "Select a message to read."}
+                    {!id &&
+                      shortcuts &&
+                      " Use J / K to navigate and C to compose."}
+                  </p>
+                )
               )}
               {checked.length > 0 && (
-                <button onClick={() => check([])}>
+                <button ref={bulk} onClick={() => check([])}>
                   Clear {checked.length} selected
                 </button>
               )}
@@ -1065,7 +1105,13 @@ function Inbox({
                       </button>
                     );
                   })}
+                  {checked.length > 10 && (
+                    <small role="status">
+                      Select up to 10 messages to move to Trash or restore.
+                    </small>
+                  )}
                   <button
+                    disabled={checked.length > 10}
                     onClick={() => {
                       if (
                         folder === "TRASH" ||
@@ -1095,6 +1141,9 @@ function Inbox({
                   )}
                 </fieldset>
               )}
+              {thread.length > 1 && (
+                <small>{thread.length} messages loaded · Oldest first</small>
+              )}
               {thread.map((m) => (
                 <details
                   id={"original-" + m.id}
@@ -1102,9 +1151,17 @@ function Inbox({
                   className="mx-entry"
                   open={m.id === id}
                 >
-                  <summary>{m.subject || "Untitled"}</summary>
-                  <p>
-                    {m.from} → {m.to}
+                  <summary>
+                    {m.subject || "Untitled"}
+                    {thread.length > 1 && (
+                      <small className="mx-context">
+                        {m.from} · {date(m.date)}
+                      </small>
+                    )}
+                  </summary>
+                  <p className="mx-address">
+                    <strong>{m.from}</strong> → {m.to}
+                    {m.cc && <span> · Cc {m.cc}</span>}
                   </p>
                   <small>
                     {date(m.date)} · {classify(m.subject, m.body)}
@@ -1138,6 +1195,28 @@ function Inbox({
                     message={m.id}
                     hasLayout={m.hasLayout}
                   />
+                  <div className="mx-row">
+                    <button onClick={() => reply(m)}>
+                      <Reply />
+                      Reply
+                    </button>
+                    <button onClick={() => reply(m, true)}>
+                      <ReplyAll />
+                      Reply all
+                    </button>
+                    <button
+                      onClick={() =>
+                        compose({
+                          ...empty,
+                          subject: "Fwd: " + m.subject,
+                          body: "\n\nFrom: " + m.from + "\n" + m.body,
+                        })
+                      }
+                    >
+                      <Forward />
+                      Forward text
+                    </button>
+                  </div>
                   <MessageHelp
                     current={m}
                     thread={thread}
@@ -1161,28 +1240,6 @@ function Inbox({
                       }
                     />
                   ))}
-                  <div className="mx-row">
-                    <button onClick={() => reply(m)}>
-                      <Reply />
-                      Reply
-                    </button>
-                    <button onClick={() => reply(m, true)}>
-                      <ReplyAll />
-                      Reply all
-                    </button>
-                    <button
-                      onClick={() =>
-                        compose({
-                          ...empty,
-                          subject: "Fwd: " + m.subject,
-                          body: "\n\nFrom: " + m.from + "\n" + m.body,
-                        })
-                      }
-                    >
-                      <Forward />
-                      Forward text
-                    </button>
-                  </div>
                   {engine.data?.items
                     .filter((i) => i.source === m.id)
                     .map((i) => (

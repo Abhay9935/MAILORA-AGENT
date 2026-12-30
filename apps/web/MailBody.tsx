@@ -68,7 +68,11 @@ export default memo(function MailBody({
         {original ? (
           body
         ) : plain ? (
-          plainLayout(body)
+          body ? (
+            plainLayout(body)
+          ) : (
+            "No readable text."
+          )
         ) : rich ? (
           rich
         ) : (
@@ -147,7 +151,21 @@ export default memo(function MailBody({
           </Markdown>
         )}
       </div>
-      {body && !plain && (
+      {layout.isError && !original && (
+        <div className="mx-row">
+          <small role="status">
+            Couldn’t load the email layout. Showing saved text.
+          </small>
+          <button
+            type="button"
+            disabled={layout.isFetching}
+            onClick={() => void layout.refetch()}
+          >
+            Retry layout
+          </button>
+        </div>
+      )}
+      {body && (!plain || /https?:\/\//i.test(body)) && (
         <button className="mx-original" onClick={() => toggle(!original)}>
           {original ? "Show formatted message" : "Show original text"}
         </button>

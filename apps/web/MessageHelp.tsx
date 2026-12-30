@@ -1,3 +1,4 @@
+import "./MessageHelp.css";
 import { routineNotice } from "../attention";
 import {
   safeDraft,
@@ -41,7 +42,8 @@ export default function MessageHelp({
   const [reply, setReply] = useState(false);
 
   const paused = useData("/settings").data?.paused;
-  const commercialContext = subject + " " + analysis(current).content.text;
+  const message = useMemo(() => analysis(current), [current]);
+  const commercialContext = subject + " " + message.content.text;
   const hasNegotiation =
     money.test(commercialContext) ||
     /\b(?:counteroffer|negotiat\w*|pric(?:e|ing)|quotation|discount|budget|quote)\b/i.test(
@@ -123,9 +125,14 @@ export default function MessageHelp({
     }
   }
   return (
-    <div className="my-3">
+    <div className="message-help my-3">
       <div className="row">
-        <button className="btn" disabled={busy} onClick={() => run(false)}>
+        <button
+          className="btn"
+          aria-expanded={summary}
+          disabled={busy}
+          onClick={() => run(false)}
+        >
           Summarize
         </button>
         {suggest && (
@@ -140,14 +147,20 @@ export default function MessageHelp({
                 <option key={t}>{t}</option>
               ))}
             </select>
-            <button className="btn" disabled={busy} onClick={() => run(true)}>
+            <button
+              className="btn"
+              aria-expanded={reply}
+              disabled={busy}
+              onClick={() => run(true)}
+            >
               Suggest reply
             </button>
           </>
         )}
         <button
           className="btn"
-          disabled={busy}
+          aria-expanded={!!task}
+          disabled={busy || !!task}
           onClick={() => {
             status("");
             setTask(
@@ -160,13 +173,14 @@ export default function MessageHelp({
           Follow up
         </button>
       </div>
-      {hasNegotiation &&
-        !analysis(current).automated &&
-        !routineNotice(current) && <Negotiation draft={draft} />}
+      {hasNegotiation && !message.automated && !routineNotice(current) && (
+        <Negotiation draft={draft} />
+      )}
       {task !== "" && (
         <div className="card grid gap-2">
           <input
             aria-label="Follow-up task"
+            disabled={busy}
             maxLength={200}
             value={task}
             onChange={(e) => setTask(e.target.value || " ")}
@@ -175,6 +189,7 @@ export default function MessageHelp({
             Remind me on{" "}
             <input
               type="datetime-local"
+              disabled={busy}
               value={due}
               onChange={(e) => setDue(e.target.value)}
             />
@@ -188,6 +203,7 @@ export default function MessageHelp({
           </button>
           <button
             className="btn"
+            disabled={busy}
             onClick={() => {
               setTask("");
               status("");
@@ -198,7 +214,7 @@ export default function MessageHelp({
         </div>
       )}
       {feedback && <p role="status">{feedback}</p>}
-      {busy && <p role="status">Working on this device…</p>}
+      {busy && <p role="status">Saving task…</p>}
       {summary && (
         <>
           <Decision
@@ -213,7 +229,7 @@ export default function MessageHelp({
         </>
       )}
       {preview && suggest && (
-        <div className="card mt-3">
+        <div className="card mt-3 reply-review">
           <small>
             {!ackOnly && answered > 0
               ? answered === info?.questions.length
@@ -292,7 +308,7 @@ export default function MessageHelp({
               )}
             </div>
           )}
-          <p className="whitespace-pre-wrap break-words">
+          <p className="reply-preview whitespace-pre-wrap break-words">
             {preview
               .split(/(\[[^\]\n]+\])/g)
               .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}

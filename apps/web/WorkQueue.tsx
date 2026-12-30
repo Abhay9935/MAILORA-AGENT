@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   BadgeCheck,
@@ -149,98 +149,115 @@ function Form({
           );
         }}
       >
-        {!snooze && (
-          <>
-            {workflow && !item && (
+        <fieldset className="wk-stack min-w-0" disabled={busy} inert={busy}>
+          {!snooze && (
+            <>
+              {workflow && !item && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={multi}
+                    onChange={(e) => setMulti(e.target.checked)}
+                  />{" "}
+                  Schedule 2–10 steps, up to 200 characters each and 1,000
+                  total. Reviews start at the chosen time and repeat every 24
+                  hours, even if a previous review is open.
+                </label>
+              )}
+              {rule && (
+                <ParseRule
+                  apply={(subject, task) => {
+                    setTitle(subject);
+                    setDetail(task);
+                  }}
+                />
+              )}
               <label>
+                {rule
+                  ? "When the subject contains"
+                  : workflow
+                    ? "Objective"
+                    : "Title"}
                 <input
-                  type="checkbox"
-                  checked={multi}
-                  onChange={(e) => setMulti(e.target.checked)}
-                />{" "}
-                Schedule 2–10 steps, up to 200 characters each. The first review
-                starts at the chosen time. Later reviews appear every 24 hours
-                even if a previous review is open.
+                  required
+                  maxLength={200}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
               </label>
-            )}
-            {rule && (
-              <ParseRule
-                apply={(subject, task) => {
-                  setTitle(subject);
-                  setDetail(task);
-                }}
-              />
-            )}
-            <label>
-              {rule
-                ? "When the subject contains"
-                : workflow
-                  ? "Objective"
-                  : "Title"}
-              <input
-                required
-                maxLength={200}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-            <label>
-              {rule
-                ? "Propose this task"
-                : workflow
-                  ? multi
-                    ? "Steps, one per line"
-                    : "Next action"
-                  : "Details"}
-              <textarea
-                rows={3}
-                required={rule}
-                maxLength={rule ? 200 : 1000}
-                value={detail}
-                onChange={(e) => setDetail(e.target.value)}
-              />
-            </label>
-            {rule && (
-              <p role="status">
-                {duplicate
-                  ? "A rule already uses this keyword. Edit the existing rule or choose another keyword."
-                  : valid
-                    ? "Matching “" +
-                      title.trim() +
-                      "” will propose “" +
-                      detail.trim() +
-                      "” under your current agent mode."
-                    : "Enter a literal keyword or phrase and a task title."}
-              </p>
-            )}
-          </>
-        )}
-        {rule && valid && !snooze && (
-          <RulePreview
-            title={title.trim()}
-            detail={detail.trim()}
-            others={items.filter((i) => i.id !== item?.id)}
-          />
-        )}
-        {snooze && item?.due && (
-          <p>Snoozing replaces the current due date of {when(item.due)}.</p>
-        )}
-        {(!rule || snooze) && (
-          <label>
-            {snooze ? "Snooze until" : workflow ? "Review at" : "Due"} ·{" "}
-            {Intl.DateTimeFormat().resolvedOptions().timeZone}
-            <input
-              type="datetime-local"
-              required={workflow || snooze || !!item?.replyThread}
-              min={
-                snooze || workflow ? localDate(Date.now() + 60000) : undefined
-              }
-              max="2099-12-31T00:00"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
+              <label>
+                {rule
+                  ? "Propose this task"
+                  : workflow
+                    ? multi
+                      ? "Steps, one per line"
+                      : "Next action"
+                    : "Details"}
+                <textarea
+                  rows={3}
+                  required={rule}
+                  maxLength={rule ? 200 : 1000}
+                  value={detail}
+                  onChange={(e) => setDetail(e.target.value)}
+                />
+              </label>
+              {steps && (
+                <p role="status">
+                  {steps.length} of 10 steps · {detail.length} of 1,000
+                  characters.
+                  {steps.length < 2
+                    ? " Add at least two steps, one per line."
+                    : steps.length > 10
+                      ? " Remove extra steps."
+                      : ""}
+                  {steps.some((step) => step.length > 200) &&
+                    " Shorten step " +
+                      (steps.findIndex((step) => step.length > 200) + 1) +
+                      " to 200 characters."}
+                </p>
+              )}
+              {rule && (
+                <p role="status">
+                  {duplicate
+                    ? "A rule already uses this keyword. Edit the existing rule or choose another keyword."
+                    : valid
+                      ? "Matching “" +
+                        title.trim() +
+                        "” will propose “" +
+                        detail.trim() +
+                        "” under your current agent mode."
+                      : "Enter a literal keyword or phrase and a task title."}
+                </p>
+              )}
+            </>
+          )}
+          {rule && valid && !snooze && (
+            <RulePreview
+              title={title.trim()}
+              detail={detail.trim()}
+              others={items.filter((i) => i.id !== item?.id)}
             />
-          </label>
-        )}
+          )}
+          {snooze && item?.due && (
+            <p>Snoozing replaces the current due date of {when(item.due)}.</p>
+          )}
+          {(!rule || snooze) && (
+            <label>
+              {snooze ? "Snooze until" : workflow ? "Review at" : "Due"} ·{" "}
+              {Intl.DateTimeFormat().resolvedOptions().timeZone}
+              <input
+                type="datetime-local"
+                required={workflow || snooze || !!item?.replyThread}
+                min={
+                  snooze || workflow ? localDate(Date.now() + 60000) : undefined
+                }
+                max="2099-12-31T00:00"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </label>
+          )}
+        </fieldset>
         {error && <p role="alert">{error}</p>}
         <div className="wk-tools">
           <button className="btn primary" disabled={!valid || busy}>
@@ -266,11 +283,24 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
   const [tab, setTab] = useState("Open");
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState<Editor | null>(null);
+  const emptyHeading = useRef<HTMLHeadingElement>(null);
+  const headings = useRef(new Map<string, HTMLHeadingElement>());
   const mutation = useMutation({
-    mutationFn: (data: object) => api("/engine", data),
-    onSuccess: async () => {
+    mutationFn: (data: object) => api<Item>("/engine", data),
+    onSuccess: async (item) => {
+      const index = rows.findIndex((row) => row.id === item.id);
+      const next = rows[index + 1] || rows[index - 1];
       setDialog(null);
       await client.invalidateQueries({ queryKey: ["/engine"] });
+      // A completed or approved row disappears. Keep keyboard users in the queue.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
+        const target =
+          headings.current.get(item.id) ||
+          (next && headings.current.get(next.id)) ||
+          emptyHeading.current;
+        target?.focus();
+      });
     },
   });
   function edit(editor: Editor) {
@@ -301,8 +331,13 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
   const busy = mutation.isPending;
   return (
     <section className="wk-stack">
-      <p>{description}</p>
-      <div className="wk-tools">
+      <p>
+        {description}{" "}
+        {kind === "rule" && (
+          <a href="#Agent%20Control%20Center">Review agent permissions</a>
+        )}
+      </p>
+      <div className="wk-tools wk-controls">
         {["Open", "History"].map((name) => (
           <button
             key={name}
@@ -337,11 +372,26 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
       {!dialog && mutation.error && (
         <p role="alert">{mutation.error.message}</p>
       )}
-      {!dialog && mutation.isSuccess && <p role="status">Changes saved.</p>}
+      {!dialog && mutation.isSuccess && (
+        <p role="status">
+          Changes saved.{" "}
+          {terminal.has(mutation.data.state) && tab === "Open" && (
+            <button className="wk-toggle" onClick={() => setTab("History")}>
+              View history
+            </button>
+          )}
+          {"action" in mutation.variables &&
+            mutation.variables.action === "approve" && (
+              <a href={"#Tasks?item=" + encodeURIComponent(mutation.data.id)}>
+                View task
+              </a>
+            )}
+        </p>
+      )}
       {!rows.length && (
         <section className="card wk-empty">
           <Icon size={32} />
-          <h2>
+          <h2 tabIndex={-1} ref={emptyHeading}>
             {search
               ? "No matches"
               : tab === "History"
@@ -389,7 +439,13 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
               )}
               <Source context={title} id={source} />
             </div>
-            <h2>
+            <h2
+              tabIndex={-1}
+              ref={(node) => {
+                if (node) headings.current.set(id, node);
+                else headings.current.delete(id);
+              }}
+            >
               {kind === "rule" ? "Subject contains “" + title + "”" : title}
             </h2>
             {item.sequence ? (
@@ -412,7 +468,7 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
               <fieldset
                 aria-label={"Actions for " + title}
                 disabled={busy}
-                className="wk-tools"
+                className="wk-tools wk-actions"
               >
                 {review && (
                   <>
@@ -431,7 +487,10 @@ export function QueueView({ items, page }: { items: Item[]; page: string }) {
                   </>
                 )}
                 {active && kind !== "rule" && (
-                  <button className="btn" onClick={() => run("complete")}>
+                  <button
+                    className="btn wk-complete"
+                    onClick={() => run("complete")}
+                  >
                     <Check size={15} /> Complete
                   </button>
                 )}

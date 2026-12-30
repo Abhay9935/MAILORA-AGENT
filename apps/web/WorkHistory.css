@@ -58,8 +58,9 @@
 .wk-distribution div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  margin-top: 18px;
+  margin-top: 12px;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
 }
 .wk-distribution span,
 .wk-totals span,
@@ -97,14 +98,14 @@
   grid-template-columns: auto 1fr auto;
   gap: 12px;
   border-top: 1px solid var(--line);
-  padding: 18px 0 0;
-  margin-top: 18px;
+  padding: 10px 0 0;
+  margin-top: 10px;
 }
 .wk-timeline time {
-  font-size: 12px;
+  font-size: 0.93rem;
 }
 .wk-timeline p {
-  margin: 5px 0;
+  margin: 3px 0 0;
 }
 .wk-status {
   font-size: 12px;
@@ -131,5 +132,99 @@
   }
   .wk-timeline time {
     grid-column: 2;
+  }
+}
+
+.wk-dates {
+  align-items: end;
+}
+.wk-dates label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.wk-dates button,
+.wk-toggle,
+.wk-source {
+  min-height: 44px;
+}
+.wk-toggle,
+.wk-dates button:not(.btn) {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.wk-totals .card {
+  padding: 14px;
+}
+.wk-distribution {
+  align-self: start;
+}
+.wk-filters > :is(input, select) {
+  flex: 1 1 10rem;
+  width: 100%;
+}
+.wk-log {
+  container-type: inline-size;
+}
+.wk-log h2 {
+  scroll-margin-top: 20px;
+  margin-right: auto;
+}
+.wk-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.wk-pager span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.wk-log > .wk-pager {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  justify-content: center;
+}
+@container (max-width: 34rem) {
+  .wk-log .wk-mark {
+    display: none;
+  }
+  .wk-log .wk-timeline li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .wk-log .wk-timeline time {
+    grid-column: auto;
+  }
+  .wk-log .wk-pager {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+@container (max-width: 20rem) {
+  .wk-pager span {
+    width: 100%;
+    order: -1;
+  }
+  .wk-pager .btn {
+    flex: 1;
+  }
+}
+@media (max-width: 580px) {
+  .wk-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .wk-totals strong {
+    font-size: 1.5rem;
+  }
+  .wk-dates label {
+    flex: 1 1 9rem;
+  }
+  .wk-dates label input {
+    width: 100%;
   }
 }

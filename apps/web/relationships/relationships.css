@@ -29,6 +29,17 @@
   text-align: left;
   padding: 11px;
   gap: 12px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.rel-directory {
+  container-type: inline-size;
+}
+.rel-list button:focus-visible {
+  outline-offset: -3px;
+}
+.rel-list b {
+  flex: none;
 }
 .rel-list span {
   flex: 1;
@@ -36,9 +47,9 @@
 }
 .rel-list span > * {
   display: block;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 .rel-list b,
 .rel-map b,
@@ -106,7 +117,8 @@
   top: 100%;
   transform: translateX(-50%);
   font-size: 11px;
-  max-width: 64px;
+  max-width: min(64px, 140%);
+  pointer-events: none;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -129,6 +141,7 @@
 .rel .rel-map button {
   width: 44px;
   min-height: 44px;
+  height: 44px;
   justify-content: center;
 }
 .rel-map {
@@ -153,9 +166,6 @@
     padding-left: 0;
     margin-bottom: 6px;
   }
-  .rel-list button:focus-visible {
-    outline-offset: -3px;
-  }
 }
 @media (max-width: 380px) {
   .rel-directory {
@@ -163,15 +173,58 @@
   }
 }
 
-.rel-map button span {
-  max-width: min(64px, 140%);
-}
 .rel-map b {
   width: 40px;
   height: 40px;
   line-height: 1.05;
   overflow-wrap: anywhere;
 }
-.rel .rel-search {
-  min-width: min(260px, 100%);
+
+/* Keep labels out of adjacent hit areas. The full names are in the directory. */
+@container (max-width: 340px) {
+  .rel-map button span {
+    display: none;
+  }
+}
+@container (max-width: 220px) {
+  .rel-map {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+    justify-items: center;
+    gap: 12px;
+    aspect-ratio: auto;
+  }
+  .rel .rel-map svg,
+  .rel-map strong,
+  .rel .rel-list button svg {
+    display: none;
+  }
+  .rel .rel-map button {
+    position: static;
+    transform: none;
+  }
+}
+.rel-detail h2 {
+  margin-top: 4px;
+}
+.rel-detail > .mx-row {
+  margin-block: 12px;
+}
+.rel-detail .rel-link {
+  overflow-wrap: anywhere;
+  border-color: var(--line);
+}
+.rel-detail .rel-link small {
+  margin-top: 2px;
+}
+.rel .rel-detail .rel-link {
+  display: flex;
+  align-items: start;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+.rel .rel-detail .rel-link > * {
+  min-width: 0;
+  max-width: 100%;
 }

@@ -55,9 +55,9 @@ export function RulePreview({
   others: Item[];
 }) {
   const mail = useData<Parameters<typeof plan>[0][]>("/google/messages");
-  const settings = useData<{ mode: string }>("/settings");
+  const settings = useData<{ mode: string; paused: boolean }>("/settings");
   if (mail.error || settings.error)
-    return <p>Preview unavailable. Check your connection.</p>;
+    return <p role="status">Preview unavailable. Check your connection.</p>;
   if (!mail.data || !settings.data) return <p>Checking cached messages…</p>;
   const rule: Item = {
     kind: "rule",
@@ -88,7 +88,13 @@ export function RulePreview({
   const active = decisions.filter((d) => d.item?.state === "active").length;
   const review = decisions.filter((d) => d.item?.state === "review").length;
   return (
-    <aside>
+    <aside className="wk-preview">
+      {settings.data.paused && (
+        <p>
+          Agents are paused. This preview shows what would happen after you
+          resume.
+        </p>
+      )}
       <strong>
         {settings.data.mode} preview · {matches.length} of {eligible.length}{" "}
         cached inbox subjects match

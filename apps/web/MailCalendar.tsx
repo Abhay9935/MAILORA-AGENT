@@ -1,8 +1,9 @@
 import { downloadCalendar } from "./integrations/calendarExport";
-import { useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { api, useData, refresh } from "./shared";
 import { day, Panel, utcTime, localTime } from "./MailUtils";
+import "./MailCalendar.css";
 
 type Meeting = {
   id?: string;
@@ -45,8 +46,34 @@ export function Calendar() {
     "/google/calendar?" +
     new URLSearchParams({ start: midnight(startDay), end: midnight(endDay) });
   const { data, error, isFetching } = useData<Meeting[]>(path);
-  const clock = (time: string) =>
-    time.length === 10 ? time : localTime(Date.parse(time), zone);
+  // Convert each event once per range, including those spanning multiple days.
+  const eventsByDay = useMemo(() => {
+    const clock = (value: string) =>
+      value.length === 10 ? value : localTime(Date.parse(value), zone);
+    const days = new Map<string, Meeting[]>();
+    for (let stamp = startDay; stamp < endDay; stamp += day)
+      days.set(iso(stamp), []);
+    for (const meeting of data || []) {
+      const start = clock(meeting.start);
+      const end = clock(meeting.end);
+      const local = { ...meeting, start, end };
+      const first = Math.max(startDay, Date.parse(start.slice(0, 10)));
+      for (
+        let stamp = first;
+        stamp < endDay && iso(stamp) + "T00:00" < end;
+        stamp += day
+      ) {
+        days.get(iso(stamp))?.push(local);
+      }
+    }
+    return days;
+  }, [startDay, endDay, zone, data]);
+  const period = new Intl.DateTimeFormat(undefined, {
+    timeZone: "UTC",
+    year: "numeric",
+    month: "long",
+    day: view === "Month" ? undefined : "numeric",
+  }).formatRange(new Date(startDay), new Date(endDay - day));
   function add(stamp: number) {
     setEditing({
       start: iso(stamp) + "T09:00",
@@ -101,8 +128,20 @@ export function Calendar() {
           New event
         </button>
       </div>
+      <div className="mx-calendar-range">
+        <h2 aria-live="polite">{period}</h2>
+        {data && !error && !isFetching && (
+          <p>
+            {data.length === 0
+              ? "No events scheduled"
+              : data.length === 1
+                ? "1 event loaded"
+                : data.length + " events loaded"}
+          </p>
+        )}
+      </div>
       {data?.length && !error && !isFetching ? (
-        <div className="row">
+        <div className="row mx-calendar-export">
           <button
             className="btn"
             onClick={() => {
@@ -130,18 +169,24 @@ export function Calendar() {
       {error && <p role="alert">{error.message}</p>}
       {isFetching && <p role="status">Updating calendar…</p>}
       {data && (
-        <div className={"mx-grid mx-" + view}>
-          {Array.from({ length: (endDay - startDay) / day }, (_, index) => {
-            const stamp = startDay + index * day;
-            const key = iso(stamp);
-            const events = data.filter(
-              (m) =>
-                clock(m.start) < iso(stamp + day) &&
-                clock(m.end) > key + "T00:00",
-            );
+        <div
+          className={"mx-grid mx-" + view}
+          style={
+            {
+              "--start-column": ((new Date(startDay).getUTCDay() + 6) % 7) + 1,
+            } as CSSProperties
+          }
+        >
+          {Array.from(eventsByDay, ([key, events]) => {
+            const stamp = Date.parse(key);
             return (
               <div key={key} className={today === key ? "mx-today" : ""}>
-                <button onClick={() => add(stamp)} title="Schedule event">
+                <button
+                  className="mx-day-label"
+                  aria-current={today === key ? "date" : undefined}
+                  onClick={() => add(stamp)}
+                  title="Schedule event"
+                >
                   <span className="sr-only">Schedule event on </span>
                   {new Date(stamp).toLocaleDateString(undefined, {
                     timeZone: "UTC",
@@ -156,20 +201,18 @@ export function Calendar() {
                     className="mx-event"
                     key={m.id}
                     disabled={m.start.length === 10}
-                    onClick={() =>
-                      setEditing({
-                        ...m,
-                        start: clock(m.start),
-                        end: clock(m.end),
-                      })
-                    }
+                    onClick={() => setEditing({ ...m, zone })}
                   >
                     <small>
                       {m.start.length === 10
                         ? "All day"
-                        : clock(m.start).slice(11) +
+                        : (m.start.slice(0, 10) < key
+                            ? "Continues"
+                            : m.start.slice(11)) +
                           " – " +
-                          clock(m.end).slice(11)}
+                          (m.end.slice(0, 10) > key
+                            ? "next day"
+                            : m.end.slice(11))}
                     </small>
                     {m.title || "Untitled event"}
                   </button>
@@ -251,6 +294,8 @@ function EventEditor({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy) return;
+          setError("");
           const fields = new FormData(e.currentTarget);
           const text = (name: string) => String(fields.get(name) || "");
           setBusy(true);
@@ -338,13 +383,22 @@ function EventEditor({
       >
         <label>
           Title
-          <input name="title" defaultValue={meeting.title} required />
+          <input
+            disabled={busy}
+            name="title"
+            defaultValue={meeting.title}
+            required
+          />
         </label>
         <small>{zone}</small>
         {(!meeting.id || meeting.frequency) && (
           <label>
             Repeat
-            <select value={frequency} onChange={(e) => repeat(e.target.value)}>
+            <select
+              disabled={busy}
+              value={frequency}
+              onChange={(e) => repeat(e.target.value)}
+            >
               {!meeting.id && <option value="">Once</option>}
               <option value="DAILY">Daily</option>
               <option value="WEEKLY">Weekly</option>
@@ -355,6 +409,7 @@ function EventEditor({
           <label>
             Total events
             <input
+              disabled={busy}
               name="count"
               type="number"
               required
@@ -368,6 +423,7 @@ function EventEditor({
           <label>
             Starts
             <input
+              disabled={busy}
               type="datetime-local"
               name="start"
               defaultValue={meeting.start}
@@ -377,6 +433,7 @@ function EventEditor({
           <label>
             Ends
             <input
+              disabled={busy}
               type="datetime-local"
               name="end"
               defaultValue={meeting.end}
@@ -387,6 +444,7 @@ function EventEditor({
         <label>
           Guest emails
           <input
+            disabled={busy}
             type="email"
             multiple
             name="guests"
@@ -396,6 +454,7 @@ function EventEditor({
         <label>
           Agenda
           <textarea
+            disabled={busy}
             name="description"
             rows={5}
             defaultValue={meeting.description}

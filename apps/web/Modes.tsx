@@ -160,12 +160,15 @@ export default function Modes({ page }: { page: string }) {
           <ul>
             {alerts.map((a) => (
               <li key={a.id} className="row justify-between flex-wrap mt-3">
-                <a className="break-all" href="#Tasks">
+                <a
+                  className="break-words"
+                  href={"#Tasks?item=" + encodeURIComponent(a.id)}
+                >
                   {a.title}
                 </a>
                 {a.due && (
                   <time
-                    className="text-xs"
+                    className="reminder-time"
                     dateTime={new Date(a.due).toISOString()}
                   >
                     {new Date(a.due).toLocaleString()}

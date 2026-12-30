@@ -1,0 +1,32 @@
+.message-help > .row:first-child {
+  padding-block: 12px;
+  border-block: 1px solid var(--line);
+}
+.message-help .btn[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.message-help :is(.card, fieldset, legend, label, textarea, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+.message-help :is(.mx-summary, .reply-review) p {
+  margin-block: 4px;
+  line-height: 1.65;
+}
+.message-help .reply-review fieldset {
+  padding: 12px;
+  background: var(--bg);
+}
+.message-help .reply-review .reply-preview {
+  padding: 14px;
+  margin: 12px 0;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--bg);
+  color: var(--text);
+}
+.message-help mark {
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  color: var(--text);
+  font-weight: 600;
+}

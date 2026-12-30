@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Activity, ArrowUpRight, History } from "lucide-react";
 import type { EngineSnapshot } from "../api/enginePolicy";
 import "./WorkHistory.css";
@@ -31,17 +31,30 @@ function countBy(keys: string[]) {
   return Array.from(groups).sort((a, b) => b[1] - a[1]);
 }
 function Distribution({ title, values }: { title: string; values: string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const groups = countBy(values);
+  const limit = 5;
   return (
     <section className="card wk-distribution">
       <h2>{title}</h2>
       {!values.length && <p>Nothing recorded yet.</p>}
-      {countBy(values).map(([key, count]) => (
+      {groups.slice(0, expanded ? groups.length : limit).map(([key, count]) => (
         <div key={key}>
           <span>{label(key)}</span>
           <strong>{count}</strong>
           <progress aria-label={key} max={values.length} value={count} />
         </div>
       ))}
+      {groups.length > limit && (
+        <button
+          className="wk-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Show less" : "Show all " + groups.length}
+          <span className="sr-only"> {title.toLowerCase()}</span>
+        </button>
+      )}
     </section>
   );
 }
@@ -70,7 +83,7 @@ export function Analytics({ data: source }: { data: EngineSnapshot }) {
     <div className="wk-stack">
       <section className="card wk-stack">
         <h2>Activity report</h2>
-        <div className="wk-tools">
+        <div className="wk-tools wk-dates">
           <label>
             From{" "}
             <input
@@ -107,14 +120,14 @@ export function Analytics({ data: source }: { data: EngineSnapshot }) {
           <p role="alert">Choose an end date on or after the start date.</p>
         )}
         <p>
-          Local dates use event time and record creation time. Export includes
-          categories and outcomes only.{" "}
+          Dates use local event and creation times. The CSV includes categories
+          and outcomes only.{" "}
           {start || end
             ? "All-time job totals are hidden while filtering."
             : "Job counts include all retained jobs."}
         </p>
       </section>
-      <p>
+      <p role="status">
         Based on {data.items.length} recent records and {data.activity.length}{" "}
         logged events.
       </p>
@@ -203,6 +216,38 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
         new Date(e.at).toDateString() ===
           new Date(date + "T00:00").toDateString()),
   );
+  const [page, setPage] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const size = 10;
+  const lastPage = Math.max(0, Math.ceil(events.length / size) - 1);
+  const current = Math.min(page, lastPage);
+  const first = current * size;
+  function turn(next: number) {
+    setPage(next);
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: "start" });
+  }
+  const pager = lastPage > 0 && (
+    <div className="wk-pager">
+      <button
+        className="btn"
+        disabled={!current}
+        onClick={() => turn(current - 1)}
+      >
+        Previous
+      </button>
+      <span>
+        Page {current + 1} of {lastPage + 1}
+      </span>
+      <button
+        className="btn"
+        disabled={current === lastPage}
+        onClick={() => turn(current + 1)}
+      >
+        Next
+      </button>
+    </div>
+  );
   function filter(
     key: "agent" | "action" | "result",
     choice: string,
@@ -225,7 +270,7 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
   }
   return (
     <div className="wk-stack">
-      <div className="wk-tools">
+      <div className="wk-tools wk-filters" onChange={() => setPage(0)}>
         {filter("agent", agent, setAgent)}
         {Boolean(workflows.length || workflow) && (
           <select
@@ -253,6 +298,7 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
           <button
             className="btn"
             onClick={() => {
+              setPage(0);
               setAgent("");
               setAction("");
               setDate("");
@@ -264,10 +310,22 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
           </button>
         )}
       </div>
-      <section className="card">
-        <h2 className="wk-tools">
-          <History size={18} /> Recent activity · {events.length}
-        </h2>
+      <section className="card wk-log">
+        <div className="wk-tools">
+          <h2
+            className="wk-tools"
+            tabIndex={-1}
+            ref={heading}
+            aria-live="polite"
+          >
+            <History size={18} /> Recent activity ·{" "}
+            {lastPage
+              ? first + 1 + "–" + Math.min(first + size, events.length) + " of "
+              : ""}
+            {events.length}
+          </h2>
+          {pager}
+        </div>
         {!events.length && (
           <p>
             {data.activity.length
@@ -275,9 +333,9 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
               : "Agent decisions will appear here after processing begins."}
           </p>
         )}
-        <ol className="wk-timeline">
-          {events.map((e, i) => (
-            <li key={i}>
+        <ol className="wk-timeline" start={first + 1}>
+          {events.slice(first, first + size).map((e, i) => (
+            <li key={first + i}>
               <div className="wk-mark">
                 <Activity size={16} />
               </div>
@@ -297,6 +355,7 @@ export function Timeline({ data }: { data: EngineSnapshot }) {
             </li>
           ))}
         </ol>
+        {pager}
       </section>
     </div>
   );

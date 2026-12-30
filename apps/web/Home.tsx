@@ -48,7 +48,7 @@ function Meetings() {
     </article>
   );
 }
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -133,6 +133,18 @@ function Members({ open }: { open: boolean }) {
 }
 function Mailboxes({ email }: { email: string }) {
   const accounts = useData<{ id: string; email: string }[]>("/mailboxes");
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    function focusAccounts() {
+      if (location.hash === "#Integrations?section=accounts") {
+        heading.current?.focus({ preventScroll: true });
+        heading.current?.scrollIntoView({ block: "start" });
+      }
+    }
+    focusAccounts();
+    window.addEventListener("hashchange", focusAccounts);
+    return () => window.removeEventListener("hashchange", focusAccounts);
+  }, []);
   const action = useMutation({
     mutationFn: async (id: string) => {
       if (!id) {
@@ -147,7 +159,9 @@ function Mailboxes({ email }: { email: string }) {
   });
   return (
     <section className="card">
-      <h2>Gmail accounts</h2>
+      <h2 className="accounts-heading" ref={heading} tabIndex={-1}>
+        Gmail accounts
+      </h2>
       <p className="break-all">Using {email}</p>
       <p>
         Switching changes all Mailora tabs in this browser. Each account has its
@@ -457,70 +471,115 @@ function Overview({ page }: { page: string }) {
       await refresh();
     },
   });
-  const err = [google, engine, ai, settings, status].find((q) => q.error);
-  if (err) return <p role="alert">{err.error?.message}</p>;
+  // Health data is optional for the dashboard. Keep permission checks tied
+  // to their actual settings rather than substituting default values.
+  const required = [google, settings];
+  if (page === "Command Center") required.push(engine);
+  if (page === "Settings") required.push(ai);
+  const err = required.find((q) => q.error);
+  if (err)
+    return (
+      <section className="card row">
+        <p role="alert">{err.error?.message}</p>
+        <button
+          className="btn"
+          disabled={err.isFetching}
+          onClick={() => void err.refetch()}
+        >
+          Retry
+        </button>
+      </section>
+    );
   const g = google.data,
     a = ai.data,
     s = settings.data,
     sys = status.data,
     e = engine.data;
-  if (!g || !e || !a || !s || !sys)
+  if (
+    !g ||
+    !s ||
+    (page === "Command Center" && !e) ||
+    (page === "Settings" && !a)
+  )
     return (
-      <p>Opening your workspace. If this takes too long, refresh the page.</p>
+      <p role="status">
+        Opening your workspace. If this takes too long, refresh the page.
+      </p>
     );
   const count = (kind: string) =>
-    e.items.filter((i) => i.kind === kind && i.state === "active").length;
-  const health = (
-    <section className="card">
-      <h2 className="row">
-        <Server size={18} /> System health
-      </h2>
-      <p>API & database · Online</p>
-      {sys.budget.defer && (
-        <p role="alert">
-          Background mail and tasks deferred due to local resource thresholds.
-        </p>
-      )}
-      <details>
-        <summary>Usage today · UTC</summary>
-        {Object.entries(sys.budget.limits).map(([k, v]) => (
-          <p key={k}>
-            {k} · {sys.budget.counters[k].toLocaleString()} /{" "}
-            {Number(v).toLocaleString()}
+    e?.items.filter((i) => i.kind === kind && i.state === "active").length;
+  const unavailable = [status, ai].find((q) => q.error);
+  const health =
+    unavailable || !sys || !a ? (
+      <section className="card">
+        <h2>System health</h2>
+        {unavailable ? (
+          <div className="row">
+            <p role="alert">{unavailable.error?.message}</p>
+            <button
+              className="btn"
+              disabled={unavailable.isFetching}
+              onClick={() => void unavailable.refetch()}
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <p role="status">Checking system health…</p>
+        )}
+      </section>
+    ) : (
+      <section className="card">
+        <h2 className="row">
+          <Server size={18} /> System health
+        </h2>
+        <p>API & database · Online</p>
+        {sys.budget.defer && (
+          <p role="alert">
+            Background mail and tasks deferred due to local resource thresholds.
           </p>
-        ))}
-        <small>
-          Observed API and D1 activity, excluding metering overhead. Thresholds
-          control background processing. Check Cloudflare for account totals.
-        </small>
-      </details>
-      <p>
-        Scheduler · {date(sys.scheduler?.at)}{" "}
-        {sys.scheduler?.failed?.join(", ")}
-      </p>
-      <p>
-        Pending jobs · {sys.pending} · {s.mode} mode
-      </p>
-      <p>
-        Gmail ·{" "}
-        {g.error ||
-          (hasGmail(g) ? "Last synced " + date(g.lastSync) : "Disconnected")}
-      </p>
-      <p>
-        Local AI · {a.online ? "Online" : a.paired ? "Offline" : "Not paired"}
-      </p>
-      <p>
-        Workers AI · {a.cloud && s.cloudAI ? "Enabled" : "Disabled"} · {a.used}/
-        {a.limit} daily requests
-      </p>
-    </section>
-  );
+        )}
+        <details>
+          <summary>Usage today · UTC</summary>
+          {Object.entries(sys.budget.limits).map(([k, v]) => (
+            <p key={k}>
+              {k} · {sys.budget.counters[k].toLocaleString()} /{" "}
+              {Number(v).toLocaleString()}
+            </p>
+          ))}
+          <small>
+            Observed API and D1 activity, excluding metering overhead.
+            Thresholds control background processing. Check Cloudflare for
+            account totals.
+          </small>
+        </details>
+        <p>
+          Scheduler · {date(sys.scheduler?.at)}{" "}
+          {sys.scheduler?.failed?.join(", ")}
+        </p>
+        <p>
+          Pending jobs · {sys.pending} · {s.mode} mode
+        </p>
+        <p>
+          Gmail ·{" "}
+          {g.error ||
+            (hasGmail(g) ? "Last synced " + date(g.lastSync) : "Disconnected")}
+        </p>
+        <p>
+          Local AI · {a.online ? "Online" : a.paired ? "Offline" : "Not paired"}
+        </p>
+        <p>
+          Workers AI · {a.cloud && s.cloudAI ? "Enabled" : "Disabled"} ·{" "}
+          {a.used}/{a.limit} daily requests
+        </p>
+      </section>
+    );
   return (
     <div className="home">
       {mutate.error && <p role="alert">{mutate.error.message}</p>}
-      {page === "Command Center" ? (
+      {page === "Command Center" && e ? (
         <>
-          {!hasGmail(g) ? (
+          {!hasGmail(g) && (
             <section className="intro card">
               <article>
                 <h2>Welcome to Mailora</h2>
@@ -534,69 +593,82 @@ function Overview({ page }: { page: string }) {
               </article>
               <Orbit />
             </section>
-          ) : (
-            <section className="card">
-              <h2>Today’s briefing</h2>
-              <p>
-                {g.email} · {e.stats.decisions} items need review.{" "}
-                {count("task")} tasks are open.
-              </p>
-              <DayPlan items={e.items} />
-              <p>
-                Inbox decisions today ·{" "}
-                {
-                  e.activity.filter(
-                    (x) =>
-                      x.agent === "Inbox" &&
-                      new Date(x.at).toDateString() ===
-                        new Date().toDateString(),
-                  ).length
-                }{" "}
-                in recent activity
-              </p>
-              <p>
-                Open opportunities ·{" "}
-                {
-                  e.items.filter(
-                    (i) => i.kind === "opportunity" && i.state === "review",
-                  ).length
-                }{" "}
-                · Overdue commitments ·{" "}
-                {
-                  e.items.filter(
-                    (i) =>
-                      i.kind === "commitment" &&
-                      i.state === "review" &&
-                      i.due &&
-                      i.due < Date.now(),
-                  ).length
-                }
-              </p>
-              {g.scopes.includes("calendar") && <Meetings />}
-              <a href="#Calendar">Check upcoming meetings →</a>
-            </section>
           )}
-          {hasGmail(g) && <Briefing />}
-          <div className="metrics">
+          <div
+            className="metrics"
+            aria-label="Workspace shortcuts"
+            role="group"
+          >
             {(
               [
                 ["Attention Center", e.stats.decisions, Bell],
                 ["Tasks", count("task"), SquareCheckBig],
                 ["Workflows", count("workflow"), Workflow],
-                ["Smart Inbox", hasGmail(g) ? "Open" : "Offline", Inbox],
+                ["Smart Inbox", hasGmail(g) ? "Open" : "Connect", Inbox],
               ] as const
             ).map(([name, value, Icon]) => (
               <a href={"#" + name} className="card" key={name}>
-                <article>
-                  <Icon size={19} />
-                  <strong>{value}</strong>
-                  <p>{name}</p>
-                </article>
+                <span className="metric-label">
+                  <Icon size={17} />
+                  {name}
+                </span>
+                <strong>{value}</strong>
+                <ArrowRight size={16} aria-hidden="true" />
               </a>
             ))}
           </div>
+          {hasGmail(g) && (
+            <section className="card daily-brief">
+              <h2>Today’s briefing</h2>
+              <p>
+                {g.email} · {e.stats.decisions} items need review.{" "}
+                {count("task")} tasks are open.
+              </p>
+              <div className="daily-plan">
+                <DayPlan items={e.items} />
+                <div className="daily-details">
+                  {g.scopes.includes("calendar") && <Meetings />}
+                  <a href="#Calendar">Check upcoming meetings →</a>
+                  <div className="daily-summary">
+                    <p>
+                      Inbox decisions today ·{" "}
+                      {
+                        e.activity.filter(
+                          (x) =>
+                            x.agent === "Inbox" &&
+                            new Date(x.at).toDateString() ===
+                              new Date().toDateString(),
+                        ).length
+                      }{" "}
+                      in recent activity
+                    </p>
+                    <p>
+                      Open opportunities ·{" "}
+                      {
+                        e.items.filter(
+                          (i) =>
+                            i.kind === "opportunity" && i.state === "review",
+                        ).length
+                      }{" "}
+                      · Overdue commitments ·{" "}
+                      {
+                        e.items.filter(
+                          (i) =>
+                            i.kind === "commitment" &&
+                            i.state === "review" &&
+                            i.due &&
+                            i.due < Date.now(),
+                        ).length
+                      }
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+          {hasGmail(g) && <Briefing />}
           <form
-            className="card row"
+            className="card row dashboard-question"
             onSubmit={(ev) => {
               ev.preventDefault();
               sessionStorage.setItem(
@@ -614,13 +686,15 @@ function Overview({ page }: { page: string }) {
               maxLength={1200}
               placeholder="Ask about your inbox…"
             />
-            <button className="btn primary">
+            <button
+              className={hasGmail(g) ? "btn primary" : "btn"}
+              title="Review in AI Assistant"
+            >
               Review <ArrowUp />
             </button>
           </form>
           <Modes page={page} />
           <div className="pair">
-            {health}
             <section className="card">
               <h2>Recent activity</h2>
               {e.activity.slice(0, 4).map((x, i) => (
@@ -634,9 +708,10 @@ function Overview({ page }: { page: string }) {
               {!e.activity.length && <p>No activity yet.</p>}
               <a href="#Agent%20Activity">View activity →</a>
             </section>
+            {health}
           </div>
         </>
-      ) : page === "Settings" ? (
+      ) : page === "Settings" && a ? (
         <>
           <Modes page={page} />
           <section className="card">

@@ -287,3 +287,160 @@ test("integrations hide unconfigured placeholders but retain connection and disc
   ).toHaveCount(0);
   await expect(page.getByLabel("Export source")).toBeVisible();
 });
+
+test("assistant keeps the last answer and question on a failed retry", async ({
+  page,
+}) => {
+  await fixtures(page);
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "LanguageModel", { value: undefined }),
+  );
+  let release!: () => void;
+  const pending = new Promise<void>((done) => {
+    release = done;
+  });
+  let calls = 0;
+  await page.route("**/api/ai/context", async (route) => {
+    if (++calls === 1)
+      return route.fulfill({
+        json: {
+          paused: false,
+          evidence: [
+            {
+              id: "demo",
+              n: 1,
+              subject: "Spring plan",
+              excerpt: "Review due Friday.",
+            },
+          ],
+        },
+      });
+    await pending;
+    return route.fulfill({
+      status: 503,
+      json: { error: "Temporarily unavailable" },
+    });
+  });
+  await page.goto("/#AI%20Assistant");
+  const ask = page.getByRole("button", { name: "Ask", exact: true });
+  const input = page.getByLabel("Question", { exact: true });
+  await page.getByRole("button", { name: "Summarize unread messages" }).click();
+  await expect(input).toBeFocused();
+  await ask.click();
+  const source = page.getByRole("link", { name: "[1] Spring plan" });
+  await expect(source).toBeVisible();
+  await input.fill("Show deadlines");
+  await ask.click();
+  try {
+    await expect(input).not.toBeEditable();
+    await expect(page.getByLabel("Processing mode")).toBeDisabled();
+    await expect(source).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("alert")).toContainText(
+    "Temporarily unavailable",
+  );
+  await expect(input).toHaveValue("Show deadlines");
+  await expect(input).toBeEditable();
+  await expect(source).toBeVisible();
+  expect(calls).toBe(2);
+});
+
+test("tablet folders and keyboard aliases stay reachable", async ({ page }) => {
+  await fixtures(page);
+  await page.goto("/#Smart%20Inbox");
+  const folder = page.getByLabel("Mail folder", { exact: true });
+  for (const width of [768, 820, 901, 1024, 1100]) {
+    await page.setViewportSize({ width, height: 768 });
+    await expect(folder).toBeVisible();
+    expect(
+      await page
+        .locator(".mx-folders")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Page name").fill("reply preferences");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".palette a:focus")).toHaveText("AI Memory");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main h1")).toHaveText("AI Memory");
+});
+
+test("a failed delivery keeps the frozen composer editable for review", async ({
+  page,
+}) => {
+  await fixtures(page);
+  let release!: () => void;
+  const pending = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route("**/api/google/send", async (route) => {
+    await pending;
+    return route.fulfill({
+      status: 503,
+      json: { error: "Delivery unavailable" },
+    });
+  });
+  await page.goto("/#Smart%20Inbox");
+  await page.getByRole("button", { name: "Compose", exact: true }).click();
+  const editor = page.getByRole("dialog");
+  await editor.getByLabel("TO", { exact: true }).fill("demo@example.org");
+  await editor.getByLabel("Subject", { exact: true }).fill("Spring plan");
+  const message = editor.getByLabel("Message", { exact: true });
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect((await message.boundingBox())!.height).toBeGreaterThanOrEqual(116);
+    const upload = editor.locator("input[type=file]").last();
+    await upload.scrollIntoViewIfNeeded();
+    const box = (await upload.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(
+      (await editor.locator(".mx-compose-actions").boundingBox())!.y + 1,
+    );
+    expect(
+      await editor
+        .locator("form")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+  await message.fill("Please review.");
+  page.on("dialog", (d) => d.accept());
+  await editor.getByRole("button", { name: "Send", exact: true }).click();
+  try {
+    await expect(message).toBeDisabled();
+    await expect(editor.getByLabel("Subject", { exact: true })).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(message).toBeEditable();
+  await expect(message).toHaveValue("Please review.");
+  await expect(editor.getByText(/Check Sent and Outbox/)).toBeVisible();
+});
+
+test("activity filters search all pages and reset pagination", async ({
+  page,
+}) => {
+  await fixtures(page);
+  const activity = Array.from({ length: 12 }, (_, i) => ({
+    at: Date.now() - i * 60000,
+    agent: i === 11 ? "Rules" : "Inbox",
+    action: "review",
+    result: "active",
+    reason: "Example " + i,
+  }));
+  await page.route("**/api/engine", (route) =>
+    route.fulfill({ json: { activity, stats: {}, items: [] } }),
+  );
+  await page.goto("/#Agent%20Activity");
+  const rows = page.locator(".wk-timeline > li");
+  await expect(rows).toHaveCount(10);
+  await page.getByRole("button", { name: "Next", exact: true }).first().click();
+  await expect(rows).toHaveCount(2);
+  await page.getByLabel("Filter by agent").selectOption("Rules");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Rules");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(rows).toHaveCount(10);
+  await expect(rows.first()).toContainText("Inbox");
+});

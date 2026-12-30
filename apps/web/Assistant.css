@@ -1,0 +1,65 @@
+.assistant {
+  max-width: 58rem;
+  overflow-wrap: anywhere;
+}
+.assistant :is(form, label, details, article, textarea, input, select, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+.assistant textarea {
+  background: var(--panel);
+  font-size: 1.07rem;
+  line-height: 1.65;
+  resize: vertical;
+  min-height: 7rem;
+}
+.ask-prompts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ask-prompts .btn {
+  justify-content: start;
+  text-align: start;
+  background: var(--panel);
+  color: var(--accent);
+}
+.ask-support {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.94rem;
+}
+.ask-support summary {
+  color: var(--text);
+  font-weight: 550;
+}
+.ask-support label {
+  margin: 12px 0;
+}
+.ask-answer > :is(p, .whitespace-pre-wrap) {
+  max-width: 72ch;
+  line-height: 1.7;
+  color: var(--text);
+}
+.ask-answer > a {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.ask-answer > button {
+  justify-self: start;
+}
+@media (max-width: 580px) {
+  .assistant :is(select, input, textarea) {
+    font-size: 16px;
+    width: 100%;
+  }
+  .assistant input[type="checkbox"] {
+    width: auto;
+  }
+  .ask-prompts .btn {
+    font-size: 0.93rem;
+    padding: 8px;
+    line-height: 1.35;
+  }
+}

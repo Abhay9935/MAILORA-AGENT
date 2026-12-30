@@ -23,6 +23,8 @@ export function MessageRow({
 }: Props) {
   const { subject, date, from, labels, body } = message;
   const title = subject || "Untitled";
+  const sent = labels.includes("SENT");
+  const party = sent ? "To " + message.to : from || "Unknown sender";
   const summary = inbox ? signalsFor(message).reasons.join(" · ") : "";
   return (
     <div className="mx-item">
@@ -37,7 +39,7 @@ export function MessageRow({
       <button aria-current={current} onClick={onOpen}>
         {labels.includes("UNREAD") && <span className="sr-only">Unread</span>}
         <small className="mx-meta">
-          <span title={from}>
+          <span title={party}>
             {labels.includes("STARRED") ? (
               <>
                 <span aria-hidden="true">★ </span>
@@ -46,7 +48,7 @@ export function MessageRow({
             ) : (
               ""
             )}
-            {from}
+            {party}
           </span>
           <time>{new Date(date).toLocaleDateString()}</time>
         </small>
@@ -63,7 +65,17 @@ export function MessageRow({
               .join(" · ")}
           </small>
         )}
-        <small>{summary || compact(body.slice(0, 1000)).slice(0, 180)}</small>
+        <small>
+          {message.attachments?.length > 0 && (
+            <span className="mx-file-count">
+              {message.attachments.length === 1
+                ? "Attachment"
+                : message.attachments.length + " attachments"}{" "}
+              ·{" "}
+            </span>
+          )}
+          {summary || compact(body.slice(0, 1000)).slice(0, 180)}
+        </small>
       </button>
     </div>
   );

@@ -103,6 +103,17 @@ const shortcuts = [
   ["AI Assistant", "Assistant"],
   ["Calendar", "Calendar"],
 ];
+// Include the labels shown outside the sidebar without changing saved routes.
+const aliases: Record<string, string[]> = {
+  "Command Center": ["home", "dashboard", "briefing"],
+  "AI Memory": ["reply preferences & memory", "saved preferences"],
+  "Attention Center": ["review proposals"],
+  Integrations: ["manage accounts", "connect gmail", "connections"],
+  Security: ["privacy and data usage", "erase workspace"],
+  Automations: ["subject rules"],
+  Workflows: ["scheduled tasks"],
+  Settings: ["personal mode", "priority reminders"],
+};
 const icons = [
   LayoutDashboard,
   Inbox,
@@ -162,6 +173,15 @@ function Shell() {
   const heading = useRef<HTMLHeadingElement>(null);
   const previous = useRef(page);
   useLayoutEffect(() => {
+    document.title = page + " · Mailora";
+    const active = document.querySelector<HTMLAnchorElement>(
+      "#sidebar nav a[aria-current]",
+    );
+    const group = active?.closest("details");
+    if (group && !group.open) group.open = true;
+    if (active && !mobile && !fold) active.scrollIntoView({ block: "nearest" });
+  }, [page, mobile, fold]);
+  useLayoutEffect(() => {
     if (previous.current !== page) {
       heading.current?.focus({ preventScroll: true });
       previous.current = page;
@@ -174,7 +194,7 @@ function Shell() {
       return;
     }
     const dialog = drawer.current!;
-    const desktop = matchMedia("(min-width: 901px)");
+    const desktop = matchMedia("(min-width: 1101px)");
     const dismiss = () => show(false);
     desktop.addEventListener("change", dismiss);
     dialog.showModal();
@@ -252,12 +272,19 @@ function Shell() {
     applyTheme(next);
     localStorage.theme = next ? "light" : "dark";
   }
+  const term = query.trim().toLowerCase();
+  const accountsRoute = "#Integrations?section=accounts";
   function link(p: string, section = false) {
     const Icon = icons[pages.indexOf(p)];
+    const accounts =
+      !section &&
+      p === "Integrations" &&
+      session.data?.email &&
+      term.includes("account");
     return (
       <a
         key={p}
-        href={"#" + encodeURIComponent(p)}
+        href={accounts ? accountsRoute : "#" + encodeURIComponent(p)}
         onClick={() => {
           show(false);
           palette.current?.close();
@@ -279,9 +306,27 @@ function Shell() {
       </a>
     );
   }
-  const matches = pages.filter((p) =>
-    p.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const matches = pages.filter((p) => p.toLowerCase().includes(term));
+  for (const page of pages) {
+    if (
+      !matches.includes(page) &&
+      aliases[page]?.some((name) => name.includes(term))
+    )
+      matches.push(page);
+  }
+  function moveResult(event: React.KeyboardEvent<HTMLDialogElement>) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const dialog = event.currentTarget;
+    const links = Array.from(dialog.querySelectorAll("a"));
+    if (!links.length || event.target instanceof HTMLButtonElement) return;
+    event.preventDefault();
+    const input = dialog.querySelector("input");
+    if (!input) return;
+    const targets = [input, ...links];
+    const index = targets.findIndex((el) => el === event.target);
+    const next = index + (event.key === "ArrowDown" ? 1 : -1);
+    targets[(next + targets.length) % targets.length].focus();
+  }
   const views = relatedViews.find((group) => group.includes(page));
   const sidebar = (
     <aside id="sidebar" className="sidebar">
@@ -297,7 +342,7 @@ function Shell() {
         {session.data?.email ? (
           <a
             onClick={() => show(false)}
-            href="#Integrations"
+            href={accountsRoute}
             title="Manage Gmail accounts"
           >
             <span className="account-email">{session.data.email}</span>
@@ -398,6 +443,7 @@ function Shell() {
             />
           </button>
           <button
+            title={light ? "Switch to dark theme" : "Switch to light theme"}
             aria-label="Change theme"
             aria-pressed={!light}
             onClick={toggleTheme}
@@ -406,6 +452,11 @@ function Shell() {
           </button>
           <button
             className="btn"
+            title={
+              paused
+                ? "Resume agents and pending deliveries"
+                : "Pause agents and pending deliveries"
+            }
             aria-label={paused ? "Resume agents" : "Pause agents"}
             disabled={!settings.data || pause.isPending}
             onClick={() => {
@@ -439,9 +490,9 @@ function Shell() {
             </nav>
           )}
           {paused && (
-            <p role="status">
-              Agents paused, including automatic replies · In-flight requests
-              may finish.
+            <p role="status" className="pause-note">
+              Agents paused, including automatic replies and pending deliveries.
+              In-flight requests may finish.
             </p>
           )}
           {(pause.error || settings.error) && (
@@ -500,7 +551,12 @@ function Shell() {
           </button>
         </nav>
       </div>
-      <dialog className="palette" ref={palette} aria-label="Command palette">
+      <dialog
+        className="palette"
+        ref={palette}
+        aria-label="Command palette"
+        onKeyDown={moveResult}
+      >
         <input
           placeholder="Go to a page…"
           aria-label="Page name"
@@ -510,13 +566,18 @@ function Shell() {
             if (e.key === "Enter") palette.current?.querySelector("a")?.click();
           }}
         />
-        {!matches.length && (
-          <p role="status">No matching pages. Try another name.</p>
-        )}
-        {matches.map((p) => link(p))}
-        <button className="btn" onClick={() => palette.current?.close()}>
-          Close
-        </button>
+        <div className="palette-results" key={term}>
+          {!matches.length && (
+            <p role="status">No matching pages. Try another name.</p>
+          )}
+          {matches.map((p) => link(p))}
+        </div>
+        <div className="palette-footer">
+          <small>↑ ↓ to choose · Enter to open</small>
+          <button className="btn" onClick={() => palette.current?.close()}>
+            Close
+          </button>
+        </div>
       </dialog>
     </div>
   );

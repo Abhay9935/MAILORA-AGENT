@@ -61,11 +61,16 @@ const Suggestions = memo(function Suggestions({ google }: { google: boolean }) {
     </datalist>
   );
 });
+function fileIssue(files: File[]) {
+  if (files.length > 3) return "Choose up to three files.";
+  if (files.some((file) => !/^[a-zA-Z0-9 _.-]{1,100}$/.test(file.name)))
+    return "Use filenames up to 100 characters with letters A–Z, numbers, spaces, periods, underscores or hyphens.";
+  if (files.some((file) => file.size > 975000))
+    return "Choose files under 975 KB each.";
+  return "";
+}
+
 async function encode(file: File) {
-  if (file.size > 975000 || !/^[a-zA-Z0-9 _.-]{1,100}$/.test(file.name))
-    throw Error(
-      "Attachments require simple filenames and a maximum size of 975 KB each.",
-    );
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
   for (let i = 0; i < bytes.length; i += 8192)
@@ -113,6 +118,7 @@ export function Compose({
   const [editingSignature, editSignature] = useState<string>();
   const [updating, update] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const fileError = fileIssue(files);
   const warnings = reviewWarnings(
     content,
     currentText(sourceBody ?? context?.at(-1)?.body ?? ""),
@@ -133,6 +139,24 @@ export function Compose({
     [copies, total] = useState(2);
   const [delay, setDelay] = useState("0");
   const [when, schedule] = useState("");
+  // Match the delivery limit without reading the files on every edit.
+  const encodedBytes = files.reduce(
+    (sum, file) => sum + 4 * Math.ceil(file.size / 3),
+    0,
+  );
+  const deliveryTooLarge =
+    (!!files.length || !!repeat) &&
+    !fileError &&
+    (encodedBytes +
+      new TextEncoder().encode(
+        JSON.stringify({
+          ...draft,
+          remindDays,
+          attachments: files.map(({ name }) => ({ name, data: "" })),
+        }),
+      ).length) *
+      (repeat ? copies : 1) >
+      1000000;
   const tooLong =
     draft.body.length > 100000 || (draft.html?.length || 0) > 200000;
   const [saving, setSaving] = useState(false);
@@ -140,7 +164,7 @@ export function Compose({
   const attempted = useRef(-1);
   const revision = useRef(0);
   async function save() {
-    if (writing.current || tooLong || busy) return;
+    if (writing.current || tooLong || busy || fileError) return;
     writing.current = true;
     setSaving(true);
     attempted.current = revision.current;
@@ -192,6 +216,13 @@ export function Compose({
       </label>
     );
   }
+  let deliveryStatus =
+    status || "Autosaves to Gmail with a recipient and text.";
+  if (fileError) deliveryStatus = "Fix attachments to save.";
+  if (deliveryTooLarge)
+    deliveryStatus = "Reduce the delivery size before sending.";
+  if (saving) deliveryStatus = "Saving…";
+  if (busy) deliveryStatus = when || Number(delay) ? "Queuing…" : "Sending…";
   return (
     <Panel
       title="Compose message"
@@ -206,13 +237,18 @@ export function Compose({
       }}
     >
       <form
+        className="mx-compose"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (tooLong || busy) return;
-          if (writing.current) {
-            setError("Draft save in progress. Try again shortly.");
+          if (
+            tooLong ||
+            busy ||
+            writing.current ||
+            deliveryTooLarge ||
+            fileError
+          )
             return;
-          }
+          setError("");
           const due = when
             ? Date.parse(when)
             : Number(delay)
@@ -246,9 +282,10 @@ export function Compose({
                       due! + (copies - 1) * repeat * 86400000,
                     ).toLocaleString()
                   : "",
-                draft.to,
-                draft.cc,
-                draft.bcc,
+                "To " + draft.to,
+                draft.cc && "Cc " + draft.cc,
+                draft.bcc && "Bcc " + draft.bcc,
+                draft.subject || "(No subject)",
                 remindDays
                   ? "Remind me after " + remindDays + " day(s) without a reply."
                   : "",
@@ -259,7 +296,10 @@ export function Compose({
           )
             return;
           lock(true);
+          let attemptedSend = false;
           try {
+            const attachments = await Promise.all(files.map(encode));
+            attemptedSend = true;
             const { state } = await api("/google/send", {
               ...draft,
               confirmPlaceholder,
@@ -267,7 +307,7 @@ export function Compose({
               repeat: repeat ? { days: repeat, count: copies } : undefined,
               remindDays,
               due,
-              attachments: await Promise.all(files.map(encode)),
+              attachments,
             });
             notify(
               (state === "queued"
@@ -291,258 +331,284 @@ export function Compose({
             close();
           } catch (err) {
             setError(
-              (err as Error).message +
-                " Check Sent and Outbox before retrying.",
+              attemptedSend
+                ? (err as Error).message +
+                    " Check Sent and Outbox before retrying."
+                : "Couldn’t read an attachment. Choose the files again.",
             );
             lock(false);
           }
         }}
       >
-        {account?.email && (
-          <small className="break-all">From {account.email}</small>
-        )}
-        <Suggestions google={contacts} />
-        {context && addresses(draft.to).length === 1 && (
-          <PersonTone
-            key={draft.to}
-            email={draft.to.toLowerCase().trim()}
-            body={draft.body}
-          />
-        )}
-        {warnings.length > 0 && (
-          <ul role="alert">
-            {warnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        )}
-        {field("to")}
-        <details className="mx-copies" open={!!(initial.cc || initial.bcc)}>
-          <summary>
-            Cc and Bcc{draft.cc || draft.bcc ? " · recipients added" : ""}
-          </summary>
-          {field("cc")}
-          {field("bcc")}
-        </details>
-        {field("subject")}
-        {draft.html !== undefined ? (
-          <FormattedEditor
-            html={draft.html}
-            update={(body, html) => {
-              set({ ...draft, body, html });
-            }}
-            plain={() => {
-              set({ ...draft, html: undefined });
-            }}
-          />
-        ) : (
-          <>
+        <fieldset className="mx-compose-fields" disabled={busy} inert={busy}>
+          {account?.email && (
+            <small className="break-all">From {account.email}</small>
+          )}
+          <Suggestions google={contacts} />
+          {context && addresses(draft.to).length === 1 && (
+            <PersonTone
+              key={draft.to}
+              email={draft.to.toLowerCase().trim()}
+              body={draft.body}
+            />
+          )}
+          {warnings.length > 0 && (
+            <ul role="alert">
+              {warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}
+          {field("to")}
+          <details className="mx-copies" open={!!(initial.cc || initial.bcc)}>
+            <summary>
+              Cc and Bcc{draft.cc || draft.bcc ? " · recipients added" : ""}
+            </summary>
+            {field("cc")}
+            {field("bcc")}
+          </details>
+          {field("subject")}
+          {draft.html !== undefined ? (
+            <FormattedEditor
+              html={draft.html}
+              update={(body, html) => {
+                set({ ...draft, body, html });
+              }}
+              plain={() => {
+                set({ ...draft, html: undefined });
+              }}
+            />
+          ) : (
+            <>
+              <div className="mx-row">
+                <button
+                  type="button"
+                  onClick={() => set({ ...draft, html: asHTML(draft.body) })}
+                >
+                  Format text
+                </button>
+              </div>
+              <textarea
+                aria-label="Message"
+                rows={7}
+                maxLength={100000}
+                value={draft.body}
+                placeholder="Write a message…"
+                onChange={(e) => set({ ...draft, body: e.target.value })}
+              />
+              <WriteLocal
+                insert={(s) =>
+                  set({
+                    ...draft,
+                    body: [draft.body, s].filter(Boolean).join("\n\n"),
+                  })
+                }
+              />
+            </>
+          )}
+          {tooLong && (
+            <p role="alert">Shorten the message before saving or sending.</p>
+          )}
+          <details>
+            <summary>Signature</summary>
+            <label>
+              Plain text signature
+              <textarea
+                rows={3}
+                maxLength={1500}
+                value={editingSignature ?? signature.data?.text ?? ""}
+                onChange={(e) => editSignature(e.target.value)}
+              />
+            </label>
             <div className="mx-row">
               <button
                 type="button"
-                onClick={() => set({ ...draft, html: asHTML(draft.body) })}
+                disabled={busy || updating || editingSignature === undefined}
+                onClick={async () => {
+                  update(true);
+                  try {
+                    await api("/signature", { text: editingSignature });
+                    await signature.refetch();
+                    editSignature(undefined);
+                    setError("");
+                  } catch (err) {
+                    setError((err as Error).message);
+                  } finally {
+                    update(false);
+                  }
+                }}
               >
-                Format text
+                {updating
+                  ? "Saving…"
+                  : editingSignature?.trim() === ""
+                    ? "Remove saved signature"
+                    : "Save signature"}
+              </button>
+              <button
+                type="button"
+                disabled={!(editingSignature ?? signature.data?.text)?.trim()}
+                onClick={() => {
+                  set({
+                    ...draft,
+                    html:
+                      draft.html === undefined
+                        ? undefined
+                        : draft.html +
+                          asHTML(
+                            "\n\n-- \n" +
+                              (
+                                editingSignature ??
+                                signature.data?.text ??
+                                ""
+                              ).trim(),
+                          ),
+                    body:
+                      draft.body +
+                      "\n\n-- \n" +
+                      (editingSignature ?? signature.data?.text)?.trim(),
+                  });
+                }}
+              >
+                Insert signature
               </button>
             </div>
-            <textarea
-              aria-label="Message"
-              rows={7}
-              maxLength={100000}
-              value={draft.body}
-              placeholder="Write a message…"
-              onChange={(e) => set({ ...draft, body: e.target.value })}
-            />
-            <WriteLocal
-              insert={(s) =>
-                set({
-                  ...draft,
-                  body: [draft.body, s].filter(Boolean).join("\n\n"),
-                })
-              }
-            />
-          </>
-        )}
-        {tooLong && (
-          <p role="alert">Shorten the message before saving or sending.</p>
-        )}
-        <details>
-          <summary>Signature</summary>
+            {signature.error && <p role="alert">{signature.error.message}</p>}
+          </details>
           <label>
-            Plain text signature
-            <textarea
-              rows={3}
-              maxLength={1500}
-              value={editingSignature ?? signature.data?.text ?? ""}
-              onChange={(e) => editSignature(e.target.value)}
+            Up to 3 files · 1 MB combined after encoding
+            <input
+              type="file"
+              multiple
+              aria-describedby={
+                fileError || deliveryTooLarge ? "mx-file-error" : undefined
+              }
+              aria-invalid={!!fileError || deliveryTooLarge}
+              onChange={(e) => {
+                edited();
+                setFiles(Array.from(e.target.files || []));
+              }}
             />
           </label>
-          <div className="mx-row">
+          {(fileError || deliveryTooLarge) && (
+            <p id="mx-file-error" role="alert">
+              {fileError ||
+                "Keep the message and encoded files under 1 MB across all deliveries. Shorten the message, reduce file sizes or choose fewer copies."}
+            </p>
+          )}
+          {!!files.length && (
             <button
               type="button"
-              disabled={busy || updating || editingSignature === undefined}
-              onClick={async () => {
-                update(true);
-                try {
-                  await api("/signature", { text: editingSignature });
-                  await signature.refetch();
-                  editSignature(undefined);
-                  setError("");
-                } catch (err) {
-                  setError((err as Error).message);
-                } finally {
-                  update(false);
-                }
-              }}
-            >
-              {updating
-                ? "Saving…"
-                : editingSignature?.trim() === ""
-                  ? "Remove saved signature"
-                  : "Save signature"}
-            </button>
-            <button
-              type="button"
-              disabled={!(editingSignature ?? signature.data?.text)?.trim()}
-              onClick={() => {
-                set({
-                  ...draft,
-                  html:
-                    draft.html === undefined
-                      ? undefined
-                      : draft.html +
-                        asHTML(
-                          "\n\n-- \n" +
-                            (
-                              editingSignature ??
-                              signature.data?.text ??
-                              ""
-                            ).trim(),
-                        ),
-                  body:
-                    draft.body +
-                    "\n\n-- \n" +
-                    (editingSignature ?? signature.data?.text)?.trim(),
-                });
-              }}
-            >
-              Insert signature
-            </button>
-          </div>
-          {signature.error && <p role="alert">{signature.error.message}</p>}
-        </details>
-        <label>
-          Up to 3 files · 1 MB combined after encoding
-          <input
-            type="file"
-            multiple
-            onChange={(e) => {
-              edited();
-              const selected = Array.from(e.target.files || []);
-              if (selected.length > 3) {
-                e.target.value = "";
-                setError("Choose up to three files.");
+              className="mx-remove-files"
+              onClick={(e) => {
+                const input =
+                  e.currentTarget.form?.querySelector<HTMLInputElement>(
+                    'input[type="file"]',
+                  );
+                if (input) input.value = "";
+                edited();
                 setFiles([]);
-              } else {
-                setFiles(selected);
-                setError("");
-              }
-            }}
-          />
-        </label>
-        <div className="mx-row">
+              }}
+            >
+              Remove attachments ({files.length})
+            </button>
+          )}
+          <div className="mx-row">
+            <label>
+              Delay in minutes · 0 sends now
+              <input
+                type="number"
+                min="0"
+                max="525600"
+                required
+                step="1"
+                value={delay}
+                disabled={!!when}
+                onChange={(e) => setDelay(e.target.value)}
+              />
+            </label>
+            <label>
+              Schedule in device time
+              <input
+                type="datetime-local"
+                value={when}
+                onChange={(e) => schedule(e.target.value)}
+              />
+            </label>
+          </div>
           <label>
-            Delay in minutes · 0 sends now
-            <input
-              type="number"
-              min="0"
-              max="525600"
-              required
-              step="1"
-              value={delay}
-              disabled={!!when}
-              onChange={(e) => setDelay(e.target.value)}
-            />
+            Repeat scheduled delivery
+            <select
+              value={repeat}
+              onChange={(e) => interval(Number(e.target.value))}
+            >
+              <option value={0}>Once</option>
+              <option value={1}>Every 24 hours</option>
+              <option value={7}>Every 7 days</option>
+              <option value={14}>Every 14 days</option>
+            </select>
           </label>
+          {!!repeat && (
+            <label>
+              Total sends including the first (2–12){" "}
+              <input
+                type="number"
+                required
+                min={2}
+                max={12}
+                value={copies || ""}
+                onChange={(e) => total(Number(e.target.value))}
+              />{" "}
+              Choose a future start. Fixed intervals continue even after
+              replies. Pause or cancel in Outbox.
+            </label>
+          )}
           <label>
-            Schedule in device time
-            <input
-              type="datetime-local"
-              value={when}
-              onChange={(e) => schedule(e.target.value)}
-            />
+            Remind me if no reply
+            <select
+              disabled={busy}
+              value={remindDays}
+              onChange={(e) => chooseDays(Number(e.target.value))}
+            >
+              {[0, 1, 2, 3, 5, 7, 14].map((n) => (
+                <option key={n} value={n}>
+                  {n ? "After " + n + (n === 1 ? " day" : " days") : "Off"}
+                </option>
+              ))}
+            </select>
           </label>
-        </div>
-        <label>
-          Repeat scheduled delivery
-          <select
-            value={repeat}
-            onChange={(e) => interval(Number(e.target.value))}
+          {remindDays > 0 && (
+            <small>
+              After sending, track this thread in Tasks. If nobody replies, look
+              in Attention Center after the next check. Mailora will never send
+              a follow-up for you.
+            </small>
+          )}
+          {(when || !!Number(delay)) && (
+            <small>
+              Delivery is checked during background sync. Delivery can be later
+              than requested. Cancel in Outbox before processing starts.
+            </small>
+          )}
+        </fieldset>
+        <div className="mx-row mx-compose-actions">
+          {error && <p role="alert">{error}</p>}
+          <button
+            className="btn primary"
+            disabled={
+              busy || tooLong || saving || !!fileError || deliveryTooLarge
+            }
           >
-            <option value={0}>Once</option>
-            <option value={1}>Every 24 hours</option>
-            <option value={7}>Every 7 days</option>
-            <option value={14}>Every 14 days</option>
-          </select>
-        </label>
-        {!!repeat && (
-          <label>
-            Total sends including the first (2–12){" "}
-            <input
-              type="number"
-              required
-              min={2}
-              max={12}
-              value={copies || ""}
-              onChange={(e) => total(Number(e.target.value))}
-            />{" "}
-            Choose a future start. Fixed intervals continue even after replies.
-            Pause or cancel in Outbox.
-          </label>
-        )}
-        <label>
-          Remind me if no reply
-          <select
-            disabled={busy}
-            value={remindDays}
-            onChange={(e) => chooseDays(Number(e.target.value))}
-          >
-            {[0, 1, 2, 3, 5, 7, 14].map((n) => (
-              <option key={n} value={n}>
-                {n ? "After " + n + (n === 1 ? " day" : " days") : "Off"}
-              </option>
-            ))}
-          </select>
-        </label>
-        {remindDays > 0 && (
-          <small>
-            After sending, track this thread in Tasks. If nobody replies, look
-            in Attention Center after the next check. Mailora will never send a
-            follow-up for you.
-          </small>
-        )}
-        <small role="status">
-          {status || "Autosaves to Gmail with a recipient and text."}
-        </small>
-        {(when || !!Number(delay)) && (
-          <small>
-            Delivery is checked during background sync. Delivery can be later
-            than requested. Cancel in Outbox before processing starts.
-          </small>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <div className="mx-row">
-          <button className="btn primary" disabled={busy || tooLong}>
             <Send />
             {when || Number(delay) ? "Queue delivery" : "Send"}
           </button>
           <button
             type="button"
-            disabled={busy || saving || !draft.to || tooLong}
+            disabled={busy || saving || !draft.to || tooLong || !!fileError}
             onClick={save}
           >
             Save draft
           </button>
+          <small role="status">{deliveryStatus}</small>
         </div>
       </form>
     </Panel>
