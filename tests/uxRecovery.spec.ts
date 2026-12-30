@@ -444,3 +444,66 @@ test("activity filters search all pages and reset pagination", async ({
   await expect(rows).toHaveCount(10);
   await expect(rows.first()).toContainText("Inbox");
 });
+
+test("Smart Inbox keeps long unread lists inside their pane without overlapping controls", async ({
+  page,
+}) => {
+  await fixtures(page);
+  const messages = Array.from({ length: 150 }, (_, index) => ({
+    ...message,
+    id: String(index),
+    threadId: "thread-" + index,
+    subject: "Review request " + index + " " + "detail".repeat(16),
+    labels: ["INBOX", "UNREAD", "STARRED"],
+  }));
+  await page.route("**/api/google/messages", (route) =>
+    route.fulfill({ json: messages }),
+  );
+  await page.goto("/#Smart%20Inbox");
+  const list = page.locator(".mx-list");
+  const rows = list.locator(".mx-item");
+  await expect(rows).toHaveCount(messages.length);
+  await expect(rows.first().getByRole("button")).toHaveAccessibleName(
+    /Unread.*Starred/,
+  );
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1200, 1101, 1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1200 ? 965 : 768 });
+    const bounds = await list.evaluate((el) => {
+      const root = document.documentElement;
+      const items = Array.from(el.querySelectorAll(".mx-item"));
+      const clear = items.every((item, index) => {
+        const label = item.querySelector("label")!.getBoundingClientRect();
+        const button = item.querySelector("button")!.getBoundingClientRect();
+        const row = item.getBoundingClientRect();
+        return (
+          label.right <= button.left &&
+          button.right <= row.right + 1 &&
+          (!index || items[index - 1].getBoundingClientRect().bottom <= row.top)
+        );
+      });
+      el.scrollTop = el.scrollHeight;
+      const end = el.scrollTop;
+      const lastBottom = items.at(-1)!.getBoundingClientRect().bottom;
+      el.scrollTop = 0;
+      return {
+        clear,
+        end,
+        lastBottom,
+        height: innerHeight,
+        pageScroll: root.scrollHeight - innerHeight,
+        horizontal: root.scrollWidth - innerWidth,
+      };
+    });
+    expect(bounds.clear).toBe(true);
+    expect(bounds.horizontal).toBeLessThanOrEqual(1);
+    if (width > 1100) {
+      expect(bounds.pageScroll).toBeLessThanOrEqual(1);
+      expect(bounds.end).toBeGreaterThan(0);
+      expect(bounds.lastBottom).toBeLessThanOrEqual(bounds.height);
+    } else {
+      expect(bounds.end).toBe(0);
+      expect(bounds.pageScroll).toBeGreaterThan(0);
+    }
+  }
+});

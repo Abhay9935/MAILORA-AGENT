@@ -148,7 +148,6 @@
 .mx-reader {
   min-width: 0;
   padding: 16px;
-  max-height: clamp(21rem, calc(100dvh - 21rem), 76dvh);
   overflow: auto;
 }
 .mx-reader {
@@ -204,6 +203,8 @@
   flex-shrink: 0;
 }
 .mx .mx-item button {
+  /* Keep absolute unread and starred labels inside the scrolling row. */
+  position: relative;
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -212,6 +213,9 @@
   text-align: left;
   min-width: 0;
   line-height: 1.35;
+}
+.mx .mx-item button:focus-visible {
+  outline-offset: -3px;
 }
 .mx-item button[aria-current="true"] {
   box-shadow: inset 3px 0 var(--accent);
@@ -762,13 +766,60 @@
   box-sizing: border-box;
 }
 @media (min-width: 1101px) {
+  /* Allocate remaining space after the actual toolbar and notices. */
+  .workspace:has(.mx-shell) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100dvh;
+  }
+  .content:has(.mx-shell),
+  .mx:has(> .mx-shell) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .content:has(.mx-shell) {
+    margin-block: 0;
+    width: 100%;
+    padding-bottom: 16px;
+  }
+  .content:has(.mx-shell) > *,
+  .mx:has(> .mx-shell) > * {
+    flex-shrink: 0;
+  }
+  .mx:has(> .mx-shell) {
+    flex: 1 0 0;
+  }
+  .mx-toolbar {
+    margin-top: 0;
+  }
+  .mx-shell {
+    flex: 1 0 12rem;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
   .mx-reading > .mx-reader {
     grid-column: 3;
     grid-row: 1;
   }
   .mx-shell > * {
+    min-height: 0;
     scrollbar-width: thin;
     scroll-padding-block: 12px;
+  }
+}
+@media (min-width: 1101px) and (max-height: 900px) and (pointer: fine) {
+  .mx-folders {
+    padding-block: 10px;
+    gap: 2px;
+  }
+  .mx-folders small {
+    margin-bottom: 4px;
+  }
+  .mx .mx-folders button:not(.btn) {
+    min-height: 32px;
+    padding-block: 4px;
   }
 }
 .mx-reader {
